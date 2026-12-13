@@ -1,0 +1,2486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>漢字小偵探：香港大冒險（小一・小二・小三城市版）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      background: #1e293b; touch-action: none;
+    }
+    canvas#gameCanvas { display: block; width: 100%; height: 100%; cursor: pointer; }
+    .btn-3d {
+      transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+      box-shadow: 0 4px 0 rgba(15, 23, 42, 0.28);
+    }
+    .btn-3d:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(15, 23, 42, 0.28); }
+    @keyframes floatSlow { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    @keyframes shakeErr { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-7px); } 75% { transform: translateX(7px); } }
+    @keyframes pulsePop { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+    .animate-float { animation: floatSlow 2.4s ease-in-out infinite; }
+    .animate-shake { animation: shakeErr 0.35s ease; }
+    .animate-pop { animation: pulsePop 1.2s ease-in-out infinite; }
+    .mirror-char { display: inline-block; transform: scaleX(-1); }
+    .nice-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .nice-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+  </style>
+</head>
+<body class="relative w-full h-full overflow-hidden">
+
+  <!-- Main Top-Down Hong Kong City Map Canvas -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Top Responsive HUD -->
+  <header class="pointer-events-none fixed top-0 left-0 right-0 z-20 p-2 sm:p-3 flex flex-wrap items-start justify-between gap-2">
+    <!-- Left Status Pill -->
+    <div class="pointer-events-auto flex items-center flex-wrap gap-1.5 bg-white/95 backdrop-blur border-2 border-amber-400 rounded-2xl px-2.5 py-1.5 shadow-lg max-w-full">
+      <button onclick="openCareerModal()" class="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl px-2 py-1 transition" title="切換香港職業與外型">
+        <span id="hudAvatar" class="text-xl leading-none">🕵️</span>
+        <div class="text-left leading-tight">
+          <div id="hudWorldLabel" class="text-[10px] font-black text-indigo-700">🎒 小一世界</div>
+          <div id="hudZoneName" class="text-xs font-black text-slate-800 max-w-[115px] truncate">屋邨公園</div>
+          <div id="hudCareerLabel" class="text-[10px] font-bold text-emerald-700">漢字小偵探</div>
+        </div>
+      </button>
+
+      <div class="flex items-center gap-1 bg-yellow-100 border border-yellow-400 rounded-xl px-2 py-1" title="累積星星（解鎖新區域）">
+        <span class="text-sm">⭐</span>
+        <span id="hudStars" class="font-black text-yellow-900 text-sm">0</span>
+      </div>
+
+      <div class="flex items-center gap-1 bg-orange-100 border border-orange-400 rounded-xl px-2 py-1" title="身上現金">
+        <span class="text-sm">🪙</span>
+        <span id="hudCoins" class="font-black text-orange-800 text-sm">40</span>
+      </div>
+
+      <button onclick="openBankModal()" class="flex items-center gap-1 bg-emerald-100 hover:bg-emerald-200 border border-emerald-400 rounded-xl px-2 py-1 transition" title="香港偵探銀行（每關 5%+ 複利息）">
+        <span class="text-sm">🏦</span>
+        <span id="hudBank" class="font-black text-emerald-800 text-sm">0</span>
+      </button>
+
+      <button onclick="walkToNearestRestaurant()" class="flex items-center gap-1.5 bg-lime-100 hover:bg-lime-200 border border-lime-500 rounded-xl px-2 py-1 transition" title="體力／飽食度（點擊前往最近香港餐廳）">
+        <span class="text-sm">🍙</span>
+        <div class="w-12 sm:w-16 h-2.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
+          <div id="hudStaminaBar" class="h-full bg-emerald-500 transition-all duration-300" style="width:100%"></div>
+        </div>
+        <span id="hudStaminaText" class="font-black text-lime-900 text-xs">100%</span>
+      </button>
+    </div>
+
+    <!-- Right Action Buttons -->
+    <div class="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end">
+      <button onclick="openTransitGuide('mtr')" class="btn-3d bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-red-300">
+        <span>🚇</span><span class="hidden sm:inline">搭港鐵跨世界</span>
+      </button>
+      <button onclick="openTransitGuide('bus')" class="btn-3d bg-amber-500 hover:bg-amber-400 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-amber-300">
+        <span>🚌</span><span class="hidden md:inline">巴士導航</span>
+      </button>
+      <button onclick="openCareerModal()" class="btn-3d bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-emerald-300">
+        <span>💼</span><span class="hidden md:inline">職業</span>
+      </button>
+      <button onclick="openWardrobeModal()" class="btn-3d bg-violet-600 hover:bg-violet-500 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-violet-300">
+        <span>🎩</span><span class="hidden lg:inline">衣櫃</span>
+      </button>
+      <button onclick="openPokedexModal()" class="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-sky-300">
+        <span>📖</span><span class="hidden lg:inline">圖鑑</span>
+      </button>
+      <button onclick="startReviewMission()" class="relative btn-3d bg-pink-600 hover:bg-pink-500 text-white font-black rounded-2xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-pink-300">
+        <span>🔄</span><span class="hidden lg:inline">溫習</span>
+        <span id="reviewBadge" class="hidden absolute -top-1.5 -right-1.5 bg-yellow-300 text-pink-900 text-[10px] font-black rounded-full min-w-[20px] h-5 px-1 flex items-center justify-center border border-pink-700">0</span>
+      </button>
+      <button onclick="toggleSound()" id="hudSoundBtn" class="btn-3d bg-white hover:bg-slate-100 text-slate-800 font-black rounded-2xl px-2.5 py-2 text-sm border-2 border-slate-300" title="開關粵語語音與音效">🔊</button>
+      <button onclick="openParentModal()" class="btn-3d bg-slate-700 hover:bg-slate-600 text-white font-black rounded-2xl px-2.5 py-2 text-sm border-2 border-slate-500" title="家長設定">⚙️</button>
+    </div>
+  </header>
+
+  <!-- Collapsible City Mini-Map (Bottom-Right) -->
+  <div id="miniMapBox" class="fixed bottom-3 right-3 z-20 bg-slate-900/90 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
+    <div class="flex items-center justify-between gap-2 px-1 pb-1">
+      <span class="text-[10px] font-black text-amber-300">🗺️ 香港城市地圖</span>
+      <button onclick="toggleMiniMap()" id="miniMapToggleBtn" class="text-[10px] font-black text-slate-200 bg-slate-700 hover:bg-slate-600 px-1.5 py-0.5 rounded-lg">收起</button>
+    </div>
+    <canvas id="miniMapCanvas" width="168" height="90" class="rounded-xl block border border-slate-700 cursor-pointer" onclick="openTransitGuide('mtr')"></canvas>
+  </div>
+
+  <!-- Optional On-Screen Virtual D-Pad for Tablets/Phones -->
+  <div id="virtualDpad" class="hidden fixed bottom-4 left-4 z-20 grid grid-cols-3 gap-1.5 w-36 h-36">
+    <div></div>
+    <button data-dir="up" class="dpad-btn btn-3d bg-white/90 border-2 border-slate-400 rounded-2xl text-xl font-black flex items-center justify-center">▲</button>
+    <div></div>
+    <button data-dir="left" class="dpad-btn btn-3d bg-white/90 border-2 border-slate-400 rounded-2xl text-xl font-black flex items-center justify-center">◀</button>
+    <div class="bg-slate-800/40 rounded-2xl"></div>
+    <button data-dir="right" class="dpad-btn btn-3d bg-white/90 border-2 border-slate-400 rounded-2xl text-xl font-black flex items-center justify-center">▶</button>
+    <div></div>
+    <button data-dir="down" class="dpad-btn btn-3d bg-white/90 border-2 border-slate-400 rounded-2xl text-xl font-black flex items-center justify-center">▼</button>
+    <div></div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toastBanner" class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50 transition-all duration-300 opacity-0 -translate-y-3">
+    <div id="toastText" class="bg-slate-900/95 text-amber-200 border-2 border-amber-400 rounded-2xl px-4 py-2 text-xs sm:text-sm font-black shadow-2xl whitespace-nowrap max-w-[92vw] truncate"></div>
+  </div>
+
+  <!-- Welcome Overlay -->
+  <div id="welcomeModal" class="fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="bg-white rounded-3xl border-4 border-amber-400 shadow-2xl max-w-lg w-full overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white p-5 text-center">
+        <div class="text-5xl mb-1 animate-float">🕵️‍♂️🏙️🚇</div>
+        <h1 class="text-2xl sm:text-3xl font-black tracking-wide">漢字小偵探：香港大冒險</h1>
+        <p class="text-xs sm:text-sm font-bold text-amber-100 mt-1">小一・小二・小三・三世界港風城市探索 RPG</p>
+      </div>
+      <div class="p-5 overflow-y-auto nice-scroll">
+        <div class="bg-amber-50 rounded-2xl p-3.5 text-left text-xs sm:text-sm font-bold text-amber-950 space-y-2 mb-4 border-2 border-amber-300">
+          <div class="flex items-start gap-2"><span class="text-lg leading-none">🗺️</span><span>平面港風城市自由步行探索！人物不能穿過建築物，行去路邊「🚇 港鐵站」或「🚌 巴士站」即可跨世界前往已解鎖區域！</span></div>
+          <div class="flex items-start gap-2"><span class="text-lg leading-none">🍱</span><span>留意體力！肚餓時走入大家樂、譚仔、翠華、蘭芳園等香港餐廳買嘢食，仲可以去遊樂場玩世界國旗中文配對！</span></div>
+          <div class="flex items-start gap-2"><span class="text-lg leading-none">💼</span><span>過關逐步解鎖 8 種香港職業並即時變身專屬造型，全對通關額外獎 +50% 金幣，存入銀行仲有過關複利息！</span></div>
+        </div>
+
+        <div class="text-xs font-black text-slate-600 mb-2 text-center">請選擇出發世界：</div>
+        <div class="grid grid-cols-3 gap-2 mb-4">
+          <button onclick="startAdventure('p1')" class="btn-3d bg-emerald-500 hover:bg-emerald-400 text-white font-black py-3 px-2 rounded-2xl border-2 border-emerald-300 text-xs sm:text-sm">
+            <div class="text-xl">🎒</div>小一世界
+          </button>
+          <button onclick="startAdventure('p2')" class="btn-3d bg-sky-500 hover:bg-sky-400 text-white font-black py-3 px-2 rounded-2xl border-2 border-sky-300 text-xs sm:text-sm">
+            <div class="text-xl">📘</div>小二世界
+          </button>
+          <button onclick="startAdventure('p3')" class="btn-3d bg-violet-600 hover:bg-violet-500 text-white font-black py-3 px-2 rounded-2xl border-2 border-violet-300 text-xs sm:text-sm">
+            <div class="text-xl">🎓</div>小三世界
+          </button>
+        </div>
+        <div class="text-[11px] font-bold text-slate-500 text-center">支援滑鼠點擊地圖、鍵盤 WASD／方向鍵，及平板觸控方向鍵</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable Global Modal Container -->
+  <div id="modalOverlay" class="hidden fixed inset-0 z-30 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+    <div id="modalContent" class="bg-white rounded-3xl border-4 border-amber-400 shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col"></div>
+  </div>
+
+  <script>
+    /* ============================================================================
+       1. CORE CONSTANTS, REUSABLE DATA FACTORIES & UTILITIES
+       ============================================================================ */
+    const STORAGE_KEY = 'hk_hanzi_detective_v5_reusable_gta';
+    const ZONE_W = 380;
+    const ZONE_H = 320;
+    const WORLD_W = ZONE_W * 4; // 1520
+    const WORLD_H = ZONE_H * 2; // 640
+
+    const shuffle = (arr) => {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    };
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+    // Reusable Tuple-to-Quiz-Question Parser (No Emojis in prompts or options!)
+    // Row format: [prompt, answer, distractorsArray, speakText?, trackChar?, answerSpeak?]
+    function parseBank(rows) {
+      return rows.map(([prompt, answer, distractors, speak, trackChar, answerSpeak]) => ({
+        prompt,
+        speak: speak || prompt,
+        trackChar: trackChar || answer.slice(0, 1),
+        answerSpeak: answerSpeak || `答啱喇！答案係：${answer}`,
+        options: [
+          { label: answer, correct: true },
+          ...distractors.map(d => ({ label: d, correct: false })),
+        ],
+      }));
+    }
+
+    // Reusable UI Modal Header & Progress Bar Builders
+    const UI = {
+      modalHeader: (bgClass, title) => `
+        <div class="${bgClass} text-white px-4 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0">
+          <div class="font-black text-base sm:text-lg truncate">${title}</div>
+          <button onclick="closeModal()" class="bg-white/20 hover:bg-white/30 rounded-xl px-3 py-1 font-black text-sm shrink-0">✕</button>
+        </div>`,
+      progressHeader: (bgClass, title, idx, total) => {
+        const pct = Math.round(((idx + 1) / total) * 100);
+        return `
+          <div class="${bgClass} text-white px-4 sm:px-5 py-3 shrink-0">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="font-black text-sm sm:text-base truncate">${title}</div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="bg-black/25 px-2.5 py-0.5 rounded-xl text-xs font-black">第 ${idx + 1} / ${total} 題</span>
+                <button onclick="closeModal()" class="bg-white/20 hover:bg-white/30 rounded-xl px-2.5 py-0.5 font-black text-sm">✕</button>
+              </div>
+            </div>
+            <div class="w-full h-2 bg-black/20 rounded-full overflow-hidden">
+              <div class="h-full bg-amber-300 transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+          </div>`;
+      },
+    };
+
+    // Reusable Canvas Drawing Primitives
+    const CanvasKit = {
+      roundRect(c, x, y, w, h, r) {
+        c.beginPath();
+        c.moveTo(x + r, y);
+        c.arcTo(x + w, y, x + w, y + h, r);
+        c.arcTo(x + w, y + h, x, y + h, r);
+        c.arcTo(x, y + h, x, y, r);
+        c.arcTo(x, y, x + w, y, r);
+        c.closePath();
+      },
+      solidBox(c, x, y, w, h, r, fill, stroke, lw = 2) {
+        this.roundRect(c, x, y, w, h, r);
+        if (fill) { c.fillStyle = fill; c.fill(); }
+        if (stroke) { c.strokeStyle = stroke; c.lineWidth = lw; c.stroke(); }
+      },
+    };
+
+    /* ============================================================================
+       2. AUDIO ENGINE (WEB AUDIO SYNTH + CANTONESE SPEECH WITH 2S WAIT SAFETY)
+       ============================================================================ */
+    let audioCtx = null;
+    function initAudio() {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      } catch (e) {}
+    }
+
+    function playTone(freq, dur, type = 'sine', vol = 0.14, delay = 0) {
+      if (!state.soundOn) return;
+      try {
+        initAudio();
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const t = audioCtx.currentTime + delay;
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(vol, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + dur);
+      } catch (e) {}
+    }
+
+    function playSFX(kind) {
+      if (kind === 'correct') { playTone(523, 0.11, 'triangle', 0.16, 0); playTone(659, 0.14, 'triangle', 0.16, 0.08); playTone(784, 0.2, 'triangle', 0.16, 0.16); }
+      else if (kind === 'bonk') { playTone(210, 0.14, 'sawtooth', 0.11, 0); playTone(155, 0.18, 'sawtooth', 0.11, 0.1); }
+      else if (kind === 'coin') { playTone(987, 0.09, 'sine', 0.14, 0); playTone(1318, 0.18, 'sine', 0.14, 0.08); }
+      else if (kind === 'magic') { [440, 554, 659, 880].forEach((f, i) => playTone(f, 0.15, 'triangle', 0.13, i * 0.06)); }
+      else if (kind === 'win') { [523, 659, 784, 1046].forEach((f, i) => playTone(f, 0.22, 'triangle', 0.16, i * 0.09)); }
+      else if (kind === 'alarm') { playTone(320, 0.16, 'square', 0.1, 0); playTone(240, 0.22, 'square', 0.1, 0.16); }
+    }
+
+    function speakCantonese(text, onEnd) {
+      if (!state.soundOn || !('speechSynthesis' in window)) {
+        if (onEnd) onEnd();
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        const voices = window.speechSynthesis.getVoices();
+        const hkVoice = voices.find(v => /zh[-_]HK/i.test(v.lang)) || voices.find(v => /zh/i.test(v.lang));
+        if (hkVoice) u.voice = hkVoice;
+        u.lang = 'zh-HK';
+        u.rate = 0.94;
+        if (onEnd) {
+          u.onend = onEnd;
+          u.onerror = onEnd;
+        }
+        window.speechSynthesis.speak(u);
+      } catch (e) {
+        if (onEnd) onEnd();
+      }
+    }
+
+    // Reusable "Speak Answer Then Wait 2 Seconds" Controller
+    let _quizWaitTimer = null;
+    let _quizSafetyTimer = null;
+    function clearQuizTimers() {
+      if (_quizWaitTimer) { clearTimeout(_quizWaitTimer); _quizWaitTimer = null; }
+      if (_quizSafetyTimer) { clearTimeout(_quizSafetyTimer); _quizSafetyTimer = null; }
+    }
+
+    function speakThenWait2s(text, onReady) {
+      clearQuizTimers();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearQuizTimers();
+        if (isModalOpen) onReady();
+      };
+      if (!state.soundOn || !('speechSynthesis' in window)) {
+        _quizWaitTimer = setTimeout(finish, 2000);
+        return;
+      }
+      // Safety net in case speechSynthesis onend doesn't trigger in some browsers
+      _quizSafetyTimer = setTimeout(finish, 6200);
+      speakCantonese(text, () => {
+        if (done) return;
+        if (_quizSafetyTimer) { clearTimeout(_quizSafetyTimer); _quizSafetyTimer = null; }
+        _quizWaitTimer = setTimeout(finish, 2000);
+      });
+    }
+
+    /* ============================================================================
+       3. CAREERS, WARDROBE & WORLD METADATA (REUSABLE DEFINITIONS)
+       ============================================================================ */
+    const CAREERS = [
+      { id: 'detective',   name: '漢字小偵探', icon: '🕵️', reqClears: 0,  perk: '基礎探險裝備，全港自由探索',          style: { coat: '#d97706', trim: '#78350f', pants: '#1e293b' } },
+      { id: 'chef',        name: '茶餐廳大廚', icon: '👨‍🍳', reqClears: 1,  perk: '進食補充體力額外 +15%，廚藝滿分',    style: { coat: '#ffffff', trim: '#e2e8f0', pants: '#334155' } },
+      { id: 'driver',      name: '港鐵車長',   icon: '🚆', reqClears: 2,  perk: '城市步行速度提升 25%，搭港鐵免費',    style: { coat: '#1e3a8a', trim: '#dc2626', pants: '#0f172a' } },
+      { id: 'firefighter', name: '香港消防員', icon: '🧑‍🚒', reqClears: 4,  perk: '遇上突發意外時最多只影響 1 個關卡',   style: { coat: '#dc2626', trim: '#facc15', pants: '#991b1b' } },
+      { id: 'banker',      name: '銀行經理',   icon: '💼', reqClears: 6,  perk: '香港偵探銀行過關利息升級至 8%',       style: { coat: '#0f766e', trim: '#134e4a', pants: '#0f172a' } },
+      { id: 'police',      name: '香港警探',   icon: '👮', reqClears: 8,  perk: '萬一遇劫可即時追回一半損失現金',      style: { coat: '#14532d', trim: '#052e16', pants: '#1e293b' } },
+      { id: 'librarian',   name: '博學館長',   icon: '📚', reqClears: 11, perk: '每次完成關卡額外獲得 +10 獎學金幣',   style: { coat: '#7c3aed', trim: '#4c1d95', pants: '#312e81' } },
+      { id: 'pilot',       name: '國際機師',   icon: '👨‍✈️', reqClears: 15, perk: '步行加速 25%、過關 +8 金幣、7% 利息', style: { coat: '#1e1b4b', trim: '#facc15', pants: '#0f172a' } },
+    ];
+
+    const WARDROBE_ITEMS = {
+      hat: [
+        { id: 'detective', name: '職業／經典帽', price: 0,  desc: '自動配襯目前職業帽子' },
+        { id: 'none',      name: '不戴帽',       price: 0,  desc: '露出原本髮型' },
+        { id: 'cap',       name: '藍色棒球帽',   price: 20, desc: '醒神活力帽' },
+        { id: 'panda',     name: '海洋熊貓帽',   price: 35, desc: '可愛黑白熊貓耳' },
+        { id: 'grad',      name: '四方博士帽',   price: 45, desc: '漢字小學士必備' },
+        { id: 'crown',     name: '黃金小皇冠',   price: 60, desc: '閃亮亮神探皇冠' },
+      ],
+      cape: [
+        { id: 'none',     name: '無披風',     price: 0,  desc: '輕便簡潔' },
+        { id: 'scarf',    name: '紅領巾圍巾', price: 18, desc: '搶眼實心紅圍巾' },
+        { id: 'redcape',  name: '超人紅披風', price: 32, desc: '威風實心披風' },
+        { id: 'starcape', name: '星空藍披風', price: 48, desc: '滿天星斗披風' },
+      ],
+      acc: [
+        { id: 'none',   name: '職業道具',   price: 0,  desc: '自動配備職業專屬工具' },
+        { id: 'mag',    name: '黃金放大鏡', price: 22, desc: '捕捉錯字好幫手' },
+        { id: 'shades', name: '型格黑超',   price: 28, desc: '維港陽光黑超墨鏡' },
+        { id: 'wand',   name: '星星魔法棒', price: 42, desc: '閃耀漢字魔法杖' },
+      ],
+      outfit: [
+        { id: 'uniform', name: '偵探卡其袍', price: 0,  color: '#d97706', trim: '#78350f', desc: '經典神探制服' },
+        { id: 'sky',     name: '天藍探險裝', price: 25, color: '#0284c7', trim: '#0c4a6e', desc: '清爽海風藍色' },
+        { id: 'berry',   name: '草莓紅外套', price: 25, color: '#e11d48', trim: '#881337', desc: '搶眼紅白外套' },
+        { id: 'mint',    name: '翡翠綠戰衣', price: 30, color: '#059669', trim: '#064e3b', desc: '大自然探索色' },
+      ],
+    };
+
+    const WORLD_META = {
+      p1: { id: 'p1', badge: '🎒 小一世界', title: '小一基礎漢字香港城', sky: '#0f172a' },
+      p2: { id: 'p2', badge: '📘 小二世界', title: '小二語文進階香港城', sky: '#1e1b4b' },
+      p3: { id: 'p3', badge: '🎓 小三世界', title: '小三中華文化香港城', sky: '#172554' },
+    };
+
+    // Reusable 8-zone Grid Generator per World
+    function makeZones(defs) {
+      return defs.map((d, id) => ({
+        id, col: id % 4, row: Math.floor(id / 4),
+        name: d[0], street: d[1], reqStars: d[2], bg: d[3], accent: d[4],
+      }));
+    }
+
+    const WORLD_ZONES = {
+      p1: makeZones([
+        ['🌳 屋邨公園',   '樂富聯合道', 0,  '#dcfce7', '#15803d'],
+        ['🍜 茶餐廳街市', '旺角花園街', 2,  '#ffedd5', '#c2410c'],
+        ['🚇 港鐵與學校', '金鐘道',     4,  '#dbeafe', '#1d4ed8'],
+        ['🐼 香港動物園', '雅賓利道',   6,  '#ecfccb', '#4d7c0f'],
+        ['⛴️ 維港海濱',   '尖沙咀海旁', 8,  '#e0f2fe', '#0369a1'],
+        ['📚 中央圖書館', '高士威道',   10, '#f3e8ff', '#7e22ce'],
+        ['⛰️ 太平山頂',   '山頂道',     12, '#fef9c3', '#a16207'],
+        ['🎡 海洋樂園',   '黃竹坑道',   14, '#fce7f3', '#be185d'],
+      ]),
+      p2: makeZones([
+        ['🏮 黃大仙祠',   '竹園道',     0,  '#fef3c7', '#b45309'],
+        ['🌉 青馬大橋',   '青嶼幹線',   2,  '#e0f2fe', '#0369a1'],
+        ['🪷 昂坪大佛',   '昂坪路',     4,  '#f3e8ff', '#6d28d9'],
+        ['✈️ 香港機場',   '暢達路',     6,  '#dbeafe', '#1e40af'],
+        ['🏛️ 文化博物館', '文林路',     8,  '#fce7f3', '#9d174d'],
+        ['🏟️ 啟德體育園', '承啟道',     10, '#dcfce7', '#15803d'],
+        ['🦩 香港濕地',   '濕地公園路', 12, '#ecfccb', '#3f6212'],
+        ['⭐ 星光大道',   '梳士巴利道', 14, '#ffedd5', '#c2410c'],
+      ]),
+      p3: makeZones([
+        ['🏯 香港故宮',   '博物館道',   0,  '#fee2e2', '#b91c1c'],
+        ['🚃 港島叮叮',   '德輔道中',   2,  '#fef9c3', '#a16207'],
+        ['📜 饒宗頤館',   '青山道',     4,  '#dcfce7', '#166534'],
+        ['🏖️ 赤柱美利樓', '赤柱大街',   6,  '#e0f2fe', '#0284c7'],
+        ['🛶 大澳水鄉',   '吉慶街',     8,  '#ffedd5', '#c2410c'],
+        ['🦁 獅子山公園', '竹園道',     10, '#ecfccb', '#4d7c0f'],
+        ['🧧 沙田車公廟', '車公廟路',   12, '#fce7f3', '#be185d'],
+        ['🏙️ 環球貿易',   '柯士甸道西', 14, '#ede9fe', '#6d28d9'],
+      ]),
+    };
+
+    /* ============================================================================
+       4. REAL HONG KONG BUILDINGS (4 PER WORLD) & SVG FLAGS / HK FUN POOLS
+       ============================================================================ */
+    const WORLD_BUILDINGS = {
+      p1: [
+        { id: 'b_p1_rest1', zone: 0, slot: 'left',  type: 'food',  name: '樂富廣場・大家樂',     shortName: '大家樂',     icon: '🍱', roofColor: '#ea580c', trimColor: '#fed7aa',
+          menu: [['熱港式奶茶',8,25,'香滑提神，即刻有精神！'],['鮮油菠蘿包',12,38,'外脆內軟，經典港式茶點！'],['招牌叉燒飯',18,60,'蜜汁叉燒配靚白飯，好飽肚！'],['一哥焗豬扒飯',26,100,'鮮茄厚切豬扒，體力全滿！']] },
+        { id: 'b_p1_play1', zone: 0, slot: 'right', type: 'flags', name: '摩士公園・國旗遊樂場', shortName: '國旗遊樂場', icon: '🚩', roofColor: '#0284c7', trimColor: '#bae6fd' },
+        { id: 'b_p1_shop1', zone: 1, slot: 'right', type: 'food',  name: '旺角花園街・7-Eleven', shortName: '7-Eleven',   icon: '🏪', roofColor: '#16a34a', trimColor: '#bbf7d0',
+          menu: [['魚蛋燒賣雙拼',10,32,'旺角街頭必食暖笠笠小食！'],['紅豆冰沙',12,38,'冰涼香甜消暑補充體力！'],['日式三文治餐',16,55,'輕便飽肚，行街必備！'],['能量便當大餐',24,100,'即時恢復全部體力！']] },
+        { id: 'b_p1_play2', zone: 2, slot: 'right', type: 'hkfun', name: '金鐘香港公園・趣味館', shortName: '香港公園館', icon: '🎠', roofColor: '#7c3aed', trimColor: '#ddd6fe' },
+      ],
+      p2: [
+        { id: 'b_p2_rest1', zone: 0, slot: 'left',  type: 'food',  name: '黃大仙中心・譚仔米線', shortName: '譚仔米線',   icon: '🍜', roofColor: '#dc2626', trimColor: '#fecaca',
+          menu: [['清湯魚腐米線',14,45,'清甜暖胃，小朋友最啱食！'],['土匪雞翼小食',12,35,'香噴噴烤雞翼，超好味！'],['蕃茄牛丸米線',20,70,'鮮甜蕃茄湯底，精力充沛！'],['過橋米線大餐',28,100,'配料豐富，體力瞬間滿格！']] },
+        { id: 'b_p2_play1', zone: 0, slot: 'right', type: 'flags', name: '九龍公園・世界國旗館', shortName: '世界國旗館', icon: '🚩', roofColor: '#2563eb', trimColor: '#bfdbfe' },
+        { id: 'b_p2_rest2', zone: 1, slot: 'right', type: 'food',  name: '青衣城・翠華餐廳',     shortName: '翠華餐廳',   icon: '🍽️', roofColor: '#0f766e', trimColor: '#99f6e4',
+          menu: [['香脆奶油豬',10,35,'香脆豬仔包配煉奶牛油！'],['魚四寶河粉',16,55,'鮮魚湯底配彈牙魚蛋！'],['海南雞飯套餐',22,80,'嫩滑雞肉配油飯超滿足！'],['特級咖喱牛腩',28,100,'香濃飽足，體力全回復！']] },
+        { id: 'b_p2_play2', zone: 2, slot: 'right', type: 'hkfun', name: '昂坪市集・香港遊樂場', shortName: '昂坪遊樂場', icon: '🎡', roofColor: '#d97706', trimColor: '#fde68a' },
+      ],
+      p3: [
+        { id: 'b_p3_rest1', zone: 0, slot: 'left',  type: 'food',  name: '西九圓方・美心MX',     shortName: '美心MX',     icon: '🍛', roofColor: '#b91c1c', trimColor: '#fecaca',
+          menu: [['脆皮鮮奶蛋撻',9,28,'新鮮出爐蛋香濃郁！'],['四寶飯配例湯',16,55,'香港地道燒味拼盤！'],['黑椒雞扒飯',22,80,'香氣四溢，快速補充精力！'],['去骨海南雞餐',28,100,'元氣滿滿，體力全回復！']] },
+        { id: 'b_p3_play1', zone: 0, slot: 'right', type: 'flags', name: '西九藝術公園・國旗廣場', shortName: '國旗廣場', icon: '🚩', roofColor: '#4338ca', trimColor: '#c7d2fe' },
+        { id: 'b_p3_rest2', zone: 1, slot: 'right', type: 'food',  name: '中環結志街・蘭芳園',   shortName: '蘭芳園',     icon: '🧋', roofColor: '#15803d', trimColor: '#bbf7d0',
+          menu: [['經典絲襪奶茶',10,32,'中環老字號，茶香奶滑！'],['法蘭西多士',14,48,'花生醬配糖漿，香甜鬆軟！'],['蔥油雞扒撈丁',20,75,'招牌蔥油配香煎雞扒！'],['中環懷舊全餐',28,100,'一次過歎盡美食，體力全滿！']] },
+        { id: 'b_p3_play2', zone: 2, slot: 'right', type: 'hkfun', name: '荔枝角公園・文化遊樂場', shortName: '文化遊樂場', icon: '🏟️', roofColor: '#9333ea', trimColor: '#e9d5ff' },
+      ],
+    };
+
+    const FLAGS_POOL = [
+      ['CN','中國','亞洲'], ['HK','香港特別行政區','中國香港'], ['JP','日本','亞洲'], ['KR','韓國','亞洲'],
+      ['SG','新加坡','亞洲'], ['TH','泰國','亞洲'], ['GB','英國','歐洲'], ['FR','法國','歐洲'],
+      ['DE','德國','歐洲'], ['IT','意大利','歐洲'], ['CH','瑞士','歐洲'], ['SE','瑞典','歐洲'],
+      ['US','美國','北美洲'], ['CA','加拿大','北美洲'], ['AU','澳洲','大洋洲'], ['BR','巴西','南美洲'],
+    ].map(([code, name, region]) => ({ code, name, region }));
+
+    // Reusable Pure SVG Flag Renderer (No External Images!)
+    function renderFlagSVG(code) {
+      const stripesH = (colors) => colors.map((col, i) => `<rect y="${(i * 80 / colors.length).toFixed(2)}" width="120" height="${(80 / colors.length + 0.4).toFixed(2)}" fill="${col}"/>`).join('');
+      const stripesV = (colors) => colors.map((col, i) => `<rect x="${(i * 120 / colors.length).toFixed(2)}" width="${(120 / colors.length + 0.4).toFixed(2)}" height="80" fill="${col}"/>`).join('');
+      const MAP = {
+        CN: `<rect width="120" height="80" fill="#de2910"/><polygon points="20,10 23,19 32,19 25,24 27,33 20,28 13,33 15,24 8,19 17,19" fill="#ffde00"/><circle cx="38" cy="10" r="2.8" fill="#ffde00"/><circle cx="44" cy="17" r="2.8" fill="#ffde00"/><circle cx="44" cy="26" r="2.8" fill="#ffde00"/><circle cx="38" cy="33" r="2.8" fill="#ffde00"/>`,
+        HK: `<rect width="120" height="80" fill="#de2910"/><g transform="translate(60,40)">${[0,72,144,216,288].map(a => `<g transform="rotate(${a})"><ellipse cx="0" cy="-14" rx="7" ry="13" fill="#fff"/><circle cx="0" cy="-14" r="2" fill="#de2910"/></g>`).join('')}<circle r="4" fill="#fff"/></g>`,
+        JP: `<rect width="120" height="80" fill="#fff"/><circle cx="60" cy="40" r="22" fill="#bc002d"/>`,
+        KR: `<rect width="120" height="80" fill="#fff"/><path d="M60,22 A18,18 0 0,1 60,58 A9,9 0 0,1 60,40 A9,9 0 0,0 60,22 Z" fill="#cd2e3a"/><path d="M60,58 A18,18 0 0,1 60,22 A9,9 0 0,1 60,40 A9,9 0 0,0 60,58 Z" fill="#0047a0"/><g stroke="#0f172a" stroke-width="3"><line x1="20" y1="22" x2="32" y2="12"/><line x1="24" y1="27" x2="36" y2="17"/><line x1="88" y1="12" x2="100" y2="22"/><line x1="84" y1="17" x2="96" y2="27"/><line x1="20" y1="58" x2="32" y2="68"/><line x1="24" y1="53" x2="36" y2="63"/><line x1="88" y1="68" x2="100" y2="58"/><line x1="84" y1="63" x2="96" y2="53"/></g>`,
+        SG: `${stripesH(['#ef3340','#fff'])}<circle cx="28" cy="20" r="12" fill="#fff"/><circle cx="33" cy="20" r="10.5" fill="#ef3340"/><circle cx="38" cy="14" r="2.2" fill="#fff"/><circle cx="44" cy="18" r="2.2" fill="#fff"/><circle cx="42" cy="25" r="2.2" fill="#fff"/><circle cx="34" cy="25" r="2.2" fill="#fff"/><circle cx="32" cy="18" r="2.2" fill="#fff"/>`,
+        TH: `<rect width="120" height="13.5" fill="#a51931"/><rect y="13.5" width="120" height="13.5" fill="#f8fafc"/><rect y="27" width="120" height="26" fill="#2d2a4a"/><rect y="53" width="120" height="13.5" fill="#f8fafc"/><rect y="66.5" width="120" height="13.5" fill="#a51931"/>`,
+        GB: `<rect width="120" height="80" fill="#012169"/><line x1="0" y1="0" x2="120" y2="80" stroke="#fff" stroke-width="14"/><line x1="120" y1="0" x2="0" y2="80" stroke="#fff" stroke-width="14"/><line x1="0" y1="0" x2="120" y2="80" stroke="#c8102e" stroke-width="6"/><line x1="120" y1="0" x2="0" y2="80" stroke="#c8102e" stroke-width="6"/><rect x="48" width="24" height="80" fill="#fff"/><rect y="28" width="120" height="24" fill="#fff"/><rect x="53" width="14" height="80" fill="#c8102e"/><rect y="33" width="120" height="14" fill="#c8102e"/>`,
+        FR: stripesV(['#002395','#fff','#ed2939']),
+        DE: stripesH(['#0f172a','#dd0000','#ffce00']),
+        IT: stripesV(['#009246','#fff','#ce2b37']),
+        CH: `<rect width="120" height="80" fill="#d52b1e"/><rect x="51" y="16" width="18" height="48" fill="#fff"/><rect x="36" y="31" width="48" height="18" fill="#fff"/>`,
+        SE: `<rect width="120" height="80" fill="#006aa7"/><rect x="34" width="14" height="80" fill="#fecc00"/><rect y="33" width="120" height="14" fill="#fecc00"/>`,
+        US: `${Array.from({length:13},(_,i)=>`<rect y="${(i*80/13).toFixed(1)}" width="120" height="${(80/13+0.4).toFixed(1)}" fill="${i%2===0?'#b22234':'#fff'}"/>`).join('')}<rect width="52" height="43" fill="#3c3b6e"/>${Array.from({length:20},(_,i)=>`<circle cx="${8+(i%5)*9}" cy="${7+Math.floor(i/5)*9}" r="1.8" fill="#fff"/>`).join('')}`,
+        CA: `<rect width="30" height="80" fill="#ff0000"/><rect x="30" width="60" height="80" fill="#fff"/><rect x="90" width="30" height="80" fill="#ff0000"/><polygon points="60,16 65,30 76,26 70,38 78,44 65,48 63,56 60,55 60,66 58,66 58,55 55,56 53,48 42,44 50,38 44,26 55,30" fill="#ff0000"/>`,
+        AU: `<rect width="120" height="80" fill="#00008b"/><rect width="54" height="36" fill="#012169"/><line x1="0" y1="0" x2="54" y2="36" stroke="#fff" stroke-width="6"/><line x1="54" y1="0" x2="0" y2="36" stroke="#fff" stroke-width="6"/><rect x="22" width="10" height="36" fill="#fff"/><rect y="13" width="54" height="10" fill="#fff"/><rect x="24.5" width="5" height="36" fill="#c8102e"/><rect y="15.5" width="54" height="5" fill="#c8102e"/><circle cx="27" cy="58" r="6" fill="#fff"/><circle cx="90" cy="18" r="4" fill="#fff"/><circle cx="102" cy="36" r="4" fill="#fff"/><circle cx="80" cy="40" r="4" fill="#fff"/><circle cx="92" cy="60" r="4.5" fill="#fff"/>`,
+        BR: `<rect width="120" height="80" fill="#009c3b"/><polygon points="60,10 106,40 60,70 14,40" fill="#ffdf00"/><circle cx="60" cy="40" r="16" fill="#002776"/><path d="M44,37 Q60,32 76,43" stroke="#fff" stroke-width="3.5" fill="none"/>`,
+      };
+      return `<svg viewBox="0 0 120 80" class="w-40 h-28 sm:w-48 sm:h-32 mx-auto rounded-2xl border-4 border-slate-300 shadow-md bg-white">${MAP[code] || ''}</svg>`;
+    }
+
+    const HK_FUN_BANK = parseBank([
+      ['香港著名的「叮叮」雙層電車主要在哪裡行駛？', '香港島', ['大嶼山', '西貢']],
+      ['乘搭纜車登上大嶼山看天壇大佛，應乘搭哪一種纜車？', '昂坪360纜車', ['山頂纜車', '天星小輪']],
+      ['連接尖沙咀與中環、有逾百年歷史的渡海輪船是？', '天星小輪', ['山頂纜車', '叮叮電車']],
+      ['香港特別行政區區徽上的市花是什麼花？', '洋紫荊', ['玫瑰花', '向日葵']],
+      ['以棚屋、鹹蛋和蝦膏聞名的香港漁村水鄉是？', '大澳', ['旺角', '金鐘']],
+      ['位於尖沙咀海旁的紅磚歷史建築地標是？', '尖沙咀鐘樓', ['青馬大橋', '赤柱美利樓']],
+      ['香港面積最大的離島是哪一個？', '大嶼山', ['長洲', '南丫島']],
+      ['每年農曆四月舉行「太平清醮」搶包山的離島是？', '長洲', ['坪洲', '青衣']],
+      ['位於港島南區、有海洋動物與機動遊戲的主題公園是？', '香港海洋公園', ['香港濕地公園', '九龍公園']],
+      ['位於天水圍、可以觀賞黑臉琵鷺與紅樹林的公園是？', '香港濕地公園', ['維多利亞公園', '香港公園']],
+      ['香港國際機場建於哪一個人工島上？', '赤鱲角', ['銅鑼灣', '沙田']],
+      ['位於西九龍、全港最高的摩天大廈叫什麼名字？', '環球貿易廣場', ['中環街市', '香港中央圖書館']],
+      ['茶餐廳飲品「鴛鴦」是由哪兩種飲品混合而成？', '咖啡和奶茶', ['檸檬茶和汽水', '豆漿和橙汁']],
+      ['連接青衣與馬灣、前往機場必經的行車鐵路吊橋是？', '青馬大橋', ['灣仔天橋', '獅子山隧道']],
+    ]);
+
+    /* ============================================================================
+       5. COMPREHENSIVE P1 / P2 / P3 CURRICULUM BANKS (12-15 Qs EACH, ZERO EMOJIS!)
+       ============================================================================ */
+    const QUIZ_BANKS = {
+      // --- PRIMARY 1 (小一繁體認字、生活詞語、方位、量詞、反義詞) ---
+      p1_fountain: parseBank([
+        ['請聽讀音，找出「花朵」的「花」字。', '花', ['草', '茶'], '請搵出花朵嘅花字。', '花'],
+        ['請聽讀音，找出「青草」的「草」字。', '草', ['花', '早'], '請搵出青草嘅草字。', '草'],
+        ['請聽讀音，找出「大樹」的「樹」字。', '樹', ['木', '林'], '請搵出大樹嘅樹字。', '樹'],
+        ['請聽讀音，找出「樹木」的「木」字。', '木', ['本', '禾'], '請搵出樹木嘅木字。', '木'],
+        ['請聽讀音，找出「清水」的「水」字。', '水', ['火', '冰'], '請搵出清水嘅水字。', '水'],
+        ['請聽讀音，找出「大火」的「火」字。', '火', ['水', '人'], '請搵出大火嘅火字。', '火'],
+        ['請聽讀音，找出「太陽」的「日」字。', '日', ['月', '目'], '請搵出日出嘅日字。', '日'],
+        ['請聽讀音，找出「月亮」的「月」字。', '月', ['日', '用'], '請搵出月亮嘅月字。', '月'],
+        ['請聽讀音，找出「高山」的「山」字。', '山', ['出', '石'], '請搵出高山嘅山字。', '山'],
+        ['請聽讀音，找出「石頭」的「石」字。', '石', ['右', '古'], '請搵出石頭嘅石字。', '石'],
+        ['請聽讀音，找出「下雨」的「雨」字。', '雨', ['雲', '雪'], '請搵出落雨嘅雨字。', '雨'],
+        ['請聽讀音，找出「白雲」的「雲」字。', '雲', ['雨', '電'], '請搵出白雲嘅雲字。', '雲'],
+        ['請聽讀音，找出「跑步」的「跑」字。', '跑', ['跳', '抱'], '請搵出跑步嘅跑字。', '跑'],
+        ['請聽讀音，找出「跳高」的「跳」字。', '跳', ['跑', '桃'], '請搵出跳高嘅跳字。', '跳'],
+      ]),
+      p1_cafe: parseBank([
+        ['客人想喝一杯熱呼呼的「奶茶」，應該點哪個字？', '奶', ['茶', '水'], '唔該要一杯熱奶茶，邊個係奶字？', '奶'],
+        ['茶餐廳最香濃的飲品「紅茶」，哪個是「茶」字？', '茶', ['草', '菜'], '唔該一杯紅茶，邊個係茶字？', '茶'],
+        ['新鮮出爐香脆的「菠蘿包」，哪個是「包」字？', '包', ['句', '跑'], '唔該一個菠蘿包，邊個係包字？', '包'],
+        ['中午肚子餓要吃一碗「白飯」，哪個是「飯」字？', '飯', ['飲', '飽'], '肚餓想食白飯，邊個係飯字？', '飯'],
+        ['街市海鮮檔賣新鮮游水的「魚」，哪個是「魚」字？', '魚', ['羊', '鳥'], '新鮮游水嘅魚，邊個係魚字？', '魚'],
+        ['燒味檔掛著香噴噴的「叉燒肉」，哪個是「肉」字？', '肉', ['內', '月'], '香噴噴嘅肉，邊個係肉字？', '肉'],
+        ['早上見到老師要有禮貌說「早安」，哪個是「早」字？', '早', ['草', '星'], '早晨講早安，邊個係早字？', '早'],
+        ['收到別人的禮物要說「謝謝」，哪個是「謝」字？', '謝', ['請', '話'], '多謝人要講謝謝，邊個係謝字？', '謝'],
+        ['請別人幫忙時要說「請」字，哪個是「請」字？', '請', ['清', '晴'], '有禮貌講請問，邊個係請字？', '請'],
+        ['去街市用金錢「買」蔬菜，哪個是「買」字？', '買', ['賣', '實'], '去街市買菜，邊個係買字？', '買'],
+        ['檔主將水果「賣」給客人，哪個是「賣」字？', '賣', ['買', '讀'], '檔主賣水果，邊個係賣字？', '賣'],
+        ['清甜多汁的水「果」，哪個是「果」字？', '果', ['課', '顆'], '清甜水果嘅果字係邊個？', '果'],
+      ]),
+      p1_mtr: parseBank([
+        ['我每天早上坐校車去上（  ）。', '學', ['字', '子'], '我每天早上坐校車去上乜嘢？', '學'],
+        ['港鐵列車到站時，請從（  ）邊車門下車。', '左', ['右', '石'], '請選出左右嘅左字。', '左'],
+        ['我們寫字時，大多數人用（  ）手拿鉛筆。', '右', ['左', '石'], '請選出左右嘅右字。', '右'],
+        ['爬樓梯往高處走，叫做向（  ）走。', '上', ['下', '卡'], '行樓梯向高處行叫向上，邊個係上字？', '上'],
+        ['搭扶手電梯往低層去，叫做向（  ）去。', '下', ['上', '不'], '落去低層叫向下，邊個係下字？', '下'],
+        ['紅燈停，綠燈行，過馬路要小心汽（  ）。', '車', ['東', '軍'], '過馬路要小心汽車，邊個係車字？', '車'],
+        ['我和好朋（  ）一起在操場玩遊戲。', '友', ['反', '又'], '好朋友嘅友字係邊個？', '友'],
+        ['我喜歡在圖書館看故事（  ）。', '書', ['畫', '寫'], '睇故事書嘅書字係邊個？', '書'],
+        ['這所小（  ）的校舍十分美麗。', '校', ['效', '交'], '小學校舍嘅校字係邊個？', '校'],
+        ['請在港鐵月台排隊（  ）好。', '站', ['點', '占'], '港鐵站同企定站好嘅站字係邊個？', '站'],
+        ['（  ）是我的好同學，我們一起溫習。', '他', ['她', '地'], '男仔嘅他字係邊個？', '他'],
+        ['（  ）很喜歡學習繁體中文字。', '我', ['找', '錢'], '代表自己嘅我字係邊個？', '我'],
+      ]),
+      p1_zoo: parseBank([
+        ['黑白毛色、最愛吃竹葉的可愛動物是熊（  ）。', '貓', ['狗', '虎'], '最鍾意食竹葉嘅熊貓，邊個係貓字？', '貓'],
+        ['長著長鼻子、身軀龐大的動物是大（  ）。', '象', ['馬', '牛'], '長鼻子大象嘅象字係邊個？', '象'],
+        ['會看門口、忠誠又愛搖尾巴的動物是小（  ）。', '狗', ['貓', '狼'], '搖尾巴小狗嘅狗字係邊個？', '狗'],
+        ['能在天空中展翅高飛的動物是小（  ）。', '鳥', ['烏', '馬'], '喺天空飛嘅小鳥，邊個係鳥字？', '鳥'],
+        ['全身雪白、愛吃青草和紅蘿蔔的是白（  ）。', '兔', ['免', '龜'], '食紅蘿蔔嘅白兔，邊個係兔字？', '兔'],
+        ['跑得飛快、古人用來騎乘的動物是駿（  ）。', '馬', ['鳥', '媽'], '跑得好快嘅駿馬，邊個係馬字？', '馬'],
+        ['身上有軟綿綿白毛、愛吃草的是綿（  ）。', '羊', ['牛', '洋'], '白雪雪綿羊嘅羊字係邊個？', '羊'],
+        ['幫忙耕田、能提供鮮奶的動物是黃（  ）。', '牛', ['午', '生'], '提供鮮奶嘅牛，邊個係牛字？', '牛'],
+        ['額頭上有王字花紋的森林之王是老（  ）。', '虎', ['處', '虛'], '森林之王老虎，邊個係虎字？', '虎'],
+        ['長著長耳朵、愛在樹上跳躍吃香蕉的是（  ）子。', '猴', ['候', '狗'], '鍾意食香蕉嘅猴子，邊個係猴字？', '猴'],
+        ['每天清晨喔喔啼叫醒大家的是公（  ）。', '雞', ['鴨', '鵝'], '朝早喔喔叫嘅公雞，邊個係雞字？', '雞'],
+        ['背著硬殼、在水裡和陸地慢慢爬的是烏（  ）。', '龜', ['電', '魚'], '慢慢爬嘅烏龜，邊個係龜字？', '龜'],
+      ]),
+      p1_harbour: parseBank([
+        ['「大」的反義詞是哪一個字？', '小', ['少', '多'], '大嘅相反詞係邊個字？', '小'],
+        ['「多」的反義詞是哪一個字？', '少', ['小', '高'], '多嘅相反詞係邊個字？', '少'],
+        ['「高」的反義詞是哪一個字？', '矮', ['長', '遠'], '高嘅相反詞係邊個字？', '矮'],
+        ['「長」的反義詞是哪一個字？', '短', ['小', '細'], '長嘅相反詞係邊個字？', '短'],
+        ['「熱」的反義詞是哪一個字？', '冷', ['暖', '冰'], '熱嘅相反詞係邊個字？', '冷'],
+        ['「黑」的反義詞是哪一個字？', '白', ['紅', '藍'], '黑嘅相反詞係邊個字？', '白'],
+        ['「快」的反義詞是哪一個字？', '慢', ['早', '晚'], '快嘅相反詞係邊個字？', '慢'],
+        ['「開」的反義詞是哪一個字？', '關', ['入', '出'], '開門嘅開，相反詞係邊個字？', '關'],
+        ['「進」的反義詞是哪一個字？', '出', ['去', '來'], '進入嘅相反詞係邊個字？', '出'],
+        ['「新」的反義詞是哪一個字？', '舊', ['古', '老'], '新衫嘅新，相反詞係邊個字？', '舊'],
+        ['「哭」的反義詞是哪一個字？', '笑', ['樂', '喜'], '喊嘅相反詞係邊個字？', '笑'],
+        ['「遠」的反義詞是哪一個字？', '近', ['進', '邊'], '遠嘅相反詞係邊個字？', '近'],
+      ]),
+      p1_library: parseBank([
+        ['一（  ）圖書。請選出正確的量詞。', '本', ['條', '隻'], '一本圖書，邊個係本字？', '本'],
+        ['一（  ）小魚。請選出正確的量詞。', '條', ['本', '張'], '一條小魚，邊個係條字？', '條'],
+        ['一（  ）小鳥。請選出正確的量詞。', '隻', ['棵', '張'], '一隻小鳥，邊個係隻字？', '隻'],
+        ['一（  ）大樹。請選出正確的量詞。', '棵', ['顆', '朵'], '一棵大樹，邊個係木字旁嘅棵字？', '棵'],
+        ['一（  ）紅花。請選出正確的量詞。', '朵', ['條', '本'], '一朵紅花，邊個係朵字？', '朵'],
+        ['一（  ）白紙。請選出正確的量詞。', '張', ['枝', '把'], '一張白紙，邊個係張字？', '張'],
+        ['一（  ）雨傘。請選出正確的量詞。', '把', ['隻', '件'], '一把雨傘，邊個係把字？', '把'],
+        ['一（  ）衣服。請選出正確的量詞。', '件', ['條', '張'], '一件衣服，邊個係件字？', '件'],
+        ['一（  ）蘋果。請選出正確的量詞。', '個', ['把', '枝'], '一個蘋果，邊個係個字？', '個'],
+        ['一（  ）鉛筆。請選出正確的量詞。', '枝', ['張', '隻'], '一枝鉛筆，邊個係枝字？', '枝'],
+        ['一（  ）巴士。請選出正確的量詞。', '輛', ['條', '朵'], '一輛巴士，邊個係輛字？', '輛'],
+        ['一（  ）小船。請選出正確的量詞。', '艘', ['本', '棵'], '一艘小船，邊個係艘字？', '艘'],
+      ]),
+      p1_peak: parseBank([
+        ['登上太平山頂，可以俯瞰美麗的維多利亞（  ）。', '港', ['巷', '江'], '維多利亞港嘅港字係邊個？', '港'],
+        ['今天天氣十分晴（  ），我們去郊遊。', '朗', ['浪', '狼'], '天氣晴朗嘅朗字係邊個？', '朗'],
+        ['傍晚時分，天邊出現了紅色的晚（  ）。', '霞', ['假', '蝦'], '紅色晚霞嘅霞字係邊個？', '霞'],
+        ['夜晚山頂上能看見滿天閃亮的星（  ）。', '星', ['早', '春'], '滿天星星嘅星字係邊個？', '星'],
+        ['微（  ）輕輕吹過，樹葉沙沙作響。', '風', ['鳳', '飛'], '微風輕輕吹過，邊個係風字？', '風'],
+        ['爸爸帶我們乘搭山頂纜（  ）上山。', '車', ['船', '機'], '山頂纜車嘅車字係邊個？', '車'],
+        ['從山頂往下看，高樓大廈變得很（  ）小。', '細', ['大', '粗'], '細小嘅細字係邊個？', '細'],
+        ['我們在觀景台拍了一張全家（  ）照片。', '福', ['富', '幅'], '全家福嘅福字係邊個？', '福'],
+        ['山路上開滿了五顏六（  ）的野花。', '色', ['巴', '爸'], '五顏六色嘅色字係邊個？', '色'],
+        ['小朋友要愛護大自然，不可隨地拋棄垃（  ）。', '圾', ['級', '吸'], '唔可以亂拋垃圾，邊個係圾字？', '圾'],
+        ['太陽公公慢慢從西邊（  ）下去了。', '落', ['洛', '客'], '太陽落山嘅落字係邊個？', '落'],
+        ['玩了一整天，大家都感到非常快（  ）。', '樂', ['東', '藥'], '非常快樂嘅樂字係邊個？', '樂'],
+      ]),
+      p1_ocean: parseBank([
+        ['聰明的小海豚在池水裡高高躍起，表演精（  ）的節目。', '彩', ['菜', '採'], '精彩表演嘅彩字係邊個？', '彩'],
+        ['廣東話講「睇書」，寫成書面語應該是？', '看書', ['望書', '見書'], '廣東話睇書，書面語係邊個？', '看'],
+        ['廣東話講「食飯」，寫成書面語應該是？', '吃飯', ['飲飯', '咬飯'], '廣東話食飯，書面語係邊個？', '吃'],
+        ['廣東話講「唔係」，寫成書面語應該是？', '不是', ['無是', '冇係'], '廣東話唔係，書面語係邊個？', '不'],
+        ['廣東話講「著衫」，寫成書面語應該是？', '穿衣服', ['帶衣服', '放衣服'], '廣東話著衫，書面語係邊個？', '穿'],
+        ['廣東話講「返學」，寫成書面語應該是？', '上學', ['回校行', '行學'], '廣東話返學，書面語係邊個？', '上'],
+        ['哪一個字的部首是「三點水」（氵）？', '海', ['每', '梅'], '邊個字係三點水部首？', '海'],
+        ['哪一個字的部首是「草花頭」（艹）？', '花', ['化', '華'], '邊個字係草花頭部首？', '花'],
+        ['哪一個字的部首是「木字旁」？', '林', ['竹', '山'], '邊個字係木字旁？', '林'],
+        ['「明」字是由哪兩個字合起來組成的？', '日和月', ['目和月', '日和用'], '光明嘅明字係由邊兩個字組成？', '明'],
+        ['「休」字像一個人靠在樹旁，意思是？', '休息', ['跑步', '唱歌'], '人靠喺木旁邊嘅休字係乜意思？', '休'],
+        ['「好」字是由「女」和哪個字合起來的？', '子', ['了', '人'], '好字係女字加邊個字？', '好'],
+      ]),
+
+      // --- PRIMARY 2 (小二形近同音、疊詞成語、標點、把被反問、古詩、比喻擬人、閱讀、實用文) ---
+      p2_wongtaisin: parseBank([
+        ['今天天氣（  ）朗，陽光普照。請選出正確的字。', '晴', ['清', '請'], '天氣晴朗，邊個係日字旁嘅晴字？', '晴'],
+        ['溪水十分（  ）澈，能看見小魚游泳。', '清', ['晴', '情'], '溪水清澈，邊個係三點水嘅清字？', '清'],
+        ['妹妹收到生日禮物，心（  ）非常愉快。', '情', ['請', '晴'], '心情愉快，邊個係豎心旁嘅情字？', '情'],
+        ['哥哥在公園裡細心觀察一隻綠色的蜻（  ）。', '蜓', ['挺', '庭'], '蜻蜓嘅蜓字係蟲字旁，邊個啱？', '蜓'],
+        ['我們要用心（  ）閱字典，認識生字的意思。', '查', ['茶', '渣'], '查閱字典嘅查字係邊個？', '查'],
+        ['「休」字是人靠著樹木休息，這屬於哪種造字法？', '會意字', ['象形字', '指事字'], '人靠喺樹木旁邊變成休字，屬於邊種造字法？', '休'],
+        ['「日、月、山、水」都是描繪事物形狀的，稱為？', '象形字', ['形聲字', '會意字'], '日月山水描繪事物外貌，稱為乜字？', '象'],
+        ['「江、河、湖、海」的部首都是三點水，表示意思都與什麼有關？', '水', ['火', '木'], '江河湖海嘅三點水部首都同乜嘢有關？', '江'],
+        ['請問這個問題的答案十分（  ）楚。', '清', ['青', '晴'], '清楚嘅清字係邊個？', '清'],
+        ['花園裡開滿了芬（  ）的鮮花。', '芳', ['方', '訪'], '芬芳鮮花嘅芳字係邊個？', '芳'],
+        ['老師叮囑我們做功課要（  ）心，不可粗心大意。', '細', ['思', '絲'], '細心嘅細字係邊個？', '細'],
+        ['我們要用「部首檢字法」查「請」字，應該查哪個部首？', '言部', ['青部', '水部'], '查字典搵請字，應該查邊個部首？', '請'],
+      ]),
+      p2_tsingma: parseBank([
+        ['小妹妹高高興興（  ）走進校園。', '地', ['的', '得'], '高高興興點樣走進校園？揀的、地定得？', '地'],
+        ['這是一座十分雄偉（  ）大橋。', '的', ['地', '得'], '十分雄偉乜嘢大橋？揀的、地定得？', '的'],
+        ['弟弟在運動會上跑（  ）飛快。', '得', ['的', '地'], '跑乜嘢飛快？揀的、地定得？', '得'],
+        ['哪一個是正確的 AABB 式疊詞？', '開開心心', ['開心開心', '開開開心'], '邊一個係正確嘅疊詞？', '開'],
+        ['形容圖書館裡一點聲音也沒有，應該用哪個疊詞？', '靜悄悄', ['熱鬧鬧', '急匆匆'], '圖書館好安靜，用邊個疊詞形容？', '靜'],
+        ['形容春天公園裡花朵鮮豔美麗，最適合用哪個四字詞語？', '鳥語花香', ['冰天雪地', '電閃雷鳴'], '形容春天景色美麗，用邊個成語？', '香'],
+        ['形容做事十分專心，沒有分心，應該用哪個成語？', '專心致志', ['三心兩意', '半途而廢'], '做事好專心唔分心，係邊個成語？', '專'],
+        ['形容人數非常多、非常擠迫，應該用哪個成語？', '人山人海', ['冷冷清清', '鴉雀無聲'], '好多人擠埋一齊，係邊個成語？', '海'],
+        ['「馬馬虎虎」這個詞語的意思是什麼？', '做事隨便不認真', ['跑得像馬一樣快', '十分勇敢威武'], '馬馬虎虎係乜嘢意思？', '虎'],
+        ['「細心」的反義詞是哪一個？', '粗心', ['專心', '開心'], '細心嘅相反詞係邊個？', '粗'],
+        ['「保護」的近義詞是哪一個？', '愛護', ['破壞', '放棄'], '保護嘅近義詞係邊個？', '護'],
+        ['天空下著毛毛細雨，路面變得（  ）的。', '濕漉漉', ['乾巴巴', '金燦燦'], '落雨之後路面變得點樣？', '濕'],
+      ]),
+      p2_ngongping: parseBank([
+        ['你今天吃過早餐了嗎（  ）', '？', ['。', '，'], '呢句係問句，結尾要用邊個標點符號？', '？'],
+        ['昂坪的天壇大佛真是雄偉壯觀啊（  ）', '！', ['？', '、'], '感嘆句結尾應該用邊個標點符號？', '！'],
+        ['書包裡有中文書（  ）英文書（  ）數學書和筆記本。括號內應用？', '、', ['。', '：'], '列舉並列嘅物品之間，應該用邊個標點？', '、'],
+        ['媽媽笑著說（  ）「今天晚上我們去吃點心吧！」', '：', ['；', '、'], '喺說話內容嘅引號前面，應該用邊個標點？', '：'],
+        ['表示別人直接說出來的話，應該用哪一對標點符號？', '「」', ['（）', '《》'], '標示人物直接講嘅說話，要用邊對標點？', '「'],
+        ['今天是星期日，我們一家人去大嶼山遊玩（  ）', '。', ['？', '、'], '完整嘅陳述句結尾應該用邊個標點？', '。'],
+        ['下列哪一句的標點符號使用完全正確？', '小明問：「請問圖書館在哪裡？」', ['小明問：「請問圖書館在哪裡。」', '小明問？「請問圖書館在哪裡！」'], '邊一句嘅標點符號完全正確？', '問'],
+        ['句子中間短暫停頓，應該用哪一個標點符號？', '，', ['。', '！'], '句子中間停頓一下要用邊個標點？', '，'],
+        ['哇（  ）這隻海豚跳得真高啊！', '，', ['。', '？'], '感嘆詞哇後面應該用邊個標點？', '哇'],
+        ['我喜歡吃的水果有蘋果（  ）橙子（  ）香蕉和西瓜。', '、', ['！', '？'], '列舉幾種水果之間用邊個標點？', '果'],
+        ['老師問大家：「誰願意幫忙派發工作紙（  ）」', '？', ['。', '、'], '引號入面係問句，應該放邊個標點？', '紙'],
+        ['太好了（  ）明天學校放假一天！', '！', ['？', '、'], '表達好開心嘅語氣，用邊個標點？', '好'],
+      ]),
+      p2_airport: parseBank([
+        ['把「我吃完了蘋果」改寫成「把」字句，哪一句正確？', '我把蘋果吃完了。', ['蘋果把我吃完了。', '我吃把蘋果完了。'], '將我吃完了蘋果改寫成把字句。', '把'],
+        ['把「大風吹倒了小樹」改寫成「被」字句，哪一句正確？', '小樹被大風吹倒了。', ['大風被小樹吹倒了。', '小樹把大風吹倒了。'], '將大風吹倒了小樹改寫成被字句。', '被'],
+        ['反問句「這難道不是你的書包嗎？」的意思是？', '這就是你的書包。', ['這不是你的書包。', '我不知道書包是誰的。'], '這難道不是你的書包嗎，真實意思係？', '反'],
+        ['反問句「我們怎麼可以隨地吐痰呢？」的意思是？', '我們不可以隨地吐痰。', ['我們可以隨地吐痰。', '我們喜歡隨地吐痰。'], '我們怎麼可以隨地吐痰呢，意思係？', '痰'],
+        ['將直述句「小明說：『我今天很開心。』」改為複述句：', '小明說，他今天很開心。', ['小明說，我今天很開心。', '小明說，你今天很開心。'], '直述句改複述句，人稱代詞要點改？', '複'],
+        ['將「弟弟不小心打破了花瓶」改為「把」字句：', '弟弟不小心把花瓶打破了。', ['花瓶不小心把弟弟打破了。', '弟弟把不小心打破花瓶了。'], '改寫成把字句，邊句正確？', '瓶'],
+        ['將「貓兒捉住了老鼠」改為「被」字句：', '老鼠被貓兒捉住了。', ['貓兒被老鼠捉住了。', '老鼠把貓兒捉住了。'], '改寫成被字句，邊句正確？', '鼠'],
+        ['重組句子：「飛機／在／藍天上／自由地／飛翔」。', '飛機在藍天上自由地飛翔。', ['藍天上在飛機飛翔自由地。', '自由地飛翔在飛機藍天上。'], '重組成通順嘅句子。', '飛'],
+        ['「因為今天下大雨，（  ）運動會取消了。」應填哪個關聯詞？', '所以', ['但是', '雖然'], '因為今天落大雨，下面應該配邊個關聯詞？', '因'],
+        ['「（  ）這道題目很難，但是我還是算出來了。」應填？', '雖然', ['因為', '如果'], '後面有但是，前面應該配邊個關聯詞？', '雖'],
+        ['「不但……而且……」可以用在哪一句？', '哥哥不但聰明，而且非常勤力。', ['哥哥不但聰明，但是非常勤力。', '哥哥不但聰明，所以非常勤力。'], '邊一句正確使用不但而且？', '且'],
+        ['「如果明天天氣晴朗，我們（  ）去郊外野餐。」應填？', '就', ['才', '卻'], '如果明天天氣好，我們乜嘢去野餐？', '就'],
+      ]),
+      p2_museum: parseBank([
+        ['古詩《靜夜思》：「床前明月光，疑是地上（  ）。」', '霜', ['雪', '露'], '床前明月光，下一句係疑是地上乜嘢？', '霜'],
+        ['《靜夜思》：「舉頭望明月，低頭思（  ）。」', '故鄉', ['朋友', '春天'], '舉頭望明月，下一句係低頭思乜嘢？', '鄉'],
+        ['《靜夜思》的作者是唐代著名詩人哪一位？', '李白', ['杜甫', '孟浩然'], '靜夜思嘅作者係邊位詩人？', '李'],
+        ['古詩《春曉》：「春眠不覺曉，處處聞啼（  ）。」', '鳥', ['花', '蟲'], '春眠不覺曉，處處聞啼乜嘢？', '曉'],
+        ['《春曉》：「夜來風雨聲，花落知（  ）。」', '多少', ['大小', '早晚'], '夜來風雨聲，花落知乜嘢？', '落'],
+        ['古詩《憫農》：「鋤禾日當午，汗滴禾下（  ）。」', '土', ['水', '草'], '鋤禾日當午，汗滴禾下乜嘢？', '土'],
+        ['《憫農》：「誰知盤中飧，粒粒皆（  ）。」', '辛苦', ['快樂', '香甜'], '誰知盤中飧，粒粒皆乜嘢？', '辛'],
+        ['《憫農》這首詩主要教導我們什麼道理？', '珍惜糧食，不可浪費', ['夏天不要出門', '多去田裡玩耍'], '憫農教導我哋乜嘢道理？', '農'],
+        ['古詩《登鸛雀樓》：「欲窮千里目，更上一層（  ）。」', '樓', ['山', '天'], '欲窮千里目，下一句係更上一層乜嘢？', '樓'],
+        ['古詩《詠鵝》：「白毛浮綠水，紅掌撥清（  ）。」', '波', ['風', '雨'], '白毛浮綠水，紅掌撥清乜嘢？', '波'],
+        ['《靜夜思》表達了詩人什麼感情？', '思念家鄉的感情', ['慶祝新年的喜悅', '爬山的辛苦'], '靜夜思表達咗詩人乜嘢感情？', '思'],
+        ['《春曉》描寫的是哪一個季節的早晨？', '春天', ['冬天', '秋天'], '春曉描寫嘅係邊個季節？', '春'],
+      ]),
+      p2_kaitak: parseBank([
+        ['「彎彎的月亮像一艘金色的小船。」這句用了哪種修辭手法？', '比喻', ['擬人', '反問'], '月亮像小船，用咗邊種修辭手法？', '喻'],
+        ['「清晨，花朵在微風中快樂地點頭微笑。」這句用了哪種修辭？', '擬人', ['比喻', '誇張'], '花朵點頭微笑，用咗邊種修辭手法？', '擬'],
+        ['「小鳥在樹枝上開心地唱著動聽的歌。」這句用了哪種修辭？', '擬人', ['比喻', '設問'], '小鳥開心唱歌，屬於邊種修辭？', '唱'],
+        ['「紅通通的太陽像一個大火球。」這句把太陽比喻成什麼？', '大火球', ['小船', '棉被'], '呢句比喻句將太陽比喻做乜嘢？', '球'],
+        ['下列哪一句是「比喻句」？', '白雲像軟綿綿的棉花糖。', ['白雲在天空中散步。', '他長得很像他的爸爸。'], '邊一句係真正嘅比喻句？', '雲'],
+        ['下列哪一句是「擬人句」？', '小草探出頭來看看春天。', ['小草綠油油的，非常好看。', '小草像綠色的地毯。'], '邊一句係擬人句？', '探'],
+        ['「秋天的落葉像蝴蝶一樣在空中飛舞。」這句運用了？', '比喻', ['反問', '排比'], '落葉像蝴蝶飛舞，運用咗邊種修辭？', '蝶'],
+        ['「太陽公公害羞地躲進了雲層後面。」這句運用了？', '擬人', ['比喻', '對偶'], '太陽公公害羞躲入雲層，運用咗邊種修辭？', '羞'],
+        ['「清澈的湖面像一面明亮的大鏡子。」這句的比喻詞是？', '像', ['清澈', '鏡子'], '呢句嘅比喻詞係邊個字？', '鏡'],
+        ['「雷公公生氣地大聲吼叫起來。」這句把雷聲當作人來寫，是？', '擬人', ['比喻', '設問'], '雷公公生氣吼叫，係邊種修辭？', '雷'],
+        ['「哥哥跑起來快得像一陣風。」這句形容哥哥？', '跑得非常快', ['喜歡吹風', '身體很輕'], '快得像一陣風，形容哥哥點樣？', '快'],
+        ['「小鬧鐘每天準時叫我起床。」這句運用了哪種修辭？', '擬人', ['比喻', '反問'], '小鬧鐘叫我起床，運用咗邊種修辭？', '鐘'],
+      ]),
+      p2_wetland: parseBank([
+        ['按事情發生的先後次序來寫文章，這種敘述方法稱為？', '順敘法', ['倒敘法', '插敘法'], '按時間先後次序寫故事叫做乜嘢敘述法？', '順'],
+        ['排句成段：①吃過早餐 ②我刷牙洗臉 ③早上我起床了 ④然後背書包上學。正確次序是？', '③②①④', ['①②③④', '②③④①'], '請按時間先後排出正確順序。', '序'],
+        ['寓言《龜兔賽跑》中，兔子為什麼會輸給烏龜？', '因為兔子驕傲大意，中途睡著了', ['因為烏龜會飛', '因為兔子迷路了'], '龜兔賽跑入面點解兔仔會輸？', '驕'],
+        ['《龜兔賽跑》告訴我們什麼做人道理？', '不可驕傲，堅持努力才能成功', ['不要參加比賽', '睡覺對身體不好'], '龜兔賽跑帶出乜嘢道理？', '持'],
+        ['閱讀短文時，我們要找出「段落大意」，就是找出這一段的？', '主要內容', ['最後一個字', '最長的詞語'], '概括段落大意係指搵出乜嘢？', '意'],
+        ['排句成段：①把種子放進泥土裡 ②小芽長出來了 ③先挖一個小洞 ④定時澆水。正確順序是？', '③①④②', ['①③②④', '④③①②'], '種花嘅先後步驟邊個先啱？', '種'],
+        ['小紅在公園拾到一個銀包，她交給了管理員叔叔。小紅是個怎樣的孩子？', '拾金不昧、誠實善良', ['粗心大意', '自私自利'], '拾到銀包交畀管理員，反映小紅點樣？', '誠'],
+        ['「首先……接著……然後……最後……」這組詞語主要用來表示？', '事情發生的先後次序', ['事物的顏色', '天氣的變化'], '首先接著然後最後用來表示乜嘢？', '接'],
+        ['《烏鴉喝水》中，聰明的烏鴉用什麼方法喝到瓶裡的水？', '把小石子一顆顆投進瓶裡讓水位上升', ['把水瓶打破', '請大象幫忙'], '烏鴉點樣飲到水樽入面嘅水？', '鴉'],
+        ['寫作記敘文時，通常需要交代清楚時間、地點、人物和？', '事情的經過與結果', ['天氣預報', '書本價錢'], '寫記敘文要交代時間地點人物同乜嘢？', '記'],
+        ['「小華生病了，同學們都很關心他，放學後去探望他。」這段的大意是？', '同學們關心並探望生病的小華', ['小華不喜歡上學', '放學後天氣很好'], '呢段文字嘅大意係乜嘢？', '探'],
+        ['排句成段：①下雨了 ②天空烏雲密佈 ③大家撐起雨傘 ④街上頓時開滿傘花。順序是？', '②①③④', ['①②③④', '③④①②'], '按自然先後次序排好呢四句。', '傘'],
+      ]),
+      p2_avenue: parseBank([
+        ['寫信給表姐時，信件開頭第一行頂格應該寫什麼？', '稱謂（如：親愛的表姐：）', ['寫信日期', '自己的名字'], '寫書信第一行頂格要寫乜嘢？', '稱'],
+        ['書信的結尾，寄信人的名字（下款）一般寫在哪個位置？', '右下方', ['左上方', '正中央'], '書信下款自己嘅名寫喺邊度？', '款'],
+        ['寫信的日期通常寫在書信的哪個位置？', '下款名字的下面', ['稱謂的上面', '信封背面'], '書信嘅日期寫喺邊個位置？', '期'],
+        ['寫「生日邀請卡」給同學，以下哪一項資料最重要不可漏寫？', '派對的日期、時間和地點', ['自己最喜歡的顏色', '昨天的功課'], '邀請卡最唔可以漏寫乜嘢資料？', '邀'],
+        ['寫信給長輩（例如爺爺奶奶），適合用哪一句祝頌語？', '祝 身體健康', ['祝 學業進步', '祝 玩得開心'], '寫信畀長輩最適合用邊句祝頌語？', '祝'],
+        ['寫信給同齡好朋友，適合用哪一句祝頌語？', '祝 學業進步', ['祝 福如東海', '祝 龍馬精神'], '寫信畀同學好朋友適合用邊句祝頌語？', '進'],
+        ['書信正文每段開頭，通常需要空出幾格？', '兩格', ['十格', '不用空格'], '書信同文章每段開頭要空幾格？', '格'],
+        ['邀請卡的稱謂後面，應該加上哪一個標點符號？', '冒號（：）', ['句號（。）', '問號（？）'], '稱謂後面要加邊個標點符號？', '冒'],
+        ['寫信時，「此致」或「祝」之後另起一行頂格寫的叫什麼？', '祝頌語', ['正文', '下款'], '寫喺結尾祝福對方嘅說話叫乜嘢？', '頌'],
+        ['收到別人的邀請卡，如果不能出席，有禮貌的做法是？', '盡早通知對方並表示感謝與歉意', ['什麼也不說', '把邀請卡丟掉'], '去唔到派對應該點做先有禮貌？', '禮'],
+        ['「親愛的媽媽：」在書信格式中屬於哪一部分？', '上款（稱謂）', ['下款', '日期'], '親愛的媽媽屬於書信邊一部分？', '上'],
+        ['看圖寫話時，仔細觀察圖畫後，應該？', '按順序寫出時間、地點、人物和動作', ['只寫三個字', '隨便亂猜無關的事'], '看圖寫話應該點寫先清楚？', '圖'],
+      ]),
+
+      // --- PRIMARY 3 (小三錯別字、擬聲成語、助詞標點、查字典改病句、六何法、實用文、古詩說明文、傳統文化) ---
+      p3_palace: parseBank([
+        ['請找出句子中的錯別字：「我們要刻苦學息，不可懶惰。」哪個字寫錯了？', '息（應為：習）', ['刻', '懶'], '搵出句子入面嘅錯別字：刻苦學息。', '習'],
+        ['請找出錯別字：「博物館裡珍藏了許多珍貴的古董文勿。」', '勿（應為：物）', ['珍', '董'], '搵出錯別字：古董文勿。', '物'],
+        ['請找出錯別字：「同學們整齊地排隊進如禮堂。」', '如（應為：入）', ['整', '齊'], '搵出錯別字：排隊進如禮堂。', '入'],
+        ['「北風（  ）地吹著，樹枝不停搖晃。」應填哪個擬聲詞？', '呼呼', ['滴答', '叮噹'], '形容北風吹嘅聲音用邊個擬聲詞？', '呼'],
+        ['「小溪的流水（  ）地流向遠方。」應填哪個擬聲詞？', '潺潺', ['轟隆', '呱呱'], '形容溪水流動聲音嘅擬聲詞係？', '潺'],
+        ['「青蛙在荷葉上（  ）地叫個不停。」應填哪個擬聲詞？', '呱呱', ['汪汪', '喵喵'], '青蛙叫聲係邊個擬聲詞？', '呱'],
+        ['成語「守株待兔」勸戒人們什麼道理？', '不要存有僥倖心理，要靠自己努力', ['要愛護小兔子', '種樹非常容易'], '成語守株待兔勸戒我哋乜嘢道理？', '株'],
+        ['成語「亡羊補牢」的意思是？', '出了錯後及時補救，還不算太晚', ['羊群都跑光了沒有辦法', '每天都要修理房子'], '成語亡羊補牢係乜嘢意思？', '牢'],
+        ['成語「畫蛇添足」比喻什麼行為？', '做了多餘的事，反而把事情弄糟', ['畫畫技巧非常高超', '蛇長出了四隻腳'], '成語畫蛇添足比喻乜嘢？', '添'],
+        ['「他總是（  ），做事沒耐性，結果一事無成。」應填哪個成語？', '半途而廢', ['堅持不懈', '聚精會神'], '做事做到一半放棄叫乜嘢成語？', '廢'],
+        ['辨別形近字：「（  ）論做什麼事，都要全力以赴。」', '無', ['撫', '舞'], '無論嘅無字係邊個？', '無'],
+        ['辨別同音字：「媽媽給我買了一雙新（  ）子。」', '鞋', ['孩', '協'], '新鞋子嘅鞋字係邊個？', '鞋'],
+      ]),
+      p3_tram: parseBank([
+        ['「我去年曾經去（  ）香港故宮參觀。」應填哪個助詞？', '過', ['著', '了'], '表示曾經有過嘅經歷，填了、著定過？', '過'],
+        ['「妹妹正拿（  ）一枝雪糕，笑得很甜。」應填哪個助詞？', '著', ['過', '得'], '表示動作正在持續，填邊個助詞？', '著'],
+        ['「叮叮電車終於到站（  ），乘客陸續上車。」應填哪個助詞？', '了', ['著', '地'], '表示動作已經完成，填邊個助詞？', '了'],
+        ['「他高興（  ）跳了起來。」應填哪個助詞？', '得', ['的', '地'], '高興到跳起來，中間填的、地定得？', '得'],
+        ['「我最愛閱讀《西遊記》這本書。」當中《》是什麼標點符號？', '書名號', ['專名號', '引號'], '西遊記外面的雙箭咀符號叫乜嘢名？', '書'],
+        ['用來標示人名、地名、朝代名的直線標點符號稱為？', '專名號', ['書名號', '省略號'], '劃喺人名或地名下面嘅線叫乜嘢號？', '專'],
+        ['「菜市場裡有白菜、番茄、蘿蔔……」當中的「……」是什麼標點？', '省略號', ['破折號', '分號'], '六點表示仲有好多未列完叫乜嘢號？', '省'],
+        ['中文的「省略號」標準寫法共有幾個小圓點？', '六個點', ['兩個點', '十個點'], '中文省略號標準有幾多粒點？', '點'],
+        ['「清脆（  ）叮叮聲在繁忙（  ）街道上迴盪。」兩個括號應填？', '的、的', ['地、得', '得、的'], '名詞前面嘅形容詞後應該填邊個字？', '街'],
+        ['「同學們專心（  ）聽老師講課。」應填？', '地', ['的', '得'], '動詞聽前面用邊個助詞？', '專'],
+        ['下列哪一項應該加上「書名號」？', '安徒生童話', ['香港特別行政區', '李白'], '邊一項係書本名應該加書名號？', '童'],
+        ['「這件事說來話長（  ）」表示語氣未完或思考停頓，應填？', '……', ['、', '《》'], '表示語氣未講完嘅停頓要用邊個標點？', '停'],
+      ]),
+      p3_jao: parseBank([
+        ['使用部首查字典時，查「闊」字應該查哪一個部首？', '門部', ['水部', '舌部'], '查闊字要查邊個部首？', '闊'],
+        ['查「國」字時，部首是「囗部」，除去部首後應數多少畫？', '八畫', ['三畫', '十五畫'], '國字除咗大口部首入面個或字有幾畫？', '國'],
+        ['如果只知道字的讀音而不知道字形，查詞典時最適合用？', '音序／拼音檢字法', ['部首檢字法', '筆畫檢字法'], '知讀音唔知點寫，最啱用邊種檢字法？', '音'],
+        ['修改病句：「昨天晚上，我和爸爸去公園看太陽。」錯在哪裡？', '不合常理（晚上沒有太陽）', ['缺少動詞', '多了一個字'], '尋晚去公園睇太陽呢句病句錯喺邊？', '晚'],
+        ['修改病句：「小明是一個誠實又乖巧的聰明好學生，非常誠實。」毛病是？', '語意重複（重複了誠實）', ['標點錯誤', '詞序顛倒'], '句入面寫咗兩次誠實屬於乜嘢病句？', '重'],
+        ['修改病句：「我今天穿了一件白色的襯衫和一頂帽子。」應如何改正？', '「和戴了一頂帽子」（帽子不能用穿）', ['把白色改為紅色', '把今天改為明天'], '著衫同戴帽搭配不當要點改？', '戴'],
+        ['修改病句：「操場上，同學們高興地聽見了鐘聲。」哪裡不合理？', '搭配不當（聽見不能用高興地修飾）', ['沒有地點', '鐘聲寫錯字'], '邊度用詞唔合理？', '鐘'],
+        ['以下哪一句沒有語病，表達最通順？', '我養成每天早睡早起的好習慣。', ['我改正了每天早睡早起的好習慣。', '我每天早睡早起養成了。'], '邊一句係完全通順無語病？', '習'],
+        ['查「想」字時，應該在字典裡查哪一個部首？', '心部', ['木部', '目部'], '想字嘅部首係邊一個？', '想'],
+        ['查「辦」字（沒有明顯偏旁時）若找不到部首，可改用哪種檢字法？', '難檢字筆畫索引', ['亂翻每一頁', '直接放棄'], '難分辨部首嘅字可以用字典邊個索引？', '檢'],
+        ['把兩句合併：「哥哥喜歡游泳。」「哥哥喜歡打籃球。」最精簡的是？', '哥哥喜歡游泳和打籃球。', ['哥哥喜歡游泳，哥哥喜歡打籃球。', '哥哥游泳打籃球喜歡。'], '將兩句合併得最簡潔通順。', '泳'],
+        ['修改病句：「天空飄著五顏六色的紅氣球。」錯在哪裡？', '前後矛盾（五顏六色與紅氣球矛盾）', ['氣球不會飄', '缺少主語'], '五顏六色嘅紅氣球係乜嘢語病？', '盾'],
+      ]),
+      p3_stanley: parseBank([
+        ['閱讀記敘文常用的「六何法」包括：何時、何地、何人、何事、為何和？', '如何', ['何價', '何色'], '六何法仲差最後一個何乜嘢？', '何'],
+        ['「星期六上午，陳老師帶小三同學到赤柱寫生。」句中「何時」是？', '星期六上午', ['赤柱', '陳老師'], '呢句入面嘅何時係指乜嘢？', '時'],
+        ['「星期六上午，陳老師帶小三同學到赤柱寫生。」句中「何地」是？', '赤柱', ['星期六上午', '寫生'], '呢句入面嘅何地係指邊度？', '赤'],
+        ['「為了慶祝母親節，小美親手摺了一束紙康乃馨送給媽媽。」句中「為何」是？', '為了慶祝母親節', ['小美和媽媽', '紙康乃馨'], '呢句嘅為何原因係乜嘢？', '母'],
+        ['「弟弟不小心摔倒了，姐姐連忙扶起他並替他貼上膠布。」句中「如何」處理？', '連忙扶起他並替他貼上膠布', ['弟弟摔倒了', '姐姐很生氣'], '家姐點樣處理，即係六何法嘅如何？', '扶'],
+        ['閱讀長文章時，邊讀邊用鉛筆把關鍵句子畫起來，這叫什麼閱讀策略？', '畫重點（摘錄關鍵詞句）', ['背誦全文', '跳過不讀'], '邊讀邊畫低關鍵字句叫乜嘢閱讀策略？', '點'],
+        ['找段落中心句（主題句）時，它最常出現在段落的哪個位置？', '段首或段尾', ['必定在正中間第三字', '只在標題裡'], '段落中心句通常出現喺邊度？', '段'],
+        ['「這隻流浪小狗渾身發抖，縮在街角。」從這句可推論小狗當時？', '又冷又害怕', ['剛吃飽很開心', '準備去賽跑'], '從渾身發抖縮喺街角可以推論小狗點樣？', '抖'],
+        ['回答閱讀理解的簡答題時，最規範的作答方式是？', '用完整通順的句子回答重點', ['只寫一個字', '把整篇文章抄一遍'], '答閱讀理解簡答題應該點答先好？', '答'],
+        ['「今天下起傾盆大雨，街道變成了小河。」句中「傾盆大雨」意思是？', '雨下得非常大、非常急', ['雨滴像花盆一樣圓', '只下了幾滴小雨'], '傾盆大雨係形容雨點樣？', '盆'],
+        ['想快速知道一篇故事講什麼，可以先看文章的？', '標題和插圖', ['頁碼數字', '印刷日期'], '想快速預測故事內容可以先睇乜嘢？', '標'],
+        ['閱讀說明文時，將資料整理成表格（填表題）有助於？', '清晰比較事物的特點與分類', ['讓文章變長', '不用讀內文'], '整理填表題對閱讀有乜幫助？', '表'],
+      ]),
+      p3_taio: parseBank([
+        ['寫「日記」時，開頭第一行通常需要寫清楚什麼資料？', '日期、星期和天氣', ['別人的地址', '活動票價'], '寫日記第一行要寫清楚乜嘢？', '晴'],
+        ['寫「便條」（留言條）的主要目的是什麼？', '簡短清楚地留言通知對方事情', ['寫一篇長篇童話故事', '用來記錄古詩'], '寫便條主要用途係乜嘢？', '條'],
+        ['媽媽外出買菜前留便條給小明，便條內容必須包括？', '稱謂、簡短留言、署名與日期時間', ['十個成語', '全家人的身高'], '便條必須包含邊幾項要素？', '留'],
+        ['設計一張「大澳文化體驗日」活動傳單，哪項資料必不可少？', '活動名稱、日期、時間、地點及報名方法', ['設計者的日記', '昨天的晚餐'], '活動傳單最緊要寫清楚乜嘢？', '傳'],
+        ['「感謝卡」主要是用來表達什麼心意？', '感謝別人的幫助或關懷', ['通知大家明天考試', '借用圖書'], '感謝卡係用來表達乜嘢心意？', '感'],
+        ['農曆新年送給長輩的「賀卡」，最適合寫哪一句祝賀語？', '恭賀新禧，身體健康', ['祝你早日康復', '對不起，請原諒我'], '新年賀卡最啱寫邊句祝賀語？', '賀'],
+        ['寫「日記」時，需要寫「上款稱謂（如：親愛的……）」嗎？', '不需要', ['一定要寫', '必須寫三個稱謂'], '日記需唔需要寫上款稱謂？', '記'],
+        ['便條的「署名（下款）」和「日期時間」應該寫在哪裡？', '正文右下方', ['正文左上方', '正文正中間'], '便條嘅署名同日期寫喺邊？', '署'],
+        ['想邀請同學參加週六的環保清潔義工活動，最適合發送哪種實用文？', '活動傳單或邀請卡', ['日記', '道歉信'], '宣傳活動邀請大家參加，最啱用邊種實用文？', '動'],
+        ['在寫「日記」時，應該主要記錄什麼內容？', '當天發生的難忘事情與個人感受', ['抄寫字典十頁', '編造假新聞'], '日記最主要記錄乜嘢內容？', '受'],
+        ['寫「感謝卡」給細心教導的老師，合適的開頭稱謂是？', '敬愛的陳老師：', ['喂，老師：', '親愛的小弟：'], '寫感謝卡畀老師，邊個稱謂最有禮貌？', '敬'],
+        ['實用文寫作最重要的原則是？', '格式正確、資料清楚、語氣得體', ['字數越多越好', '不需要交代時間地點'], '寫實用文最重要係乜嘢原則？', '實'],
+      ]),
+      p3_lionrock: parseBank([
+        ['介紹「大熊貓的外貌、生活習性和飲食」的文章，屬於哪一種文體？', '說明文', ['日記', '童話'], '客觀介紹大熊貓習性嘅文章係邊種文體？', '說'],
+        ['「成年大熊貓體長約一米二至一米八，體重可達一百公斤。」這句用了哪種說明方法？', '列數字', ['比喻', '反問'], '用具體數字去介紹事物，叫做乜嘢說明方法？', '數'],
+        ['古詩《遊子吟》：「慈母手中線，遊子身上（  ）。」', '衣', ['帽', '鞋'], '慈母手中線，下一句係遊子身上乜嘢？', '衣'],
+        ['《遊子吟》：「誰言寸草心，報得三春（  ）。」', '暉', ['光', '風'], '誰言寸草心，下一句係報得三春乜嘢？', '暉'],
+        ['《遊子吟》歌頌的是世界上最偉大的哪一種愛？', '母愛', ['友情', '師生情'], '遊子吟歌頌嘅係邊一種偉大嘅愛？', '愛'],
+        ['寓言故事《坐井觀天》比喻怎樣的人？', '眼界狹窄、見識短淺的人', ['喜歡觀察星空的人', '非常有學問的人'], '坐井觀天比喻邊一種人？', '井'],
+        ['寓言《狐假虎威》中，森林裡的動物其實是在害怕誰？', '狐狸身後的老虎', ['狐狸自己', '小兔子'], '狐假虎威入面啲動物其實怕緊邊個？', '狐'],
+        ['《掩耳盜鈴》的故事告訴我們什麼道理？', '自欺欺人只會害了自己', ['鈴鐺的聲音很好聽', '捂住耳朵就能聽不見'], '掩耳盜鈴講緊乜嘢道理？', '鈴'],
+        ['「獅子山像一頭伏在九龍北面的雄獅，守護著香港。」這句用了？', '比喻和擬人', ['列數字', '設問'], '獅子山像雄獅守護香港，用咗邊種手法？', '獅'],
+        ['說明文的語言特色通常是怎樣的？', '準確、客觀、簡明清楚', ['誇張、胡亂想像', '充滿疑問'], '說明文嘅語言特色係點樣？', '準'],
+        ['古詩《清明》：「清明時節雨紛紛，路上行人欲（  ）。」', '斷魂', ['回家', '開心'], '清明時節雨紛紛，下一句係路上行人欲乜嘢？', '魂'],
+        ['寓言故事通常篇幅短小，但結尾都蘊含著什麼？', '深刻的人生道理或教訓', ['一道數學算式', '一張天氣圖'], '寓言故事最大特色係蘊含乜嘢？', '寓'],
+      ]),
+      p3_chekung: parseBank([
+        ['農曆五月初五是哪一個中華傳統節日，香港會舉行扒龍舟比賽？', '端午節', ['中秋節', '重陽節'], '農曆五月初五扒龍舟食糉係邊個節日？', '端'],
+        ['農曆八月十五，一家人賞月、吃月餅、玩燈籠的是哪個節日？', '中秋節', ['清明節', '端午節'], '八月十五賞月食月餅係邊個節日？', '秋'],
+        ['農曆九月初九，人們有登高望遠和敬老傳統的是哪個節日？', '重陽節', ['元宵節', '中秋節'], '農曆九月初九登高敬老係邊個節日？', '重'],
+        ['農曆正月十五，逛花燈會、猜燈謎、吃湯圓的是哪個節日？', '元宵節', ['清明節', '重陽節'], '正月十五猜燈謎食湯圓係邊個節日？', '宵'],
+        ['香港市民常在農曆新年到沙田車公廟轉動風車，寓意什麼？', '祈求新一年好運順遂', ['測試風速大小', '慶祝中秋節'], '去車公廟轉風車寓意乜嘢？', '車'],
+        ['把廣東話口語「佢琴日唔記得帶功課」轉為規範書面語：', '他昨天忘記帶功課了。', ['他昨日不記帶功課。', '佢昨天忘記帶功課。'], '將廣東話佢琴日唔記得帶功課轉成書面語。', '忘'],
+        ['把廣東話口語「我哋一齊去公園玩啦」轉為規範書面語：', '我們一起去公園玩吧！', ['我們齊去公園玩啦！', '我地一起去公園玩吧！'], '將我哋一齊去公園玩啦轉成書面語。', '們'],
+        ['把廣東話口語「呢度好靚呀」轉為規範書面語：', '這裡真美麗啊！', ['呢裡真美麗啊！', '這度真靚啊！'], '將呢度好靚呀轉成書面語。', '麗'],
+        ['與長輩或老師交談時，怎樣表現出良好的中華傳統禮儀？', '態度恭敬、專心聆聽、使用禮貌用語', ['隨意插嘴打斷', '背對著別人說話'], '同長輩傾計應該點表現先有禮貌？', '敬'],
+        ['乘搭港鐵看見行動不便的長者上車，有公德心的做法是？', '主動讓座給有需要的人', ['假裝睡著不理會', '把書包放在座位上'], '搭港鐵見到有需要嘅長者應該點做？', '讓'],
+        ['「飲水思源」這個中華美德提醒我們什麼？', '要懂得感恩，不忘別人的恩情', ['口渴時一定要喝山泉水', '每天要多喝水'], '飲水思源提醒我哋要懂得乜嘢？', '恩'],
+        ['清明節的主要傳統習俗是什麼？', '掃墓祭祖、緬懷先人', ['派發紅封包', '舞火龍'], '清明節主要習俗係乜嘢？', '墓'],
+      ]),
+      p3_icc: parseBank([
+        ['「這幅畫畫（  ）栩栩如生，彷彿真的一樣。」應填？', '得', ['的', '地'], '畫得栩栩如生，中間填邊個字？', '栩'],
+        ['「他（  ）看書，（  ）做筆記，十分勤奮。」應填哪組關聯詞？', '一邊……一邊……', ['雖然……但是……', '因為……所以……'], '同時做兩樣動作要用邊組關聯詞？', '邊'],
+        ['下列哪一個成語是褒義詞（讚美人的好詞）？', '拾金不昧', ['自私自利', '半途而廢'], '邊一個係讚美人嘅褒義成語？', '昧'],
+        ['「雖然天色已晚，但是維港兩岸依然燈火輝煌。」這句是什麼關係？', '轉折關係', ['因果關係', '假設關係'], '雖然但是表達嘅係乜嘢句子關係？', '折'],
+        ['把「清潔工人把街道打掃得乾乾淨淨」改寫成「被」字句：', '街道被清潔工人打掃得乾乾淨淨。', ['清潔工人被街道打掃得乾乾淨淨。', '街道把清潔工人打掃乾淨。'], '改寫成被字句，邊一句先啱？', '掃'],
+        ['以下哪一組詞語全部沒有錯別字？', '繁榮、珍惜、勇敢', ['繁榮、珍息、勇敢', '煩榮、珍惜、勇感'], '邊一組詞語全部無錯別字？', '榮'],
+        ['「香港是個中西文化薈萃的國際大都會。」這句中「薈萃」的意思是？', '聚集、匯合在一起', ['互相分開', '消失不見'], '中西文化薈萃入面薈萃係乜意思？', '萃'],
+        ['寫作記敘短文時，想要文章更生動感人，應該多描寫？', '人物的動作、神態、語言和內心感受', ['只寫日期和天氣', '不斷重複同一句話'], '點樣令記敘文寫得更生動？', '神'],
+        ['「一寸光陰一寸金，寸金難買寸光陰。」勸我們要？', '珍惜時間，努力學習', ['多買黃金', '不要看時鐘'], '一寸光陰一寸金勸我哋要點做？', '陰'],
+        ['讀懂一則活動傳單後，如果要向同學口頭轉述，最關鍵要講清楚？', '活動時間、地點、內容和報名須知', ['傳單紙張的重量', '字體的顏色'], '向同學轉述活動傳單要講清楚乜嘢？', '述'],
+        ['「只要我們團結一致，（  ）能克服一切困難。」應填？', '就', ['才', '卻'], '只要……後面要配邊個關聯詞？', '團'],
+        ['「只有堅持每天閱讀，（  ）能不斷提升語文能力。」應填？', '才', ['就', '但'], '只有……後面要配邊個關聯詞？', '提'],
+      ]),
+    };
+
+    // P1 Special Game 1: 部件煉金台 (12 Compound Characters, Manual Next Button!)
+    const ALCHEMY_POOL = [
+      { target: '明', parts: ['日', '月'], pool: ['日', '月', '水', '木'], explain: '太陽「日」加上月亮「月」，一起照耀就變成光明的「明」字！' },
+      { target: '林', parts: ['木', '木'], pool: ['木', '木', '火', '山'], explain: '兩棵樹「木」加上「木」，排在一起就是樹林的「林」字！' },
+      { target: '休', parts: ['亻', '木'], pool: ['亻', '木', '口', '日'], explain: '一個人「亻」靠在大樹「木」旁邊乘涼，就是休息的「休」字！' },
+      { target: '好', parts: ['女', '子'], pool: ['女', '子', '木', '水'], explain: '媽媽「女」抱著小寶寶「子」，就是美好溫馨的「好」字！' },
+      { target: '看', parts: ['手', '目'], pool: ['手', '目', '口', '火'], explain: '把手「手」搭在眼睛「目」上面向遠方望，就是看見的「看」字！' },
+      { target: '尖', parts: ['小', '大'], pool: ['小', '大', '山', '石'], explain: '上面「小」、下面「大」，就像削好的鉛筆頭，是尖銳的「尖」字！' },
+      { target: '男', parts: ['田', '力'], pool: ['田', '力', '口', '月'], explain: '在農「田」裡出「力」耕種的人，就是男生的「男」字！' },
+      { target: '鮮', parts: ['魚', '羊'], pool: ['魚', '羊', '鳥', '水'], explain: '「魚」肉加上「羊」肉一起煮湯味道鮮美，就是新鮮的「鮮」字！' },
+      { target: '鳴', parts: ['口', '鳥'], pool: ['口', '鳥', '山', '手'], explain: '小「鳥」張開嘴巴「口」唱歌，就是鳥鳴的「鳴」字！' },
+      { target: '岩', parts: ['山', '石'], pool: ['山', '石', '水', '木'], explain: '高「山」上堅硬的大「石」，合起來就是岩石的「岩」字！' },
+      { target: '晴', parts: ['日', '青'], pool: ['日', '青', '氵', '言'], explain: '太陽「日」掛在「青」藍色的天空上，就是晴天的「晴」字！' },
+      { target: '清', parts: ['氵', '青'], pool: ['氵', '青', '日', '火'], explain: '三點水「氵」加上「青」字，形容溪水乾淨透明，就是清楚的「清」字！' },
+    ];
+
+    // P1 Special Game 2: 捉錯字怪獸 (12 Visual Discrimination + Mirror Flip Challenges)
+    const MONSTER_POOL = [
+      { word: '大人', targetChar: '大', fake: '太', mirror: false, hint: '小心！「太」比「大」多了一點！' },
+      { word: '好朋友', targetChar: '好', fake: '好', mirror: true,  hint: '怪獸把「好」字左右反轉了！' },
+      { word: '白雲', targetChar: '白', fake: '自', mirror: false, hint: '「自」裡面有兩橫，「白」只有一橫！' },
+      { word: '日光', targetChar: '日', fake: '目', mirror: false, hint: '太陽的「日」裡面只有一橫！' },
+      { word: '大樹', targetChar: '木', fake: '本', mirror: false, hint: '「本」比「木」下面多了一橫！' },
+      { word: '開心', targetChar: '開', fake: '開', mirror: true,  hint: '仔細看看哪一個「開」字左右倒轉了！' },
+      { word: '清水', targetChar: '水', fake: '水', mirror: true,  hint: '找出左右反轉了的「水」字怪獸！' },
+      { word: '天安門', targetChar: '天', fake: '夫', mirror: false, hint: '「夫」的豎撇穿出了頭頂，「天」沒有！' },
+      { word: '王子', targetChar: '王', fake: '玉', mirror: false, hint: '「玉」比「王」多了一點！' },
+      { word: '春天', targetChar: '春', fake: '春', mirror: true,  hint: '捉出左右反轉的「春」字怪獸！' },
+      { word: '左右', targetChar: '右', fake: '石', mirror: false, hint: '「右」上面穿出頭，「石」的頭是平的！' },
+      { word: '明天', targetChar: '明', fake: '明', mirror: true,  hint: '哪一個「明」字的日月反轉了？' },
+    ];
+
+    // P1 Special Game 3: 筆順魔法陣 (12 Core Basic Characters)
+    const STROKE_POOL = [
+      { char: '山', guide: '先寫中間一豎，再寫左豎折，最後右豎。' },
+      { char: '水', guide: '先寫中間豎鉤，再寫左邊橫撇，最後右邊撇捺。' },
+      { char: '火', guide: '先寫左右兩點，再寫中間一撇，最後一捺。' },
+      { char: '日', guide: '先寫左豎、橫折，再寫中間橫，最後封底橫。' },
+      { char: '月', guide: '先寫左撇、橫折鉤，最後寫裡面兩短橫。' },
+      { char: '木', guide: '先寫一橫，再寫一豎，最後寫撇和捺。' },
+      { char: '人', guide: '先寫左邊一撇，再寫右邊一捺。' },
+      { char: '大', guide: '先寫一橫，再寫一撇，最後寫一捺。' },
+      { char: '上', guide: '先寫一豎，再寫中間短橫，最後底長橫。' },
+      { char: '下', guide: '先寫上面長橫，再寫中間一豎，最後一點。' },
+      { char: '口', guide: '先寫左豎、橫折，最後一橫封口。' },
+      { char: '田', guide: '先寫外框左豎橫折，再寫裡面的橫和豎，最後封底。' },
+    ];
+
+    // Unified Vocabulary List for Pokedex
+    const POKEDEX_CHARS = [
+      ['花','自然','花朵、開花','艹'], ['草','自然','青草、草地','艹'], ['樹','自然','大樹、樹木','木'], ['水','自然','清水、海水','水'],
+      ['火','自然','大火、火車','火'], ['日','自然','日出、太陽','日'], ['月','自然','月亮、中秋','月'], ['山','自然','高山、獅子山','山'],
+      ['茶','生活','奶茶、飲茶','艹'], ['奶','生活','牛奶、奶茶','女'], ['包','生活','麵包、書包','勹'], ['飯','生活','白飯、吃飯','食'],
+      ['魚','動物','金魚、鮮魚','魚'], ['貓','動物','熊貓、小貓','豸'], ['鳥','動物','小鳥、飛鳥','鳥'], ['學','校園','上學、學校','子'],
+      ['書','校園','書本、看書','曰'], ['友','校園','朋友、友愛','又'], ['明','字理','光明、明天','日'], ['林','字理','樹林、森林','木'],
+      ['休','字理','休息、午休','亻'], ['好','字理','美好、好人','女'], ['晴','小二','晴朗、晴天','日'], ['清','小二','清澈、清楚','氵'],
+      ['情','小二','心情、友情','忄'], ['霜','古詩','白霜、秋霜','雨'], ['曉','古詩','春曉、知曉','日'], ['喻','修辭','比喻、家喻戶曉','口'],
+      ['習','小三','學習、溫習','羽'], ['誠','品德','誠實、真誠','言'], ['端','節日','端午、端正','立'], ['恩','品德','感恩、恩情','心'],
+    ].map(([char, tag, words, radical]) => ({ char, tag, words, radical }));
+
+    /* ============================================================================
+       6. DATA-DRIVEN MISSION NPCs GENERATOR (CLEAN & REUSABLE)
+       ============================================================================ */
+    function makeNpc(id, zone, ox, oy, icon, label, title, bg, bankKey, specialType = null) {
+      const z = (id.startsWith('p3_') ? WORLD_ZONES.p3 : (id.startsWith('p2_') ? WORLD_ZONES.p2 : WORLD_ZONES.p1))[zone];
+      return {
+        id, zone, x: z.col * ZONE_W + ox, y: z.row * ZONE_H + oy, r: 22, icon, label,
+        action: () => {
+          if (specialType === 'alchemy') return startAlchemyGame(id);
+          if (specialType === 'monster') return startMonsterGame(id);
+          if (specialType === 'stroke')  return startStrokeGame(id);
+          startStandardQuiz(id, title, bg, QUIZ_BANKS[bankKey]);
+        },
+      };
+    }
+
+    const WORLD_NPCS = {
+      p1: [
+        makeNpc('p1_fountain', 0, 128, 178, '⛲', '噴水池聽音', '屋邨公園・噴水池聽音辨字', 'bg-emerald-600', 'p1_fountain'),
+        makeNpc('p1_alchemy',  0, 260, 178, '⚗️', '部件煉金台', '屋邨公園・部件煉金台',     'bg-teal-600',    null, 'alchemy'),
+        makeNpc('p1_cafe',     1, 130, 178, '☕', '茶餐廳點餐', '茶餐廳・小夥計認字點餐',   'bg-orange-600',  'p1_cafe'),
+        makeNpc('p1_monster',  1, 258, 178, '👾', '捉錯字怪獸', '街市・捉錯字怪獸對戰',     'bg-rose-600',    null, 'monster'),
+        makeNpc('p1_mtr',      2, 130, 178, '🚆', '港鐵方位題', '港鐵與學校・方位語境填充', 'bg-blue-600',    'p1_mtr'),
+        makeNpc('p1_stroke',   2, 258, 178, '🖌️', '筆順魔法陣', '校園・筆順魔法陣',         'bg-indigo-600',  null, 'stroke'),
+        makeNpc('p1_zoo',      3, 190, 178, '🐼', '動物園線索', '香港動物園・動物漢字線索', 'bg-lime-600',    'p1_zoo'),
+        makeNpc('p1_harbour',  4, 190, 178, '⛴️', '維港反義詞', '維港海濱・反義詞配對',     'bg-sky-600',     'p1_harbour'),
+        makeNpc('p1_library',  5, 190, 178, '📖', '圖書館量詞', '中央圖書館・量詞配對',     'bg-purple-600',  'p1_library'),
+        makeNpc('p1_peak',     6, 190, 178, '⛰️', '山頂選字題', '太平山頂・山頂語境選字',   'bg-amber-600',   'p1_peak'),
+        makeNpc('p1_ocean',    7, 190, 178, '🐬', '小一總挑戰', '海洋樂園・小一終極總複習', 'bg-pink-600',    'p1_ocean'),
+      ],
+      p2: [
+        makeNpc('p2_wongtaisin', 0, 190, 178, '🏮', '形近字理', '黃大仙祠・形近同音與字理', 'bg-amber-600',  'p2_wongtaisin'),
+        makeNpc('p2_tsingma',    1, 190, 178, '🌉', '疊詞成語', '青馬大橋・疊詞詞性與成語', 'bg-sky-600',    'p2_tsingma'),
+        makeNpc('p2_ngongping',  2, 190, 178, '🪷', '標點考驗', '昂坪大佛・標點符號考驗',   'bg-purple-600', 'p2_ngongping'),
+        makeNpc('p2_airport',    3, 190, 178, '✈️', '句式改寫', '香港機場・把被與反問句',   'bg-blue-600',   'p2_airport'),
+        makeNpc('p2_museum',     4, 190, 178, '🏛️', '古詩誦讀', '文化博物館・經典古詩挑戰', 'bg-rose-600',   'p2_museum'),
+        makeNpc('p2_kaitak',     5, 190, 178, '🏟️', '比喻擬人', '啟德體育園・比喻與擬人',   'bg-emerald-600','p2_kaitak'),
+        makeNpc('p2_wetland',    6, 190, 178, '🦩', '閱讀順敘', '濕地公園・故事大意與順敘', 'bg-lime-600',   'p2_wetland'),
+        makeNpc('p2_avenue',     7, 190, 178, '⭐', '書信邀請', '星光大道・書信與邀請卡',   'bg-orange-600', 'p2_avenue'),
+      ],
+      p3: [
+        makeNpc('p3_palace',   0, 190, 178, '🏯', '錯字成語', '香港故宮・錯別字與擬聲成語', 'bg-red-600',     'p3_palace'),
+        makeNpc('p3_tram',     1, 190, 178, '🚃', '助詞標點', '港島叮叮・助詞與進階標點',   'bg-amber-600',   'p3_tram'),
+        makeNpc('p3_jao',      2, 190, 178, '📜', '字典病句', '饒宗頤館・查字典與改病句',   'bg-emerald-600', 'p3_jao'),
+        makeNpc('p3_stanley',  3, 190, 178, '🏖️', '六何策略', '赤柱美利樓・六何法閱讀',     'bg-sky-600',     'p3_stanley'),
+        makeNpc('p3_taio',     4, 190, 178, '🛶', '實用文體', '大澳水鄉・日記便條賀卡傳單', 'bg-orange-600',  'p3_taio'),
+        makeNpc('p3_lionrock', 5, 190, 178, '🦁', '說明寓言', '獅子山公園・說明文與寓言',   'bg-lime-600',    'p3_lionrock'),
+        makeNpc('p3_chekung',  6, 190, 178, '🧧', '傳統文化', '沙田車公廟・節日禮儀書面語', 'bg-pink-600',    'p3_chekung'),
+        makeNpc('p3_icc',      7, 190, 178, '🏙️', '小三終極', '環球貿易廣場・小三終極挑戰', 'bg-violet-600',  'p3_icc'),
+      ],
+    };
+
+    /* ============================================================================
+       7. GAME STATE & PERSISTENCE
+       ============================================================================ */
+    const DEFAULT_STATE = () => ({
+      currentWorld: 'p1',
+      stars: 0,
+      coins: 40,
+      bankBalance: 0,
+      bankLog: [],
+      stamina: 100,
+      totalClears: 0,
+      career: 'detective',
+      soundOn: true,
+      unlockAllZones: false,
+      unlockAllCareers: false,
+      showDpad: false,
+      equipped: { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
+      owned: ['none', 'detective', 'uniform'],
+      mastery: {},
+      completedMissions: [],
+    });
+
+    let state = DEFAULT_STATE();
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const p = JSON.parse(raw);
+        const def = DEFAULT_STATE();
+        state = {
+          ...def,
+          ...p,
+          currentWorld: WORLD_META[p.currentWorld] ? p.currentWorld : 'p1',
+          bankBalance: Number.isFinite(p.bankBalance) ? Math.max(0, Math.floor(p.bankBalance)) : 0,
+          bankLog: Array.isArray(p.bankLog) ? p.bankLog.slice(0, 15) : [],
+          stamina: Number.isFinite(p.stamina) ? clamp(p.stamina, 0, 100) : 100,
+          totalClears: Number.isFinite(p.totalClears) ? Math.max(0, p.totalClears) : 0,
+          career: CAREERS.some(c => c.id === p.career) ? p.career : 'detective',
+          equipped: { ...def.equipped, ...(p.equipped || {}) },
+          owned: Array.isArray(p.owned) ? Array.from(new Set(['none', 'detective', 'uniform', ...p.owned])) : def.owned,
+          mastery: p.mastery && typeof p.mastery === 'object' ? p.mastery : {},
+          completedMissions: Array.isArray(p.completedMissions) ? p.completedMissions : [],
+        };
+      } catch (e) {}
+    }
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      updateHUD();
+    }
+
+    const getZonesForWorld = (w = state.currentWorld) => WORLD_ZONES[w] || WORLD_ZONES.p1;
+    const getNpcsForWorld  = (w = state.currentWorld) => WORLD_NPCS[w]  || WORLD_NPCS.p1;
+    const getActiveWorldMeta = () => WORLD_META[state.currentWorld] || WORLD_META.p1;
+    const getCurrentCareer = () => CAREERS.find(c => c.id === state.career) || CAREERS[0];
+    const isCareerUnlocked = (c) => state.unlockAllCareers || state.totalClears >= c.reqClears;
+
+    function isZoneUnlocked(zoneId, worldId = state.currentWorld) {
+      if (state.unlockAllZones) return true;
+      const z = getZonesForWorld(worldId)[zoneId];
+      return z ? state.stars >= z.reqStars : false;
+    }
+
+    function recordMastery(char, isCorrect, elapsedMs) {
+      if (!char) return;
+      const m = state.mastery[char] || { level: 0, wrong: 0, seen: 0 };
+      m.seen++;
+      if (isCorrect) {
+        m.level = Math.min(3, m.level + 1);
+        if (elapsedMs > 5500) m.wrong = Math.max(1, m.wrong);
+        else m.wrong = Math.max(0, m.wrong - 1);
+      } else {
+        m.wrong = Math.min(5, m.wrong + 2);
+      }
+      state.mastery[char] = m;
+    }
+
+    function getReviewList() {
+      return Object.entries(state.mastery)
+        .filter(([, m]) => m.wrong > 0)
+        .map(([char]) => char);
+    }
+
+    /* ============================================================================
+       8. GTA TOP-DOWN CITY GEOMETRY, COLLISION, PLAYER & VEHICLES
+       ============================================================================ */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const camera = { x: 0, y: 0 };
+    const keys = {};
+    const dpadState = { up: false, down: false, left: false, right: false };
+    const ripples = [];
+    let isModalOpen = false;
+    let miniMapCollapsed = false;
+
+    const player = {
+      x: 190, y: 206, speed: 255, facing: 1,
+      targetX: null, targetY: null, pendingAction: null, walkPhase: 0,
+    };
+
+    const VEHICLES = [
+      { type: 'taxi', axis: 'x', fixed: ZONE_H - 9, pos: 80,  dir: 1,  speed: 88 },
+      { type: 'bus',  axis: 'x', fixed: ZONE_H + 9, pos: 950, dir: -1, speed: 66 },
+      { type: 'taxi', axis: 'y', fixed: ZONE_W - 9, pos: 100, dir: 1,  speed: 80 },
+      { type: 'bus',  axis: 'y', fixed: ZONE_W * 2 + 9, pos: 450, dir: -1, speed: 62 },
+      { type: 'taxi', axis: 'y', fixed: ZONE_W * 3 - 9, pos: 300, dir: 1,  speed: 84 },
+    ];
+
+    function getZoneAt(x, y) {
+      return clamp(Math.floor(y / ZONE_H), 0, 1) * 4 + clamp(Math.floor(x / ZONE_W), 0, 3);
+    }
+
+    function getSlotRect(zoneId, slot, worldId = state.currentWorld) {
+      const z = getZonesForWorld(worldId)[zoneId];
+      const zx = z.col * ZONE_W, zy = z.row * ZONE_H;
+      const x = slot === 'left' ? zx + 40 : zx + 198;
+      const w = slot === 'left' ? 138 : 142;
+      const y = zy + 48, h = 64;
+      return { x, y, w, h, doorX: x + w / 2, doorY: y + h + 16 };
+    }
+
+    function getTransitRect(zoneId, kind, worldId = state.currentWorld) {
+      const z = getZonesForWorld(worldId)[zoneId];
+      const zx = z.col * ZONE_W, zy = z.row * ZONE_H;
+      if (kind === 'mtr') return { x: zx + 36, y: zy + 258, w: 62, h: 26, doorX: zx + 67, doorY: zy + 242 };
+      return { x: zx + 282, y: zy + 258, w: 60, h: 26, doorX: zx + 312, doorY: zy + 242 };
+    }
+
+    const getBankRect = () => ({ x: 148, y: 244, w: 84, h: 40, doorX: 190, doorY: 228 });
+
+    function getActiveWorldBuildings(worldId = state.currentWorld) {
+      return (WORLD_BUILDINGS[worldId] || []).map(b => ({ ...b, ...getSlotRect(b.zone, b.slot, worldId) }));
+    }
+
+    function getWorldColliders() {
+      const rects = [];
+      getZonesForWorld().forEach(z => {
+        rects.push(getSlotRect(z.id, 'left'), getSlotRect(z.id, 'right'));
+        rects.push(getTransitRect(z.id, 'mtr'), getTransitRect(z.id, 'bus'));
+      });
+      rects.push(getBankRect());
+      return rects;
+    }
+
+    function collidesWithBuilding(px, py) {
+      const r = 11, fy = py + 8;
+      for (const b of getWorldColliders()) {
+        const cx = clamp(px, b.x, b.x + b.w);
+        const cy = clamp(fy, b.y, b.y + b.h);
+        if (Math.hypot(px - cx, fy - cy) < r) return b;
+      }
+      return null;
+    }
+
+    const pointInRect = (px, py, r, pad = 8) =>
+      px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad;
+
+    function walkToAction(doorX, doorY, actionFn) {
+      if (Math.hypot(player.x - doorX, player.y - doorY) <= 48) {
+        actionFn();
+      } else {
+        player.targetX = doorX;
+        player.targetY = doorY;
+        player.pendingAction = actionFn;
+      }
+    }
+
+    function walkToNearestRestaurant() {
+      const foods = getActiveWorldBuildings().filter(b => b.type === 'food' && isZoneUnlocked(b.zone));
+      if (!foods.length) return;
+      foods.sort((a, b) => Math.hypot(a.doorX - player.x, a.doorY - player.y) - Math.hypot(b.doorX - player.x, b.doorY - player.y));
+      closeModal();
+      showToast(`🚶 正在步行前往「${foods[0].name}」補充體力！`);
+      walkToAction(foods[0].doorX, foods[0].doorY, () => openBuildingModal(foods[0].id));
+    }
+
+    function walkToNearestTransit(mode) {
+      const curZ = getZoneAt(player.x, player.y);
+      const zId = isZoneUnlocked(curZ) ? curZ : 0;
+      const rect = getTransitRect(zId, mode);
+      closeModal();
+      showToast(mode === 'bus' ? '🚶 步行前往最近巴士站等車！' : '🚶 步行前往最近港鐵站！');
+      walkToAction(rect.doorX, rect.doorY, () => openTransitStation(mode, zId));
+    }
+
+    function switchWorld(worldId, silent = false, sx = 190, sy = 206) {
+      if (!WORLD_META[worldId]) return;
+      state.currentWorld = worldId;
+      player.x = sx; player.y = sy;
+      player.targetX = null; player.targetY = null; player.pendingAction = null;
+      saveState();
+      if (!silent) {
+        playSFX('magic');
+        showToast(`🌏 已到達 ${getActiveWorldMeta().title}！`);
+        speakCantonese(`歡迎嚟到${getActiveWorldMeta().badge}！`);
+      }
+    }
+
+    /* ============================================================================
+       9. SOLID VECTOR AVATAR RENDERER (CAREER UNIFORM + OPAQUE WARDROBE)
+       ============================================================================ */
+    function drawDetective(c, x, y, scale, facing, walkPhase, eq, careerId = state.career) {
+      c.save();
+      c.translate(x, y);
+      c.scale(scale, scale);
+
+      const careerObj = CAREERS.find(cr => cr.id === careerId) || CAREERS[0];
+      const outfitObj = WARDROBE_ITEMS.outfit.find(o => o.id === eq.outfit) || WARDROBE_ITEMS.outfit[0];
+      const useCareerUniform = careerId !== 'detective';
+      const coatColor = useCareerUniform ? careerObj.style.coat : outfitObj.color;
+      const trimColor = useCareerUniform ? careerObj.style.trim : outfitObj.trim;
+      const bob = Math.abs(Math.sin(walkPhase)) * 3.2;
+
+      // Ground Shadow
+      c.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      c.beginPath(); c.ellipse(0, 26, 17, 6, 0, 0, Math.PI * 2); c.fill();
+      c.translate(0, -bob);
+
+      // 1. Solid Cape
+      if (eq.cape === 'redcape' || eq.cape === 'starcape') {
+        c.fillStyle = eq.cape === 'redcape' ? '#dc2626' : '#4338ca';
+        c.strokeStyle = '#0f172a'; c.lineWidth = 2.6;
+        c.beginPath(); c.moveTo(-12, -2); c.lineTo(12, -2); c.lineTo(22, 22); c.lineTo(-22, 22); c.closePath();
+        c.fill(); c.stroke();
+        if (eq.cape === 'starcape') {
+          c.fillStyle = '#fde047';
+          [[-8,12],[9,15],[0,8]].forEach(([sx,sy]) => { c.beginPath(); c.arc(sx, sy, 2.3, 0, Math.PI * 2); c.fill(); });
+        }
+      }
+
+      // 2. Legs
+      const swing = Math.sin(walkPhase) * 4;
+      CanvasKit.solidBox(c, -10, 14 + swing * 0.4, 7, 11, 3, careerObj.style.pants, '#0f172a', 2);
+      CanvasKit.solidBox(c, 3,   14 - swing * 0.4, 7, 11, 3, careerObj.style.pants, '#0f172a', 2);
+
+      // 3. Solid Torso / Career Uniform
+      CanvasKit.solidBox(c, -15, -4, 30, 22, 9, coatColor, '#0f172a', 2.6);
+
+      if (careerId === 'chef') {
+        c.fillStyle = '#334155';
+        [-4, 4].forEach(bx => [5, 11].forEach(by => { c.beginPath(); c.arc(bx, by, 1.8, 0, Math.PI * 2); c.fill(); }));
+        c.fillStyle = '#dc2626';
+        c.beginPath(); c.moveTo(-9, -4); c.lineTo(9, -4); c.lineTo(0, 4); c.closePath(); c.fill();
+      } else if (careerId === 'firefighter') {
+        c.fillStyle = '#facc15'; c.fillRect(-14, 3, 28, 3.5); c.fillRect(-14, 11, 28, 3.5);
+        c.fillStyle = '#991b1b'; c.fillRect(-2, -4, 4, 22);
+      } else if (careerId === 'banker') {
+        c.fillStyle = '#fff'; c.beginPath(); c.moveTo(-6, -4); c.lineTo(6, -4); c.lineTo(0, 10); c.closePath(); c.fill();
+        c.fillStyle = '#f59e0b'; c.beginPath(); c.moveTo(-2, -3); c.lineTo(2, -3); c.lineTo(3, 12); c.lineTo(0, 15); c.lineTo(-3, 12); c.closePath(); c.fill();
+      } else if (careerId === 'police') {
+        c.fillStyle = '#facc15'; c.fillRect(-14, -4, 6, 3); c.fillRect(8, -4, 6, 3);
+        c.fillStyle = '#0f172a'; c.fillRect(-14, 11, 28, 3.5);
+        c.fillStyle = '#facc15'; c.beginPath(); c.arc(6, 3, 3, 0, Math.PI * 2); c.fill();
+      } else if (careerId === 'pilot') {
+        c.fillStyle = '#fff'; c.beginPath(); c.moveTo(-5, -4); c.lineTo(5, -4); c.lineTo(0, 8); c.closePath(); c.fill();
+        c.fillStyle = '#facc15';
+        c.fillRect(-14, 9, 5, 2); c.fillRect(-14, 13, 5, 2);
+        c.fillRect(9, 9, 5, 2); c.fillRect(9, 13, 5, 2); c.fillRect(-5, 2, 10, 2.5);
+      } else if (careerId === 'driver') {
+        c.fillStyle = '#dc2626'; c.fillRect(-14, 4, 28, 4);
+        c.fillStyle = '#fff'; c.beginPath(); c.arc(6, 6, 3, 0, Math.PI * 2); c.fill();
+      } else if (careerId === 'librarian') {
+        c.fillStyle = '#fff'; c.beginPath(); c.moveTo(-7, -4); c.lineTo(7, -4); c.lineTo(0, 6); c.closePath(); c.fill();
+        c.fillStyle = '#fde68a';
+        [8, 14].forEach(by => { c.beginPath(); c.arc(0, by, 2, 0, Math.PI * 2); c.fill(); });
+      } else {
+        c.fillStyle = trimColor; c.fillRect(-3, -4, 6, 22);
+        c.fillStyle = '#fef08a';
+        [3, 11].forEach(by => { c.beginPath(); c.arc(0, by, 2.2, 0, Math.PI * 2); c.fill(); });
+      }
+
+      if (eq.cape === 'scarf') {
+        CanvasKit.solidBox(c, -14, -6, 28, 7, 3.5, '#ef4444', '#7f1d1d', 2.2);
+        CanvasKit.solidBox(c, 4, -2, 7, 14, 3, '#ef4444', '#7f1d1d', 2.2);
+      }
+
+      // 4. Solid Head & Face
+      c.fillStyle = '#fde68a'; c.strokeStyle = '#0f172a'; c.lineWidth = 2.6;
+      c.beginPath(); c.arc(0, -16, 15, 0, Math.PI * 2); c.fill(); c.stroke();
+
+      const ex = facing * 2;
+      c.fillStyle = '#fb7185';
+      c.beginPath(); c.arc(-7 + ex, -12, 2.6, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(7 + ex, -12, 2.6, 0, Math.PI * 2); c.fill();
+
+      if (eq.acc === 'shades') {
+        CanvasKit.solidBox(c, -12 + ex, -21, 10, 7, 2, '#0f172a', '#f8fafc', 1.6);
+        CanvasKit.solidBox(c, 2 + ex, -21, 10, 7, 2, '#0f172a', '#f8fafc', 1.6);
+        c.fillStyle = '#0f172a'; c.fillRect(-2 + ex, -19, 4, 2);
+      } else {
+        c.fillStyle = '#0f172a';
+        c.beginPath(); c.arc(-5 + ex, -17, 2.4, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.arc(5 + ex, -17, 2.4, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#fff';
+        c.beginPath(); c.arc(-5.6 + ex, -17.8, 0.9, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.arc(4.4 + ex, -17.8, 0.9, 0, Math.PI * 2); c.fill();
+        if (careerId === 'librarian') {
+          c.strokeStyle = '#92400e'; c.lineWidth = 1.6;
+          c.beginPath(); c.arc(-5 + ex, -17, 4.6, 0, Math.PI * 2); c.stroke();
+          c.beginPath(); c.arc(5 + ex, -17, 4.6, 0, Math.PI * 2); c.stroke();
+        }
+      }
+
+      c.strokeStyle = '#78350f'; c.lineWidth = 2;
+      c.beginPath(); c.arc(ex, -13, 4, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke();
+
+      // 5. Solid Hats (Novelty hat overrides; 'detective' automatically shows current career hat)
+      const noveltyHat = eq.hat && eq.hat !== 'none' && eq.hat !== 'detective';
+      c.strokeStyle = '#0f172a'; c.lineWidth = 2.4;
+      if (noveltyHat) {
+        if (eq.hat === 'crown') {
+          c.fillStyle = '#facc15';
+          c.beginPath(); c.moveTo(-12,-28); c.lineTo(-14,-40); c.lineTo(-5,-33); c.lineTo(0,-43); c.lineTo(5,-33); c.lineTo(14,-40); c.lineTo(12,-28); c.closePath(); c.fill(); c.stroke();
+          c.fillStyle = '#ef4444'; c.beginPath(); c.arc(0, -32, 2.5, 0, Math.PI * 2); c.fill();
+        } else if (eq.hat === 'cap') {
+          c.fillStyle = '#2563eb'; c.beginPath(); c.arc(0, -26, 14, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+          CanvasKit.solidBox(c, facing > 0 ? -4 : -18, -28, 22, 5, 2.5, '#1d4ed8', '#0f172a', 2.2);
+        } else if (eq.hat === 'panda') {
+          c.fillStyle = '#0f172a';
+          c.beginPath(); c.arc(-11, -35, 5.5, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.beginPath(); c.arc(11, -35, 5.5, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(0, -27, 14, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+        } else if (eq.hat === 'grad') {
+          c.fillStyle = '#1e293b';
+          c.beginPath(); c.moveTo(0,-40); c.lineTo(20,-33); c.lineTo(0,-26); c.lineTo(-20,-33); c.closePath(); c.fill(); c.stroke();
+          c.strokeStyle = '#facc15'; c.lineWidth = 2.4;
+          c.beginPath(); c.moveTo(15, -32); c.lineTo(17, -21); c.stroke();
+        }
+      } else if (eq.hat !== 'none') {
+        if (careerId === 'chef') {
+          CanvasKit.solidBox(c, -12, -34, 24, 9, 3, '#fff', '#0f172a', 2.2);
+          c.fillStyle = '#fff';
+          c.beginPath(); c.arc(-8,-36,7,0,Math.PI*2); c.arc(0,-40,8,0,Math.PI*2); c.arc(8,-36,7,0,Math.PI*2); c.fill(); c.stroke();
+        } else if (careerId === 'firefighter') {
+          c.fillStyle = '#facc15';
+          c.beginPath(); c.ellipse(0, -27, 19, 5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.beginPath(); c.arc(0, -27, 14, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+          CanvasKit.solidBox(c, -5, -38, 10, 9, 2, '#dc2626', '#0f172a', 2);
+        } else if (careerId === 'police') {
+          CanvasKit.solidBox(c, -15, -36, 30, 10, 4, '#14532d', '#0f172a', 2.2);
+          CanvasKit.solidBox(c, -13, -27, 26, 4, 2, '#0f172a', '#0f172a', 1.5);
+          c.fillStyle = '#facc15'; c.beginPath(); c.arc(0, -31, 3.2, 0, Math.PI * 2); c.fill();
+        } else if (careerId === 'driver') {
+          CanvasKit.solidBox(c, -15, -36, 30, 10, 4, '#1e3a8a', '#0f172a', 2.2);
+          c.fillStyle = '#dc2626'; c.fillRect(-14, -29, 28, 3);
+          CanvasKit.solidBox(c, -13, -27, 26, 4, 2, '#0f172a', null);
+        } else if (careerId === 'pilot') {
+          CanvasKit.solidBox(c, -16, -37, 32, 11, 5, '#fff', '#0f172a', 2.2);
+          CanvasKit.solidBox(c, -14, -28, 28, 5, 2, '#1e1b4b', '#0f172a', 1.8);
+          c.fillStyle = '#facc15'; c.fillRect(-7, -34, 14, 3);
+        } else if (careerId === 'banker') {
+          CanvasKit.solidBox(c, -11, -41, 22, 14, 3, '#0f172a', '#0f172a', 2);
+          c.fillStyle = '#0f766e'; c.fillRect(-11, -30, 22, 3);
+          c.fillStyle = '#0f172a'; c.beginPath(); c.ellipse(0, -27, 17, 4, 0, 0, Math.PI * 2); c.fill();
+        } else if (careerId === 'librarian') {
+          c.fillStyle = '#6d28d9'; c.beginPath(); c.ellipse(0, -30, 16, 7, -0.1, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.fillStyle = '#facc15'; c.beginPath(); c.arc(0, -37, 2.5, 0, Math.PI * 2); c.fill();
+        } else {
+          c.fillStyle = '#92400e'; c.beginPath(); c.ellipse(0, -27, 19, 5, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.fillStyle = '#b45309'; c.beginPath(); c.arc(0, -27, 13, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+          c.fillStyle = '#fbbf24'; c.fillRect(-12, -30, 24, 3.5);
+        }
+      }
+
+      // 6. Solid Hand Accessory / Career Prop
+      const hx = facing * 19;
+      if (eq.acc === 'mag') {
+        c.strokeStyle = '#78350f'; c.lineWidth = 4; c.beginPath(); c.moveTo(hx, 6); c.lineTo(hx + facing * 6, 15); c.stroke();
+        c.fillStyle = '#bae6fd'; c.strokeStyle = '#f59e0b'; c.lineWidth = 3;
+        c.beginPath(); c.arc(hx, 0, 8, 0, Math.PI * 2); c.fill(); c.stroke();
+      } else if (eq.acc === 'wand') {
+        c.strokeStyle = '#7c3aed'; c.lineWidth = 3.5; c.beginPath(); c.moveTo(hx - facing * 4, 14); c.lineTo(hx + facing * 4, -8); c.stroke();
+        c.fillStyle = '#fde047'; c.strokeStyle = '#b45309'; c.lineWidth = 2;
+        c.beginPath(); c.arc(hx + facing * 4, -10, 6, 0, Math.PI * 2); c.fill(); c.stroke();
+      } else if (careerId === 'banker') {
+        CanvasKit.solidBox(c, hx - 7, 5, 14, 11, 2, '#78350f', '#0f172a', 2);
+        c.fillStyle = '#facc15'; c.fillRect(hx - 2, 8, 4, 3);
+      } else if (careerId === 'chef') {
+        c.strokeStyle = '#475569'; c.lineWidth = 3; c.beginPath(); c.moveTo(hx, 13); c.lineTo(hx, -4); c.stroke();
+        CanvasKit.solidBox(c, hx - 5, -10, 10, 8, 2, '#cbd5e1', '#334155', 1.6);
+      } else if (careerId === 'librarian') {
+        CanvasKit.solidBox(c, hx - 6, 2, 12, 14, 2, '#0284c7', '#0f172a', 1.8);
+        c.fillStyle = '#fef08a'; c.fillRect(hx - 3, 5, 6, 2.5);
+      } else if (careerId === 'firefighter') {
+        CanvasKit.solidBox(c, hx - 4, 2, 8, 12, 2, '#facc15', '#0f172a', 1.8);
+      }
+
+      c.restore();
+    }
+
+    // Reusable Mini Avatar Preview Helper (Used by Career & Wardrobe Modals)
+    function renderAvatarPreview(canvasId, scale = 1.4) {
+      setTimeout(() => {
+        const el = document.getElementById(canvasId);
+        if (!el) return;
+        const pctx = el.getContext('2d');
+        pctx.clearRect(0, 0, el.width, el.height);
+        drawDetective(pctx, el.width / 2, el.height * 0.62, scale, 1, 0, state.equipped, state.career);
+      }, 20);
+    }
+
+    /* ============================================================================
+       10. UPDATE & RENDER LOOP (HONG KONG CITY MAP + SOLID BUILDINGS + MINIMAP)
+       ============================================================================ */
+    let _hungryWarned = false;
+    let _staminaTick = 0;
+
+    function updateWorld(dt) {
+      VEHICLES.forEach(v => {
+        v.pos += v.dir * v.speed * dt;
+        const limit = v.axis === 'x' ? WORLD_W : WORLD_H;
+        if (v.pos > limit + 40) v.pos = -40;
+        if (v.pos < -40) v.pos = limit + 40;
+      });
+
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        ripples[i].r += 48 * dt;
+        ripples[i].alpha -= 1.8 * dt;
+        if (ripples[i].alpha <= 0) ripples.splice(i, 1);
+      }
+
+      if (isModalOpen || !document.getElementById('welcomeModal').classList.contains('hidden')) return;
+
+      let spd = (state.career === 'driver' || state.career === 'pilot') ? player.speed * 1.25 : player.speed;
+      if (state.stamina < 25) spd *= 0.65;
+
+      let vx = 0, vy = 0;
+      if (keys['arrowleft']  || keys['a'] || dpadState.left)  vx -= 1;
+      if (keys['arrowright'] || keys['d'] || dpadState.right) vx += 1;
+      if (keys['arrowup']    || keys['w'] || dpadState.up)    vy -= 1;
+      if (keys['arrowdown']  || keys['s'] || dpadState.down)  vy += 1;
+
+      const tryMove = (dx, dy) => {
+        let moved = false;
+        const nx = clamp(player.x + dx, 20, WORLD_W - 20);
+        if (isZoneUnlocked(getZoneAt(nx, player.y)) && !collidesWithBuilding(nx, player.y)) { player.x = nx; moved = true; }
+        const ny = clamp(player.y + dy, 26, WORLD_H - 22);
+        if (isZoneUnlocked(getZoneAt(player.x, ny)) && !collidesWithBuilding(player.x, ny)) { player.y = ny; moved = true; }
+        return moved;
+      };
+
+      let moving = false;
+      if (vx !== 0 || vy !== 0) {
+        player.targetX = null; player.targetY = null; player.pendingAction = null;
+        const len = Math.hypot(vx, vy);
+        moving = tryMove((vx / len) * spd * dt, (vy / len) * spd * dt);
+        if (vx !== 0) player.facing = vx > 0 ? 1 : -1;
+      } else if (player.targetX !== null && player.targetY !== null) {
+        const dx = player.targetX - player.x, dy = player.targetY - player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 12) {
+          player.targetX = null; player.targetY = null;
+          if (player.pendingAction) {
+            const fn = player.pendingAction;
+            player.pendingAction = null;
+            fn();
+          }
+        } else {
+          const step = Math.min(dist, spd * dt);
+          if (tryMove((dx / dist) * step, (dy / dist) * step)) {
+            moving = true;
+            if (Math.abs(dx) > 2) player.facing = dx > 0 ? 1 : -1;
+          } else {
+            const slide = (player.x % ZONE_W) < ZONE_W / 2 ? -1 : 1;
+            if (tryMove(slide * spd * dt, 0) || tryMove(0, spd * dt)) moving = true;
+            else { player.targetX = null; player.targetY = null; player.pendingAction = null; }
+          }
+        }
+      }
+
+      player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
+
+      // Physiological Hunger / Stamina Drain
+      state.stamina = Math.max(0, state.stamina - (moving ? 0.85 : 0.20) * dt);
+      _staminaTick += dt;
+      if (_staminaTick >= 0.5) {
+        _staminaTick = 0;
+        updateStaminaHUD();
+        if (state.stamina < 25 && !_hungryWarned) {
+          _hungryWarned = true;
+          showToast('🍙 肚餓喇！體力低於 25%，快去香港餐廳買嘢食！');
+        } else if (state.stamina >= 35) _hungryWarned = false;
+      }
+
+      // Smooth Camera
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const desiredX = vw >= WORLD_W ? -(vw - WORLD_W) / 2 : clamp(player.x - vw / 2, -24, WORLD_W - vw + 24);
+      const desiredY = vh >= WORLD_H ? -(vh - WORLD_H) / 2 : clamp(player.y - vh / 2, -72, WORLD_H - vh + 24);
+      camera.x += (desiredX - camera.x) * Math.min(1, dt * 8);
+      camera.y += (desiredY - camera.y) * Math.min(1, dt * 8);
+
+      const curZ = getZonesForWorld()[getZoneAt(player.x, player.y)];
+      if (curZ) document.getElementById('hudZoneName').textContent = curZ.name;
+    }
+
+    function drawWorld(nowMs) {
+      const t = nowMs / 1000;
+      const vw = window.innerWidth, vh = window.innerHeight;
+
+      // 1. Victoria Harbour Backdrop
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, vh);
+      skyGrad.addColorStop(0, getActiveWorldMeta().sky);
+      skyGrad.addColorStop(1, '#0284c7');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, vw, vh);
+
+      ctx.save();
+      ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
+
+      // 2. Asphalt City Road Grid & Lane Markings
+      CanvasKit.solidBox(ctx, -14, -14, WORLD_W + 28, WORLD_H + 28, 18, '#334155', '#475569', 3);
+
+      // Dashed Road Center Lines & Zebra Crossings
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.setLineDash([12, 10]);
+      ctx.beginPath(); ctx.moveTo(0, ZONE_H); ctx.lineTo(WORLD_W, ZONE_H); ctx.stroke();
+      for (let c = 1; c <= 3; c++) {
+        ctx.beginPath(); ctx.moveTo(c * ZONE_W, 0); ctx.lineTo(c * ZONE_W, WORLD_H); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // White Zebra Crossings at Intersections
+      ctx.fillStyle = '#e2e8f0';
+      for (let c = 1; c <= 3; c++) {
+        for (let s = -12; s <= 12; s += 6) {
+          ctx.fillRect(c * ZONE_W - 22, ZONE_H + s, 10, 3);
+          ctx.fillRect(c * ZONE_W + 12, ZONE_H + s, 10, 3);
+        }
+      }
+
+      // 3. Draw 8 GTA-Style Top-Down Hong Kong City Blocks
+      const ROAD_HALF = 22;
+      const activeZones = getZonesForWorld();
+      const activeBuildings = getActiveWorldBuildings();
+
+      activeZones.forEach(z => {
+        const zx = z.col * ZONE_W, zy = z.row * ZONE_H;
+        const bx = zx + ROAD_HALF, by = zy + ROAD_HALF;
+        const bw = ZONE_W - ROAD_HALF * 2, bh = ZONE_H - ROAD_HALF * 2;
+        const unlocked = isZoneUnlocked(z.id);
+
+        CanvasKit.solidBox(ctx, bx - 4, by - 4, bw + 8, bh + 8, 10, '#cbd5e1', '#64748b', 2);
+        CanvasKit.solidBox(ctx, bx + 4, by + 4, bw - 8, bh - 8, 7, z.bg, null);
+
+        // Two Solid Architectural Rooftops per Zone
+        ['left', 'right'].forEach(slot => {
+          const r = getSlotRect(z.id, slot);
+          const special = activeBuildings.find(b => b.zone === z.id && b.slot === slot);
+          CanvasKit.solidBox(ctx, r.x + 5, r.y + 6, r.w, r.h, 7, 'rgba(15,23,42,0.28)', null);
+
+          if (special) {
+            CanvasKit.solidBox(ctx, r.x, r.y, r.w, r.h, 7, special.roofColor, '#0f172a', 2.5);
+            CanvasKit.solidBox(ctx, r.x + 8, r.y + 8, r.w - 16, r.h - 24, 5, special.trimColor, null);
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.font = '18px sans-serif'; ctx.fillText(special.icon, r.x + 26, r.y + 28);
+            ctx.fillStyle = '#0f172a'; ctx.font = '900 12px "Noto Sans TC", sans-serif';
+            ctx.fillText(special.shortName, r.x + r.w / 2 + 12, r.y + 28);
+
+            // Entrance Door Mat
+            CanvasKit.solidBox(ctx, r.x + r.w / 2 - 26, r.y + r.h - 12, 52, 14, 4, '#fde047', '#92400e', 1.5);
+            ctx.fillStyle = '#78350f'; ctx.font = '900 9.5px "Noto Sans TC", sans-serif';
+            ctx.fillText('🚪 進入', r.x + r.w / 2, r.y + r.h - 5);
+          } else {
+            CanvasKit.solidBox(ctx, r.x, r.y, r.w, r.h, 6, '#94a3b8', '#334155', 2.2);
+            CanvasKit.solidBox(ctx, r.x + 7, r.y + 7, r.w - 14, r.h - 14, 4, '#e2e8f0', null);
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(r.x + 14, r.y + 14, 22, 16);
+            ctx.fillRect(r.x + r.w - 38, r.y + 14, 22, 16);
+            ctx.fillStyle = z.accent; ctx.font = 'bold 10.5px "Noto Sans TC", sans-serif';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(z.name.slice(2).trim(), r.x + r.w / 2, r.y + r.h - 16);
+          }
+        });
+
+        // Solid MTR Station & Bus Stop
+        const mtrR = getTransitRect(z.id, 'mtr');
+        CanvasKit.solidBox(ctx, mtrR.x + 3, mtrR.y + 3, mtrR.w, mtrR.h, 5, 'rgba(15,23,42,0.25)', null);
+        CanvasKit.solidBox(ctx, mtrR.x, mtrR.y, mtrR.w, mtrR.h, 5, '#dc2626', '#fff', 2);
+        ctx.fillStyle = '#fff'; ctx.font = '900 10px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🚇 港鐵站', mtrR.x + mtrR.w / 2, mtrR.y + mtrR.h / 2 + 1);
+
+        const busR = getTransitRect(z.id, 'bus');
+        CanvasKit.solidBox(ctx, busR.x + 3, busR.y + 3, busR.w, busR.h, 5, 'rgba(15,23,42,0.25)', null);
+        CanvasKit.solidBox(ctx, busR.x, busR.y, busR.w, busR.h, 5, '#d97706', '#fef08a', 2);
+        ctx.fillStyle = '#fff'; ctx.font = '900 10px "Noto Sans TC", sans-serif';
+        ctx.fillText('🚌 巴士站', busR.x + busR.w / 2, busR.y + busR.h / 2 + 1);
+
+        // Zone Header Pill & HK Street Plaque
+        CanvasKit.solidBox(ctx, zx + 74, zy + 18, 232, 24, 12, '#fff', z.accent, 2.2);
+        ctx.fillStyle = z.accent; ctx.font = '900 12px "Noto Sans TC", sans-serif';
+        ctx.fillText(z.name, zx + ZONE_W / 2, zy + 30);
+
+        CanvasKit.solidBox(ctx, zx + ZONE_W / 2 - 44, zy + ZONE_H - 18, 88, 14, 3, '#fff', '#0f172a', 1.1);
+        ctx.fillStyle = '#0f172a'; ctx.font = 'bold 9px "Noto Sans TC", sans-serif';
+        ctx.fillText(z.street, zx + ZONE_W / 2, zy + ZONE_H - 11);
+
+        if (!unlocked) {
+          CanvasKit.solidBox(ctx, bx - 4, by - 4, bw + 8, bh + 8, 10, 'rgba(15,23,42,0.45)', null);
+          CanvasKit.solidBox(ctx, zx + 85, zy + ZONE_H / 2 - 20, 210, 40, 14, '#1e293b', '#fbbf24', 2);
+          ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
+          ctx.fillText(`🔒 需要 ${z.reqStars} ⭐ 解鎖`, zx + ZONE_W / 2, zy + ZONE_H / 2);
+        }
+      });
+
+      // 4. Hong Kong Taxis & Double-Decker Buses
+      VEHICLES.forEach(v => {
+        const vx = v.axis === 'x' ? v.pos : v.fixed;
+        const vy = v.axis === 'x' ? v.fixed : v.pos;
+        ctx.save(); ctx.translate(vx, vy);
+        if (v.axis === 'y') ctx.rotate(Math.PI / 2);
+        if (v.type === 'taxi') {
+          CanvasKit.solidBox(ctx, -12, -7, 24, 14, 4, '#dc2626', '#0f172a', 1.4);
+          CanvasKit.solidBox(ctx, -6, -5, 12, 10, 2, '#e2e8f0', null);
+          ctx.fillStyle = '#fef08a'; ctx.fillRect(-3, -2, 6, 4);
+        } else {
+          CanvasKit.solidBox(ctx, -16, -8, 32, 16, 4, '#d97706', '#0f172a', 1.4);
+          ctx.fillStyle = '#fef3c7'; ctx.fillRect(-12, -5, 24, 10);
+        }
+        ctx.restore();
+      });
+
+      // 5. Tap Ripples & Central Hong Kong Bank Building
+      ripples.forEach(rp => {
+        ctx.strokeStyle = `rgba(245,158,11,${rp.alpha})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2); ctx.stroke();
+      });
+
+      const bankR = getBankRect();
+      CanvasKit.solidBox(ctx, bankR.x + 3, bankR.y + 4, bankR.w, bankR.h, 7, 'rgba(15,23,42,0.25)', null);
+      CanvasKit.solidBox(ctx, bankR.x, bankR.y, bankR.w, bankR.h, 7, '#0f766e', '#fef08a', 2.5);
+      ctx.fillStyle = '#fff'; ctx.font = '900 11px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const ratePct = state.career === 'banker' ? '8%' : (state.career === 'pilot' ? '7%' : '5%');
+      ctx.fillText(`🏦 銀行 ${ratePct}`, bankR.x + bankR.w / 2, bankR.y + bankR.h / 2);
+
+      // 6. Mission NPCs (Red bouncing ❗ when pending, Green ✓ when completed!)
+      getNpcsForWorld().forEach(npc => {
+        if (!isZoneUnlocked(npc.zone)) return;
+        const done = state.completedMissions.includes(npc.id);
+        const bounce = Math.sin(t * 4.5 + npc.x) * 3.5;
+
+        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.beginPath(); ctx.ellipse(npc.x, npc.y + 20, 18, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = done ? '#dcfce7' : '#fef3c7';
+        ctx.strokeStyle = done ? '#16a34a' : '#d97706';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(npc.x, npc.y, npc.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        ctx.font = '21px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(npc.icon, npc.x, npc.y + 1);
+
+        // Status Badge (❗ vs ✓)
+        ctx.fillStyle = done ? '#16a34a' : '#ef4444';
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(npc.x + 17, npc.y - 17 + (done ? 0 : bounce), 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = '900 12px "Noto Sans TC", sans-serif';
+        ctx.fillText(done ? '✓' : '!', npc.x + 17, npc.y - 16 + (done ? 0 : bounce));
+
+        // Label Pill
+        CanvasKit.solidBox(ctx, npc.x - 36, npc.y + 24, 72, 17, 6, 'rgba(15,23,42,0.88)', null);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
+        ctx.fillText(npc.label, npc.x, npc.y + 33);
+      });
+
+      // 7. Player Character (With Live Career Appearance!)
+      drawDetective(ctx, player.x, player.y, 1.08, player.facing, player.walkPhase, state.equipped, state.career);
+
+      if (state.stamina < 25) {
+        const fy = Math.sin(t * 5) * 3;
+        CanvasKit.solidBox(ctx, player.x - 42, player.y - 68 + fy, 84, 22, 8, '#fef2f2', '#dc2626', 2);
+        ctx.fillStyle = '#b91c1c'; ctx.font = '900 10.5px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🍙 好肚餓呀！', player.x, player.y - 57 + fy);
+      }
+
+      ctx.restore();
+      drawMiniMap();
+    }
+
+    function drawMiniMap() {
+      if (miniMapCollapsed) return;
+      const mc = document.getElementById('miniMapCanvas');
+      if (!mc) return;
+      const mctx = mc.getContext('2d');
+      const sx = mc.width / WORLD_W, sy = mc.height / WORLD_H;
+
+      mctx.fillStyle = '#1e293b'; mctx.fillRect(0, 0, mc.width, mc.height);
+      getZonesForWorld().forEach(z => {
+        mctx.fillStyle = isZoneUnlocked(z.id) ? z.bg : '#475569';
+        mctx.fillRect(z.col * ZONE_W * sx + 2, z.row * ZONE_H * sy + 2, ZONE_W * sx - 4, ZONE_H * sy - 4);
+      });
+      getActiveWorldBuildings().forEach(b => {
+        if (!isZoneUnlocked(b.zone)) return;
+        mctx.fillStyle = b.roofColor;
+        mctx.fillRect(b.x * sx, b.y * sy, Math.max(4, b.w * sx), Math.max(3, b.h * sy));
+      });
+      const br = getBankRect();
+      mctx.fillStyle = '#14b8a6'; mctx.beginPath(); mctx.arc(br.doorX * sx, br.doorY * sy, 3, 0, Math.PI * 2); mctx.fill();
+
+      getNpcsForWorld().forEach(npc => {
+        if (!isZoneUnlocked(npc.zone)) return;
+        mctx.fillStyle = state.completedMissions.includes(npc.id) ? '#16a34a' : '#ef4444';
+        mctx.beginPath(); mctx.arc(npc.x * sx, npc.y * sy, 2.8, 0, Math.PI * 2); mctx.fill();
+      });
+
+      mctx.fillStyle = '#facc15'; mctx.strokeStyle = '#0f172a'; mctx.lineWidth = 1.5;
+      mctx.beginPath(); mctx.arc(player.x * sx, player.y * sy, 4, 0, Math.PI * 2); mctx.fill(); mctx.stroke();
+    }
+
+    /* ============================================================================
+       11. HUD, MODALS & UNIFIED REUSABLE QUIZ ENGINE (SPEAK + 2S DELAY)
+       ============================================================================ */
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('toastBanner');
+      document.getElementById('toastText').textContent = msg;
+      box.classList.remove('opacity-0', '-translate-y-3');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add('opacity-0', '-translate-y-3'), 2900);
+    }
+
+    function openModal(html) {
+      clearQuizTimers();
+      isModalOpen = true;
+      document.getElementById('modalContent').innerHTML = html;
+      document.getElementById('modalOverlay').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      clearQuizTimers();
+      isModalOpen = false;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      document.getElementById('modalOverlay').classList.add('hidden');
+    }
+
+    function updateStaminaHUD() {
+      const pct = Math.round(clamp(state.stamina, 0, 100));
+      const bar = document.getElementById('hudStaminaBar');
+      const txt = document.getElementById('hudStaminaText');
+      if (bar) {
+        bar.style.width = `${pct}%`;
+        bar.className = `h-full transition-all duration-300 ${pct >= 55 ? 'bg-emerald-500' : (pct >= 25 ? 'bg-amber-500' : 'bg-red-500 animate-pulse')}`;
+      }
+      if (txt) txt.textContent = `${pct}%`;
+    }
+
+    function updateHUD() {
+      document.getElementById('hudStars').textContent = state.stars;
+      document.getElementById('hudCoins').textContent = state.coins;
+      document.getElementById('hudBank').textContent = state.bankBalance;
+      document.getElementById('hudSoundBtn').textContent = state.soundOn ? '🔊' : '🔇';
+      updateStaminaHUD();
+
+      const cur = getCurrentCareer();
+      document.getElementById('hudAvatar').textContent = cur.icon;
+      document.getElementById('hudCareerLabel').textContent = cur.name;
+      document.getElementById('hudWorldLabel').textContent = getActiveWorldMeta().badge;
+
+      const revCount = getReviewList().length;
+      const badge = document.getElementById('reviewBadge');
+      badge.textContent = revCount;
+      badge.classList.toggle('hidden', revCount === 0);
+      document.getElementById('virtualDpad').classList.toggle('hidden', !state.showDpad);
+    }
+
+    function toggleSound() { state.soundOn = !state.soundOn; saveState(); showToast(state.soundOn ? '🔊 已開啟粵語語音與音效' : '🔇 已靜音'); }
+    function toggleMiniMap() {
+      miniMapCollapsed = !miniMapCollapsed;
+      document.getElementById('miniMapCanvas').classList.toggle('hidden', miniMapCollapsed);
+      document.getElementById('miniMapToggleBtn').textContent = miniMapCollapsed ? '展開' : '收起';
+    }
+
+    function checkStaminaBeforeStudy() {
+      if (state.stamina >= 1) return true;
+      playSFX('bonk');
+      speakCantonese('你太肚餓無體力喇！先去香港餐廳買嘢食補充體力先再挑戰啦！');
+      openModal(`
+        ${UI.modalHeader('bg-red-600', '🍙 體力耗盡！好肚餓呀！')}
+        <div class="p-6 text-center bg-gradient-to-b from-amber-50 to-white">
+          <div class="text-6xl mb-2">😵‍💫🍜</div>
+          <h2 class="text-2xl font-black text-slate-800 mb-2">要先食飽先有力做任務！</h2>
+          <p class="text-slate-600 font-bold mb-5 text-sm">你嘅體力已經跌到 0%，快啲行去附近嘅香港餐廳買美食補充體力啦！</p>
+          <div class="flex flex-wrap justify-center gap-3">
+            <button onclick="walkToNearestRestaurant()" class="btn-3d bg-orange-500 hover:bg-orange-400 text-white font-black px-6 py-3 rounded-2xl">🚶 行去最近香港餐廳</button>
+            <button onclick="closeModal()" class="btn-3d bg-slate-200 hover:bg-slate-300 text-slate-700 font-black px-5 py-3 rounded-2xl">返回地圖</button>
+          </div>
+        </div>
+      `);
+      return false;
+    }
+
+    // --- UNIFIED QUIZ ENGINE (Handles P1/P2/P3 MCQ, Monster Mirror, Flags & HK Fun!) ---
+    let quiz = null;
+
+    function startStandardQuiz(missionId, title, bg, bank, count = 10) {
+      if (!checkStaminaBeforeStudy()) return;
+      const picked = shuffle(bank).slice(0, Math.min(count, bank.length)).map(q => ({
+        ...q, options: shuffle(q.options),
+      }));
+      quiz = { missionId, title, bg, questions: picked, idx: 0, score: 0, locked: false, hadMistake: false, startTime: Date.now(), mode: 'study' };
+      renderQuizStep();
+    }
+
+    function startMonsterGame(missionId) {
+      if (!checkStaminaBeforeStudy()) return;
+      const qs = shuffle(MONSTER_POOL).slice(0, 10).map(item => ({
+        prompt: `「${item.word}」入面藏住一隻偽裝成「${item.targetChar}」嘅錯字怪獸，請搵出邊一個係假字！`,
+        speak: `請喺三個字入面，搵出偽裝成「${item.targetChar}」嘅錯字怪獸！`,
+        trackChar: item.targetChar,
+        answerSpeak: `打敗怪獸喇！${item.hint}`,
+        options: shuffle([
+          { label: item.fake, correct: true, mirror: item.mirror },
+          { label: item.targetChar, correct: false, mirror: false },
+          { label: item.targetChar, correct: false, mirror: false },
+        ]),
+      }));
+      quiz = { missionId, title: '街市・捉錯字怪獸', bg: 'bg-rose-600', questions: qs, idx: 0, score: 0, locked: false, hadMistake: false, startTime: Date.now(), mode: 'study' };
+      renderQuizStep();
+    }
+
+    function startFlagMatchingGame(b) {
+      const qs = shuffle(FLAGS_POOL).slice(0, 8).map(item => {
+        const distractors = shuffle(FLAGS_POOL.filter(f => f.code !== item.code)).slice(0, 3).map(f => f.name);
+        return {
+          flagCode: item.code,
+          subHint: `所屬地區：${item.region}`,
+          prompt: '請觀察上方國旗圖案，選出正確的繁體中文名稱。',
+          speak: '請睇下呢支國旗，選出正確嘅中文名稱！',
+          answerSpeak: `答案係：${item.name}`,
+          correctLabel: item.name,
+          options: shuffle([{ label: item.name, correct: true }, ...distractors.map(d => ({ label: d, correct: false }))]),
+        };
+      });
+      quiz = { missionId: null, title: `${b.name}・國旗配對`, bg: 'bg-blue-600', questions: qs, idx: 0, score: 0, locked: false, hadMistake: false, startTime: Date.now(), mode: 'fun' };
+      renderQuizStep();
+    }
+
+    function startHKFunGame(b) {
+      const qs = shuffle(HK_FUN_BANK).slice(0, 8).map(q => ({
+        ...q,
+        correctLabel: q.options.find(o => o.correct).label,
+        options: shuffle(q.options),
+      }));
+      quiz = { missionId: null, title: `${b.name}・香港趣味挑戰`, bg: 'bg-purple-600', questions: qs, idx: 0, score: 0, locked: false, hadMistake: false, startTime: Date.now(), mode: 'fun' };
+      renderQuizStep();
+    }
+
+    function speakCurrentQuiz() {
+      if (quiz && quiz.questions[quiz.idx]) speakCantonese(quiz.questions[quiz.idx].speak);
+    }
+
+    function renderQuizStep() {
+      if (!quiz) return;
+      if (quiz.idx >= quiz.questions.length) {
+        if (quiz.mode === 'fun') return finishFunQuiz();
+        return completeMission(quiz.missionId, quiz.title, !quiz.hadMistake);
+      }
+      const q = quiz.questions[quiz.idx];
+      quiz.locked = false;
+      quiz.startTime = Date.now();
+      speakCantonese(q.speak);
+
+      const gridCols = q.options.length === 4 ? 'grid-cols-2' : (q.options.every(o => o.label.length <= 2) ? 'grid-cols-3' : 'grid-cols-1');
+      openModal(`
+        ${UI.progressHeader(quiz.bg, quiz.title, quiz.idx, quiz.questions.length)}
+        <div class="p-4 sm:p-5 text-center bg-gradient-to-b from-amber-50/50 to-white overflow-y-auto nice-scroll">
+          ${q.flagCode ? `<div class="mb-3">${renderFlagSVG(q.flagCode)}</div>` : ''}
+          <div class="bg-white border-4 border-amber-300 rounded-3xl p-4 mb-3 max-w-xl mx-auto flex items-center justify-between gap-3">
+            <div class="text-left font-black text-slate-800 text-base sm:text-lg leading-relaxed flex-1">${q.prompt}</div>
+            <button onclick="speakCurrentQuiz()" class="btn-3d bg-sky-500 hover:bg-sky-400 text-white font-black rounded-xl px-3.5 py-2 text-xs sm:text-sm shrink-0">重聽</button>
+          </div>
+          ${q.subHint ? `<div class="text-xs font-bold text-sky-800 bg-sky-100 inline-block px-3 py-1 rounded-xl mb-3">${q.subHint}</div>` : ''}
+          <div class="grid ${gridCols} gap-2.5 max-w-xl mx-auto">
+            ${q.options.map((opt, oi) => `
+              <button onclick="checkQuizAns(${oi}, this)" class="btn-3d bg-white hover:bg-amber-50 border-4 border-amber-300 rounded-2xl py-3.5 px-4 ${opt.label.length <= 2 ? 'text-4xl py-5' : 'text-base sm:text-lg'} font-black text-slate-800">
+                <span class="${opt.mirror ? 'mirror-char' : ''}">${opt.label}</span>
+              </button>
+            `).join('')}
+          </div>
+          <div id="quizFeedback" class="mt-4 min-h-[28px] font-black text-sm sm:text-base text-emerald-700"></div>
+        </div>
+      `);
+    }
+
+    function checkQuizAns(optIdx, btnEl) {
+      if (!quiz || quiz.locked) return;
+      const q = quiz.questions[quiz.idx];
+      const opt = q.options[optIdx];
+      const fb = document.getElementById('quizFeedback');
+      const elapsed = Date.now() - quiz.startTime;
+
+      if (opt.correct) {
+        quiz.locked = true;
+        quiz.score++;
+        playSFX('correct');
+        if (quiz.mode === 'study') recordMastery(q.trackChar, true, elapsed);
+        btnEl.classList.remove('bg-white', 'border-amber-300');
+        btnEl.classList.add('bg-emerald-500', 'border-emerald-300', 'text-white');
+        if (fb) {
+          fb.className = 'mt-4 min-h-[28px] font-black text-sm sm:text-base text-emerald-600';
+          fb.textContent = `答啱喇！答案係「${opt.label}」（讀完等 2 秒下一題）`;
+        }
+        speakThenWait2s(q.answerSpeak || `答啱喇！答案係：${opt.label}`, () => {
+          quiz.idx++;
+          renderQuizStep();
+        });
+      } else {
+        quiz.hadMistake = true;
+        playSFX('bonk');
+        if (quiz.mode === 'study') recordMastery(q.trackChar, false, elapsed);
+        btnEl.classList.add('animate-shake', 'bg-rose-100', 'border-rose-400');
+
+        if (quiz.mode === 'fun') {
+          quiz.locked = true;
+          const correctText = q.correctLabel || q.options.find(o => o.correct).label;
+          if (fb) {
+            fb.className = 'mt-4 min-h-[28px] font-black text-sm sm:text-base text-rose-600';
+            fb.textContent = `正確答案係「${correctText}」（讀完等 2 秒下一題）`;
+          }
+          speakThenWait2s(`你揀咗${opt.label}，正確答案係：${correctText}`, () => {
+            quiz.idx++;
+            renderQuizStep();
+          });
+        } else {
+          if (fb) {
+            fb.className = 'mt-4 min-h-[28px] font-black text-sm sm:text-base text-rose-600';
+            fb.textContent = `呢個係「${opt.label}」，再細心睇題目試多次！`;
+          }
+          speakCantonese(`呢個係${opt.label}，唔係正確答案，再試一次啦！`);
+          setTimeout(() => btnEl.classList.remove('animate-shake'), 380);
+        }
+      }
+    }
+
+    function finishFunQuiz() {
+      const coinsWon = Math.max(10, quiz.score * 4);
+      state.coins += coinsWon;
+      saveState();
+      playSFX('win');
+      speakCantonese(`遊樂場挑戰完成！你答啱咗${quiz.score}題，獲得${coinsWon}個金幣獎賞！`);
+      openModal(`
+        <div class="p-6 text-center bg-gradient-to-b from-sky-50 to-white">
+          <div class="text-6xl mb-2 animate-float">🎡🏆✨</div>
+          <h2 class="text-2xl font-black text-sky-900 mb-1">${quiz.title}完成！</h2>
+          <p class="text-slate-600 font-bold mb-4">你一共答對 ${quiz.score} / ${quiz.questions.length} 題，真係見多識廣！</p>
+          <div class="inline-block bg-orange-100 border-2 border-orange-400 rounded-2xl px-6 py-3 mb-5">
+            <div class="text-2xl font-black text-orange-700">+${coinsWon} 🪙</div>
+            <div class="text-xs font-bold text-orange-600">遊樂場獎賞金幣</div>
+          </div>
+          <div><button onclick="closeModal()" class="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black text-lg px-8 py-3 rounded-2xl">返回香港地圖 🗺️</button></div>
+        </div>
+      `);
+    }
+
+    /* --- SPECIAL MINI-GAME 1: 部件煉金台 (MANUAL NEXT BUTTON!) --- */
+    let alch = { missionId: 'p1_alchemy', list: [], idx: 0, chosen: [], solved: false, hadMistake: false };
+
+    function startAlchemyGame(missionId) {
+      if (!checkStaminaBeforeStudy()) return;
+      alch = { missionId, list: shuffle(ALCHEMY_POOL).slice(0, 10), idx: 0, chosen: [], solved: false, hadMistake: false };
+      renderAlchemyStep();
+    }
+
+    function speakCurrentAlchemy() {
+      const cur = alch.list[alch.idx];
+      if (cur) speakCantonese(alch.solved ? cur.explain : `請揀出兩個部件，合體變成「${cur.target}」字！`);
+    }
+
+    function renderAlchemyStep() {
+      if (alch.idx >= alch.list.length) return completeMission(alch.missionId, '屋邨公園・部件煉金台', !alch.hadMistake);
+      const cur = alch.list[alch.idx];
+      alch.chosen = [];
+      alch.solved = false;
+      speakCantonese(`請揀出兩個部件，合體變成「${cur.target}」字！`);
+
+      openModal(`
+        ${UI.progressHeader('bg-teal-600', '屋邨公園・部件煉金台', alch.idx, alch.list.length)}
+        <div class="p-4 sm:p-5 text-center bg-gradient-to-b from-teal-50/50 to-white overflow-y-auto nice-scroll">
+          <div class="bg-white border-4 border-teal-300 rounded-3xl p-4 mb-4 max-w-lg mx-auto">
+            <div class="text-sm font-black text-teal-800 mb-1">請選出兩個正確部件，合體變成以下繁體字：</div>
+            <div class="text-6xl font-black text-slate-900 my-1">${cur.target}</div>
+            <button onclick="speakCurrentAlchemy()" class="btn-3d bg-teal-500 text-white text-xs font-black px-3 py-1 rounded-xl mt-1">重聽提示</button>
+          </div>
+
+          <div class="flex items-center justify-center gap-3 mb-4">
+            <div id="alchSlot0" class="w-16 h-16 rounded-2xl border-4 border-dashed border-teal-400 bg-white flex items-center justify-center text-3xl font-black text-teal-900">？</div>
+            <span class="text-2xl font-black text-teal-700">＋</span>
+            <div id="alchSlot1" class="w-16 h-16 rounded-2xl border-4 border-dashed border-teal-400 bg-white flex items-center justify-center text-3xl font-black text-teal-900">？</div>
+            <span class="text-2xl font-black text-teal-700">＝</span>
+            <div id="alchResult" class="w-16 h-16 rounded-2xl border-4 border-amber-400 bg-amber-50 flex items-center justify-center text-3xl font-black text-amber-800">？</div>
+          </div>
+
+          <div class="grid grid-cols-4 gap-2.5 max-w-md mx-auto mb-4">
+            ${shuffle(cur.pool).map((p, i) => `
+              <button id="alchBtn${i}" onclick="pickAlchemyPart('${p}', ${i})" class="btn-3d bg-white hover:bg-teal-50 border-4 border-teal-300 rounded-2xl py-3 text-3xl font-black text-slate-800">${p}</button>
+            `).join('')}
+          </div>
+
+          <div id="alchExplainBox" class="hidden max-w-lg mx-auto bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4">
+            <div id="alchExplainText" class="text-sm sm:text-base font-black text-emerald-900 mb-3"></div>
+            <button id="alchNextBtn" onclick="nextAlchemyStep()" class="btn-3d bg-emerald-600 hover:bg-emerald-500 text-white font-black px-7 py-2.5 rounded-2xl text-base">
+              下一題 ➡️
+            </button>
+          </div>
+          <div id="alchFeedback" class="mt-2 h-6 font-black text-sm text-rose-600"></div>
+        </div>
+      `);
+    }
+
+    function pickAlchemyPart(part, btnIdx) {
+      if (alch.solved || alch.chosen.length >= 2) return;
+      const btn = document.getElementById(`alchBtn${btnIdx}`);
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      btn.classList.add('opacity-40');
+      alch.chosen.push(part);
+      document.getElementById(`alchSlot${alch.chosen.length - 1}`).textContent = part;
+      playSFX('coin');
+
+      if (alch.chosen.length === 2) {
+        const cur = alch.list[alch.idx];
+        const sortedChosen = [...alch.chosen].sort().join('|');
+        const sortedAns = [...cur.parts].sort().join('|');
+        if (sortedChosen === sortedAns) {
+          alch.solved = true;
+          playSFX('magic');
+          recordMastery(cur.target, true, 2500);
+          document.getElementById('alchResult').textContent = cur.target;
+          document.getElementById('alchResult').classList.add('bg-emerald-500', 'text-white');
+          document.getElementById('alchExplainText').textContent = `${cur.parts[0]} ＋ ${cur.parts[1]} ＝ ${cur.target}。${cur.explain}`;
+          document.getElementById('alchExplainBox').classList.remove('hidden');
+          document.getElementById('alchFeedback').textContent = '';
+          speakCantonese(cur.explain, () => {
+            const nb = document.getElementById('alchNextBtn');
+            if (nb) nb.classList.add('animate-pop');
+          });
+        } else {
+          alch.hadMistake = true;
+          playSFX('bonk');
+          recordMastery(cur.target, false, 3000);
+          document.getElementById('alchFeedback').textContent = '呢兩個部件砌唔成目標字，請再試一次！';
+          speakCantonese('唔係呢兩個部件，再試一次啦！');
+          setTimeout(() => {
+            alch.chosen = [];
+            document.getElementById('alchSlot0').textContent = '？';
+            document.getElementById('alchSlot1').textContent = '？';
+            for (let i = 0; i < 4; i++) {
+              const b = document.getElementById(`alchBtn${i}`);
+              if (b) { b.disabled = false; b.classList.remove('opacity-40'); }
+            }
+          }, 700);
+        }
+      }
+    }
+
+    function nextAlchemyStep() { alch.idx++; renderAlchemyStep(); }
+
+    /* --- SPECIAL MINI-GAME 2: 筆順魔法陣 (FORGIVING TRACE + SPEAK + 2S DELAY) --- */
+    let strokeGame = { missionId: 'p1_stroke', list: [], idx: 0, inkPoints: 0, drawing: false, hadMistake: false };
+
+    function startStrokeGame(missionId) {
+      if (!checkStaminaBeforeStudy()) return;
+      strokeGame = { missionId, list: shuffle(STROKE_POOL).slice(0, 10), idx: 0, inkPoints: 0, drawing: false, hadMistake: false };
+      renderStrokeStep();
+    }
+
+    function speakCurrentStroke() {
+      const cur = strokeGame.list[strokeGame.idx];
+      if (cur) speakCantonese(`請跟我描寫「${cur.char}」字。${cur.guide}`);
+    }
+
+    function renderStrokeStep() {
+      if (strokeGame.idx >= strokeGame.list.length) return completeMission(strokeGame.missionId, '校園・筆順魔法陣', !strokeGame.hadMistake);
+      const cur = strokeGame.list[strokeGame.idx];
+      strokeGame.inkPoints = 0;
+      speakCurrentStroke();
+
+      openModal(`
+        ${UI.progressHeader('bg-indigo-600', '校園・筆順魔法陣', strokeGame.idx, strokeGame.list.length)}
+        <div class="p-4 text-center bg-gradient-to-b from-indigo-50/50 to-white overflow-y-auto nice-scroll">
+          <div class="text-sm font-black text-indigo-900 mb-2">${cur.guide}</div>
+          <div class="relative inline-block bg-white border-4 border-indigo-300 rounded-3xl overflow-hidden shadow-inner">
+            <canvas id="strokeCanvas" width="230" height="230" class="block touch-none cursor-crosshair"></canvas>
+          </div>
+          <div class="flex items-center justify-center gap-2.5 mt-3">
+            <button onclick="speakCurrentStroke()" class="btn-3d bg-sky-500 text-white font-black px-4 py-2 rounded-xl text-sm">重聽筆順</button>
+            <button onclick="resetStrokePad()" class="btn-3d bg-slate-200 text-slate-700 font-black px-4 py-2 rounded-xl text-sm">重畫</button>
+            <button onclick="submitStrokeChar()" class="btn-3d bg-indigo-600 hover:bg-indigo-500 text-white font-black px-6 py-2 rounded-xl text-sm">施放筆順魔法</button>
+          </div>
+          <div id="strokeFb" class="mt-2.5 min-h-[24px] text-sm font-black text-emerald-600"></div>
+        </div>
+      `);
+      setTimeout(initStrokePad, 20);
+    }
+
+    function initStrokePad() {
+      const sc = document.getElementById('strokeCanvas');
+      if (!sc) return;
+      const sctx = sc.getContext('2d');
+      const cur = strokeGame.list[strokeGame.idx];
+
+      const drawGuide = () => {
+        sctx.clearRect(0, 0, sc.width, sc.height);
+        sctx.strokeStyle = '#e2e8f0'; sctx.lineWidth = 1.5; sctx.setLineDash([5, 5]);
+        sctx.beginPath(); sctx.moveTo(115, 0); sctx.lineTo(115, 230); sctx.moveTo(0, 115); sctx.lineTo(230, 115); sctx.stroke();
+        sctx.setLineDash([]);
+        sctx.fillStyle = '#e2e8f0';
+        sctx.font = '900 165px "Noto Sans TC", sans-serif';
+        sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
+        sctx.fillText(cur.char, 115, 122);
+      };
+      drawGuide();
+      sc._reset = drawGuide;
+
+      const getPos = (e) => {
+        const r = sc.getBoundingClientRect();
+        return { x: (e.clientX - r.left) * (sc.width / r.width), y: (e.clientY - r.top) * (sc.height / r.height) };
+      };
+      sc.onpointerdown = (e) => {
+        strokeGame.drawing = true;
+        sc.setPointerCapture(e.pointerId);
+        const p = getPos(e);
+        sctx.strokeStyle = '#4f46e5'; sctx.lineWidth = 13; sctx.lineCap = 'round'; sctx.lineJoin = 'round';
+        sctx.beginPath(); sctx.moveTo(p.x, p.y);
+      };
+      sc.onpointermove = (e) => {
+        if (!strokeGame.drawing) return;
+        const p = getPos(e);
+        sctx.lineTo(p.x, p.y); sctx.stroke();
+        strokeGame.inkPoints++;
+      };
+      sc.onpointerup = () => { strokeGame.drawing = false; };
+    }
+
+    function resetStrokePad() {
+      const sc = document.getElementById('strokeCanvas');
+      if (sc && sc._reset) { sc._reset(); strokeGame.inkPoints = 0; }
+    }
+
+    function submitStrokeChar() {
+      const fb = document.getElementById('strokeFb');
+      if (strokeGame.inkPoints < 12) {
+        playSFX('bonk');
+        if (fb) { fb.className = 'mt-2.5 text-sm font-black text-rose-600'; fb.textContent = '請沿著淺灰色字形畫出完整筆畫先呀！'; }
+        return;
+      }
+      const cur = strokeGame.list[strokeGame.idx];
+      playSFX('correct');
+      recordMastery(cur.char, true, 2000);
+      if (fb) { fb.className = 'mt-2.5 text-sm font-black text-emerald-600'; fb.textContent = `「${cur.char}」字寫得好靚！（讀完等 2 秒下一題）`; }
+      speakThenWait2s(`寫得好靚呀！呢個係「${cur.char}」字！`, () => {
+        strokeGame.idx++;
+        renderStrokeStep();
+      });
+    }
+
+    /* ============================================================================
+       12. MISSION COMPLETION, +50% PERFECT BONUS, BANK INTEREST & RANDOM EVENTS
+       ============================================================================ */
+    function completeMission(missionId, title, isPerfect) {
+      const baseCoins = 24;
+      const perfectBonus = isPerfect ? Math.round(baseCoins * 0.5) : 0; // +50% perfect clear bonus
+      const careerBonus = state.career === 'librarian' ? 10 : (state.career === 'pilot' ? 8 : 0);
+      const totalCoinsWon = baseCoins + perfectBonus + careerBonus;
+      const starsEarned = 2;
+
+      state.stars += starsEarned;
+      state.coins += totalCoinsWon;
+      state.stamina = Math.max(0, Math.round(state.stamina - 8));
+      state.totalClears++;
+
+      const wasNew = missionId && !state.completedMissions.includes(missionId);
+      if (wasNew) state.completedMissions.push(missionId);
+
+      // Bank Compound Interest (5% default, 8% banker, 7% pilot)
+      let interestEarned = 0;
+      const rate = state.career === 'banker' ? 0.08 : (state.career === 'pilot' ? 0.07 : 0.05);
+      if (state.bankBalance > 0) {
+        interestEarned = Math.max(1, Math.round(state.bankBalance * rate));
+        state.bankBalance += interestEarned;
+        state.bankLog.unshift(`+${interestEarned} 利息（${Math.round(rate * 100)}%）→ 結餘 ${state.bankBalance}`);
+        state.bankLog = state.bankLog.slice(0, 15);
+      }
+
+      // 15% Accident Event (Destroys 1 to 3 completed missions in current world)
+      let accidentMsg = '';
+      const worldDoneIds = getNpcsForWorld().filter(n => state.completedMissions.includes(n.id));
+      if (worldDoneIds.length > 0 && Math.random() < 0.15) {
+        const maxBreak = state.career === 'firefighter' ? 1 : Math.min(3, worldDoneIds.length);
+        const breakCount = Math.floor(Math.random() * maxBreak) + 1;
+        const hitNpcs = shuffle(worldDoneIds).slice(0, breakCount);
+        hitNpcs.forEach(n => { state.completedMissions = state.completedMissions.filter(id => id !== n.id); });
+        const accTypes = ['突發火燭', '街頭大停電', '突發八號風球', '神秘怪獸搗亂'];
+        const pickedAcc = accTypes[Math.floor(Math.random() * accTypes.length)];
+        accidentMsg = `🚨 突發意外（${pickedAcc}）：本世界 ${hitNpcs.map(n => n.label).join('、')} 遭到破壞，需要重新挑戰修復！（星星、金幣與銀行存款安全保留）`;
+      }
+
+      // Post-Clear Cash Random Events: 10% All Robbed, 10% Half Robbed, 10% Lucky Double
+      let cashEventMsg = '';
+      let cashEventClass = '';
+      const roll = Math.random();
+      if (roll < 0.10 && state.coins > 0) {
+        let lost = state.coins;
+        if (state.career === 'police') {
+          lost = Math.floor(state.coins / 2);
+          state.coins -= lost;
+          cashEventMsg = `🥷 遇上街頭劫案！幸好你係香港警探即時追回一半，最終只損失 🪙 ${lost}（銀行存款完全安全）`;
+        } else {
+          state.coins = 0;
+          cashEventMsg = `🥷 遇上街頭搶劫！身上現金 🪙 ${lost} 全部被搶走！（記得多將現金存入香港銀行保障安全！）`;
+        }
+        cashEventClass = 'bg-rose-100 border-rose-400 text-rose-900';
+      } else if (roll < 0.20 && state.coins > 0) {
+        let lost = Math.ceil(state.coins / 2);
+        if (state.career === 'police') lost = Math.floor(lost / 2);
+        state.coins = Math.max(0, state.coins - lost);
+        cashEventMsg = `🥷 遇上扒手搶劫！身上現金被搶走 🪙 ${lost}${state.career === 'police' ? '（警探技能已追回一半！）' : '！（銀行存款不受影響）'}`;
+        cashEventClass = 'bg-rose-100 border-rose-400 text-rose-900';
+      } else if (roll < 0.30 && state.coins > 0) {
+        const gain = state.coins;
+        state.coins += gain;
+        cashEventMsg = `🍀 超級幸運事件！你抽中香港大抽獎，身上現金即時雙倍（額外獲得 +${gain} 🪙）！`;
+        cashEventClass = 'bg-emerald-100 border-emerald-400 text-emerald-900';
+      }
+
+      // Check newly unlocked career
+      const newlyUnlocked = CAREERS.find(c => c.reqClears === state.totalClears);
+
+      saveState();
+      playSFX(accidentMsg || cashEventClass.includes('rose') ? 'alarm' : 'win');
+      speakCantonese(isPerfect ? '太厲害喇！完美無錯通關，仲有額外百分之五十金幣獎勵！' : '恭喜你成功通關！繼續努力呀！');
+
+      openModal(`
+        <div class="p-5 sm:p-6 text-center bg-gradient-to-b from-amber-50 to-white overflow-y-auto nice-scroll">
+          <div class="text-5xl mb-2 animate-float">${isPerfect ? '🏆🌟✨' : '🎉⭐'}</div>
+          <h2 class="text-2xl font-black text-amber-900 mb-1">${title}完成！</h2>
+          ${isPerfect ? `<div class="inline-block bg-yellow-200 border-2 border-yellow-500 text-yellow-900 text-xs font-black px-3 py-1 rounded-full mb-3">🌟 完美無錯通關！額外獲得 +50% 金幣獎勵</div>` : ''}
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-w-md mx-auto my-3">
+            <div class="bg-yellow-100 border-2 border-yellow-400 rounded-2xl p-2.5">
+              <div class="text-xl font-black text-yellow-800">+${starsEarned} ⭐</div>
+              <div class="text-[11px] font-bold text-yellow-700">通關星星</div>
+            </div>
+            <div class="bg-orange-100 border-2 border-orange-400 rounded-2xl p-2.5">
+              <div class="text-xl font-black text-orange-800">+${totalCoinsWon} 🪙</div>
+              <div class="text-[11px] font-bold text-orange-700">基本 ${baseCoins}${perfectBonus ? ` + 完美 ${perfectBonus}` : ''}${careerBonus ? ` + 職業 ${careerBonus}` : ''}</div>
+            </div>
+            <div class="col-span-2 sm:col-span-1 bg-emerald-100 border-2 border-emerald-400 rounded-2xl p-2.5">
+              <div class="text-xl font-black text-emerald-800">+${interestEarned} 🏦</div>
+              <div class="text-[11px] font-bold text-emerald-700">銀行過關利息</div>
+            </div>
+          </div>
+
+          ${newlyUnlocked ? `<div class="bg-indigo-100 border-2 border-indigo-400 text-indigo-900 rounded-2xl p-3 text-xs sm:text-sm font-black mb-2.5">💼 解鎖新職業：${newlyUnlocked.icon} ${newlyUnlocked.name}（${newlyUnlocked.perk}）！</div>` : ''}
+          ${cashEventMsg ? `<div class="border-2 rounded-2xl p-3 text-xs sm:text-sm font-black mb-2.5 ${cashEventClass}">${cashEventMsg}</div>` : ''}
+          ${accidentMsg ? `<div class="bg-amber-100 border-2 border-amber-500 text-amber-950 rounded-2xl p-3 text-xs sm:text-sm font-black mb-2.5">${accidentMsg}</div>` : ''}
+
+          <div class="flex flex-wrap justify-center gap-2.5 mt-4">
+            <button onclick="openBankModal()" class="btn-3d bg-teal-600 hover:bg-teal-500 text-white font-black px-5 py-2.5 rounded-2xl text-sm">🏦 去銀行存錢</button>
+            <button onclick="closeModal()" class="btn-3d bg-amber-500 hover:bg-amber-400 text-white font-black px-7 py-2.5 rounded-2xl text-base">返回城市地圖 🗺️</button>
+          </div>
+        </div>
+      `);
+    }
+
+    function startReviewMission() {
+      const list = getReviewList();
+      if (!list.length) { showToast('✨ 太棒了！目前沒有需要重溫的錯字！'); return; }
+      const allQs = Object.values(QUIZ_BANKS).flat();
+      const matched = allQs.filter(q => list.includes(q.trackChar));
+      const pool = matched.length >= 3 ? matched : allQs;
+      startStandardQuiz(null, '🔄 錯字間隔重複溫習', 'bg-pink-600', pool, Math.min(8, pool.length));
+    }
+
+    /* ============================================================================
+       13. BUILDINGS, CROSS-WORLD MTR/BUS TRANSIT, BANK, CAREERS, WARDROBE & DEX
+       ============================================================================ */
+    function openBuildingModal(buildingId) {
+      const b = getActiveWorldBuildings().find(x => x.id === buildingId);
+      if (!b) return;
+      if (b.type === 'food') return openFoodModal(b);
+      if (b.type === 'flags') return startFlagMatchingGame(b);
+      if (b.type === 'hkfun') return startHKFunGame(b);
+    }
+
+    function openFoodModal(b) {
+      const pct = Math.round(state.stamina);
+      const needFree = state.coins < 8 && state.bankBalance < 8 && state.stamina < 25;
+      const chefExtra = state.career === 'chef' ? 15 : 0;
+      openModal(`
+        ${UI.modalHeader('bg-orange-600', `${b.icon} ${b.name}`)}
+        <div class="p-4 sm:p-5 overflow-y-auto nice-scroll bg-amber-50/40 space-y-4">
+          <div class="bg-white border-2 border-amber-300 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-bold text-slate-500">目前體力／飽食度 ${chefExtra ? '（👨‍🍳 大廚進食額外 +15%）' : ''}</div>
+              <div class="flex items-center gap-2 mt-1">
+                <div class="w-32 sm:w-44 h-3.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
+                  <div class="h-full ${pct >= 55 ? 'bg-emerald-500' : (pct >= 25 ? 'bg-amber-500' : 'bg-red-500')}" style="width:${pct}%"></div>
+                </div>
+                <span class="font-black text-sm text-slate-800">${pct}%</span>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-xs font-bold text-orange-600">身上現金</div>
+              <div class="text-xl font-black text-orange-800">🪙 ${state.coins}</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            ${b.menu.map(([name, price, stam, desc], idx) => `
+              <button onclick="buyFood('${b.id}', ${idx})" class="btn-3d bg-white hover:bg-orange-50 border-2 border-orange-300 rounded-2xl p-3.5 text-left flex flex-col justify-between">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-black text-base text-slate-800">${name}</span>
+                    <span class="bg-orange-100 text-orange-800 font-black text-xs px-2.5 py-1 rounded-xl">🪙 ${price}</span>
+                  </div>
+                  <div class="text-xs font-bold text-slate-500 mt-1">${desc}</div>
+                </div>
+                <div class="mt-2 text-xs font-black text-emerald-700">恢復體力 +${Math.min(100, stam + chefExtra)}%</div>
+              </button>
+            `).join('')}
+          </div>
+
+          ${needFree ? `<button onclick="claimFreeBiscuit('${b.id}')" class="w-full btn-3d bg-rose-500 hover:bg-rose-400 text-white font-black py-3 rounded-2xl border-2 border-rose-300">❤️ 街坊愛心免費麥芽糖餅（免費 +35% 體力）</button>` : ''}
+        </div>
+      `);
+    }
+
+    function buyFood(bId, idx) {
+      const b = getActiveWorldBuildings().find(x => x.id === bId);
+      if (!b || !b.menu[idx]) return;
+      const [name, price, stam] = b.menu[idx];
+      if (state.coins < price) {
+        playSFX('bonk');
+        showToast(`🪙 現金唔夠！仲差 ${price - state.coins} 金幣（可以去銀行提款！）`);
+        return;
+      }
+      const bonus = state.career === 'chef' ? 15 : 0;
+      state.coins -= price;
+      state.stamina = Math.min(100, Math.round(state.stamina + stam + bonus));
+      saveState();
+      playSFX('win');
+      speakCantonese(`好好味呀！食咗${name}，體力回復到百分之${Math.round(state.stamina)}！`);
+      showToast(`🍽️ 享用「${name}」，體力回復至 ${Math.round(state.stamina)}%！`);
+      openFoodModal(b);
+    }
+
+    function claimFreeBiscuit(bId) {
+      state.stamina = Math.min(100, Math.round(state.stamina + 35));
+      saveState(); playSFX('correct'); showToast('❤️ 街坊請你食愛心餅乾，體力 +35%！');
+      const b = getActiveWorldBuildings().find(x => x.id === bId);
+      if (b) openFoodModal(b);
+    }
+
+    // --- CROSS-WORLD MTR & BUS TRANSIT SYSTEM ---
+    let transitState = { mode: 'mtr', viewWorld: 'p1', fromZone: 0 };
+
+    function openTransitStation(mode, fromZone = 0) {
+      transitState = { mode, viewWorld: state.currentWorld, fromZone };
+      renderTransitStationModal();
+    }
+
+    function setTransitTab(wId) { transitState.viewWorld = wId; renderTransitStationModal(); }
+
+    function renderTransitStationModal() {
+      const isBus = transitState.mode === 'bus';
+      const fare = isBus ? 1 : (state.career === 'driver' ? 0 : 2);
+      const wId = transitState.viewWorld;
+      const zones = getZonesForWorld(wId);
+      const blds = WORLD_BUILDINGS[wId] || [];
+      const npcs = getNpcsForWorld(wId);
+
+      openModal(`
+        ${UI.modalHeader(isBus ? 'bg-amber-600' : 'bg-red-700', isBus ? '🚌 香港巴士站候車亭（跨世界路線）' : '🚇 香港港鐵轉乘大堂（跨世界特快）')}
+        <div class="px-4 pt-3 pb-2 ${isBus ? 'bg-amber-50' : 'bg-red-50'} flex flex-wrap items-center justify-between gap-2 border-b shrink-0">
+          <div class="flex items-center gap-1.5">
+            ${['p1','p2','p3'].map(w => `
+              <button onclick="setTransitTab('${w}')" class="px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm ${wId === w ? (isBus ? 'bg-amber-600 text-white shadow' : 'bg-red-600 text-white shadow') : 'bg-white text-slate-600 border'}">${WORLD_META[w].badge}</button>
+            `).join('')}
+          </div>
+          <div class="text-xs font-black text-slate-600">車費：${fare === 0 ? '🚆 車長免費' : `🪙 ${fare}`}（只可前往已解鎖地點）</div>
+        </div>
+        <div class="p-4 overflow-y-auto nice-scroll bg-slate-50 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          ${zones.map(z => {
+            const unlocked = isZoneUnlocked(z.id, wId);
+            const zNpcs = npcs.filter(n => n.zone === z.id);
+            const doneCount = zNpcs.filter(n => state.completedMissions.includes(n.id)).length;
+            const zBlds = blds.filter(b => b.zone === z.id);
+            return `
+              <div class="rounded-2xl border-2 p-3 ${unlocked ? 'bg-white border-slate-300' : 'bg-slate-100 border-slate-200 opacity-70'}">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <div>
+                    <div class="font-black text-sm text-slate-800">${z.name}</div>
+                    <div class="text-[11px] font-bold text-slate-500">${z.street}・已完成 ${doneCount}/${zNpcs.length}</div>
+                  </div>
+                  <button onclick="startTransitRide('${wId}', ${z.id}, null)" class="btn-3d px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${unlocked ? (isBus ? 'bg-amber-500 text-white' : 'bg-red-600 text-white') : 'bg-slate-300 text-slate-500'}">
+                    ${unlocked ? (isBus ? '🚌 等車出發' : '🚇 搭地鐵') : `🔒 ${z.reqStars} ⭐`}
+                  </button>
+                </div>
+                ${unlocked && zBlds.length ? `
+                  <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
+                    ${zBlds.map(b => `<button onclick="startTransitRide('${wId}', ${z.id}, '${b.id}')" class="bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 font-black text-[11px] px-2 py-1 rounded-lg">${b.icon} 直達${b.shortName}</button>`).join('')}
+                  </div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `);
+    }
+
+    function startTransitRide(worldId, zoneId, buildingId) {
+      if (!isZoneUnlocked(zoneId, worldId)) {
+        const z = getZonesForWorld(worldId)[zoneId];
+        playSFX('bonk'); showToast(`🔒 該目的地尚未解鎖！需要 ${z.reqStars} ⭐`); return;
+      }
+      const isBus = transitState.mode === 'bus';
+      const z = getZonesForWorld(worldId)[zoneId];
+      const arrive = () => {
+        const fare = isBus ? 1 : (state.career === 'driver' ? 0 : 2);
+        if (state.coins >= fare) state.coins -= fare;
+        let dest = getTransitRect(zoneId, transitState.mode, worldId);
+        let arrivedName = z.name;
+        if (buildingId) {
+          const b = (WORLD_BUILDINGS[worldId] || []).find(x => x.id === buildingId);
+          if (b) { dest = getSlotRect(zoneId, b.slot, worldId); arrivedName = b.name; }
+        }
+        switchWorld(worldId, true, dest.doorX, dest.doorY);
+        closeModal();
+        playSFX('magic');
+        showToast(`${isBus ? '🚌 雙層巴士' : '🚇 港鐵列車'}已抵達「${arrivedName}」！`);
+        if (buildingId) setTimeout(() => openBuildingModal(buildingId), 300);
+      };
+
+      if (isBus) {
+        playSFX('coin');
+        speakCantonese(`請喺巴士站耐心等候雙層巴士前往${z.name.slice(2)}！`);
+        openModal(`
+          ${UI.modalHeader('bg-amber-600', '🚌 正在香港巴士站等巴士……')}
+          <div class="p-7 text-center bg-gradient-to-b from-amber-50 to-white">
+            <div class="text-6xl mb-3 animate-float">🚌⏳</div>
+            <div class="text-xl font-black text-amber-900 mb-1">目的地：${z.name}</div>
+            <div id="busMsg" class="text-base font-black text-amber-700 mb-4">雙層巴士將於 3 秒後埋站……</div>
+            <div class="w-full max-w-xs mx-auto h-3 bg-amber-200 rounded-full overflow-hidden">
+              <div id="busBar" class="h-full bg-amber-600 transition-all duration-700" style="width:20%"></div>
+            </div>
+          </div>
+        `);
+        setTimeout(() => { const m = document.getElementById('busMsg'), b = document.getElementById('busBar'); if (m) m.textContent = '雙層巴士正在埋站！請排隊上車……'; if (b) b.style.width = '68%'; }, 900);
+        setTimeout(() => { const m = document.getElementById('busMsg'), b = document.getElementById('busBar'); if (m) m.textContent = '🚌 嘟八達通成功，開車出發！'; if (b) b.style.width = '100%'; }, 1750);
+        _quizWaitTimer = setTimeout(arrive, 2400);
+      } else {
+        playSFX('magic');
+        speakCantonese(`嘟嘟嘟，請勿靠近車門，港鐵列車正前往${z.name.slice(2)}！`);
+        openModal(`
+          ${UI.modalHeader('bg-red-700', '🚇 港鐵列車高速行駛中……')}
+          <div class="p-8 text-center bg-gradient-to-b from-slate-900 to-slate-800 text-white">
+            <div class="text-6xl mb-3 animate-bounce">🚇💨</div>
+            <div class="text-xl font-black text-amber-300 mb-1">下一站：${z.name}</div>
+            <div class="text-sm font-bold text-slate-300">「請小心月台空隙」</div>
+          </div>
+        `);
+        _quizWaitTimer = setTimeout(arrive, 1250);
+      }
+    }
+
+    function openTransitGuide() {
+      const curZ = getZonesForWorld()[getZoneAt(player.x, player.y)];
+      const blds = getActiveWorldBuildings();
+      openModal(`
+        ${UI.modalHeader('bg-indigo-700', '🗺️ 香港城市交通與建築導航')}
+        <div class="p-4 sm:p-5 bg-indigo-50/40 space-y-4 overflow-y-auto nice-scroll">
+          <div class="bg-white border-2 border-indigo-200 rounded-2xl p-4">
+            <div class="font-black text-indigo-900 mb-1">🚶 平面香港城市探索規則</div>
+            <p class="text-xs sm:text-sm font-bold text-slate-600">人物只可於地面步行，不可穿過建築物。要跨區或跨世界（小一／小二／小三），請行入「🚇 港鐵站」或到「🚌 巴士站」等車！</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+              <button onclick="walkToNearestTransit('mtr')" class="btn-3d bg-red-600 hover:bg-red-500 text-white font-black py-3 px-4 rounded-2xl text-sm">🚇 步行去最近港鐵站（${curZ ? curZ.name : ''}）</button>
+              <button onclick="walkToNearestTransit('bus')" class="btn-3d bg-amber-500 hover:bg-amber-400 text-white font-black py-3 px-4 rounded-2xl text-sm">🚌 步行去最近巴士站等巴士</button>
+            </div>
+          </div>
+
+          <div class="bg-white border-2 border-orange-200 rounded-2xl p-4">
+            <div class="font-black text-orange-800 text-sm mb-2">🏢 本世界 4 座真實香港建築（點擊步行前往）</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${blds.map(b => {
+                const ok = isZoneUnlocked(b.zone);
+                return `
+                  <button onclick="${ok ? `closeModal(); walkToAction(${b.doorX}, ${b.doorY}, () => openBuildingModal('${b.id}'))` : `playSFX('bonk'); showToast('🔒 該區尚未解鎖！')`}" class="btn-3d text-left p-2.5 rounded-xl border-2 ${ok ? 'bg-amber-50 hover:bg-amber-100 border-amber-300' : 'bg-slate-100 border-slate-200 opacity-65'}">
+                    <div class="font-black text-xs sm:text-sm text-slate-800">${b.icon} ${b.name}</div>
+                    <div class="text-[11px] font-bold ${ok ? 'text-emerald-700' : 'text-amber-700'}">${ok ? (b.type === 'food' ? '🍽️ 進食補充體力' : '🎡 玩趣味遊戲賺金幣') : `🔒 需要 ${getZonesForWorld()[b.zone].reqStars} ⭐`}</div>
+                  </button>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    // --- HONG KONG DETECTIVE BANK ---
+    function openBankModal() {
+      const ratePct = state.career === 'banker' ? '8%' : (state.career === 'pilot' ? '7%' : '5%');
+      openModal(`
+        ${UI.modalHeader('bg-teal-700', `🏦 香港偵探銀行（每關派息 ${ratePct}）`)}
+        <div class="p-4 sm:p-5 overflow-y-auto nice-scroll bg-teal-50/40 space-y-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-white border-2 border-orange-300 rounded-2xl p-3.5 text-center">
+              <div class="text-xs font-bold text-orange-600">身上現金</div>
+              <div class="text-2xl font-black text-orange-800">🪙 ${state.coins}</div>
+            </div>
+            <div class="bg-white border-2 border-teal-400 rounded-2xl p-3.5 text-center">
+              <div class="text-xs font-bold text-teal-600">銀行安全存款</div>
+              <div class="text-2xl font-black text-teal-800">🏦 ${state.bankBalance}</div>
+            </div>
+          </div>
+
+          <div class="bg-white border-2 border-teal-200 rounded-2xl p-3.5 space-y-2.5">
+            <div class="text-xs font-black text-teal-900">💰 快速存款（安全免遇劫・每關自動派息）</div>
+            <div class="grid grid-cols-4 gap-2">
