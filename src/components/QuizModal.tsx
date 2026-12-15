@@ -5,20 +5,18 @@ import { FlagSvg } from './FlagSvg';
 import { ModalFrame, ProgressHeader } from './ModalFrame';
 
 interface QuizModalProps {
-  missionId: string | null;
   title: string;
   bg: string;
   questions: QuizQuestion[];
   mode: 'study' | 'fun';
   soundOn: boolean;
   onRecordMastery: (char: string | undefined, isCorrect: boolean, elapsedMs: number) => void;
-  onCompleteStudy: (missionId: string | null, title: string, isPerfect: boolean) => void;
+  onCompleteStudy: (title: string, isPerfect: boolean) => void;
   onCompleteFun: (coinsWon: number) => void;
   onClose: () => void;
 }
 
 export function QuizModal({
-  missionId,
   title,
   bg,
   questions,
@@ -75,7 +73,7 @@ export function QuizModal({
           </p>
           <div className="inline-block bg-orange-100 border-2 border-orange-400 rounded-2xl px-6 py-3 mb-5">
             <div className="text-2xl font-black text-orange-700">+{funDone.coinsWon} 🪙</div>
-            <div className="text-xs font-bold text-orange-600">遊樂場獎賞金幣</div>
+            <div className="text-xs font-bold text-orange-600">城市金幣獎勵</div>
           </div>
           <div>
             <button
@@ -83,7 +81,7 @@ export function QuizModal({
               onClick={onClose}
               className="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black text-lg px-8 py-3 rounded-2xl cursor-pointer"
             >
-              返回香港地圖 🗺️
+              返回開放世界地圖 🗺️
             </button>
           </div>
         </div>
@@ -97,16 +95,16 @@ export function QuizModal({
     const nextIdx = idx + 1;
     if (nextIdx >= questions.length) {
       if (mode === 'fun') {
-        const coinsWon = Math.max(10, nextScore * 4);
+        const coinsWon = Math.max(12, nextScore * 4);
         onCompleteFun(coinsWon);
         playSFX('win', soundOn);
         speakCantonese(
-          `遊樂場挑戰完成！你答啱咗${nextScore}題，獲得${coinsWon}個金幣獎賞！`,
+          `挑戰完成！你答啱咗${nextScore}題，獲得${coinsWon}個金幣獎賞！`,
           soundOn
         );
         setFunDone({ score: nextScore, coinsWon });
       } else {
-        onCompleteStudy(missionId, title, !nextHadMistake);
+        onCompleteStudy(title, !nextHadMistake);
       }
     } else {
       setIdx(nextIdx);

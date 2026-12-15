@@ -1,57 +1,86 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
-import { WORLD_H, WORLD_NPCS, WORLD_W, WORLD_ZONES, ZONE_W } from '../data/worlds';
-import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
+import { getDistrictAt, WORLD_H, WORLD_W } from '../data/cityMap';
+import { getVehicleSpec } from '../data/vehicles';
+import { unlockAudioForMobile } from '../engine/audioEngine';
 import {
   clamp,
-  createInitialVehicles,
-  drawMiniMap,
-  drawWorld,
-  getActiveWorldBuildings,
-  getBankRect,
-  getTransitRect,
-  getZoneAt,
-  isZoneUnlocked,
-  pointInRect,
-  tryMovePlayer,
-  updateVehicles,
-} from '../engine/mapEngine';
+  createAmbientTraffic,
+  createPedestrians,
+  createRobbers,
+  detectNearbyPrompt,
+  isOnAsphaltRoad,
+  moveWithWallSlide,
+  updateAmbientTraffic,
+  updateAutoRide,
+  updatePedestrians,
+  updateRobbers,
+} from '../engine/openWorldEngine';
+import { drawOpenWorld, drawOpenWorldMiniMap } from '../engine/openWorldRenderer';
 import type {
+  ActiveMission,
+  AutoRideState,
+  DistrictId,
   GameState,
-  MissionNpcDef,
-  PlayerMotion,
-  TapRipple,
-  TransitMode,
+  NearbyPrompt,
+  PlayerState,
+  RobberEntity,
+  WorldVehicle,
 } from '../types/game';
 import type { DpadState } from './HUD';
 
 interface GameCanvasProps {
   stateRef: MutableRefObject<GameState>;
-  playerRef: MutableRefObject<PlayerMotion>;
+  playerRef: MutableRefObject<PlayerState>;
+  vehiclesRef: MutableRefObject<WorldVehicle[]>;
+  missionRef: MutableRefObject<ActiveMission | null>;
+  autoRideRef: MutableRefObject<AutoRideState>;
+  ringingPhoneRef: MutableRefObject<string | null>;
   paused: boolean;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
-  onZoneChange: (zoneName: string) => void;
-  onStaminaUpdate: (stamina: number) => void;
-  onToast: (msg: string) => void;
-  onInteractNpc: (npc: MissionNpcDef) => void;
-  onInteractBuilding: (buildingId: string) => void;
-  onInteractBank: () => void;
-  onInteractTransit: (mode: TransitMode, zoneId: number) => void;
+  onDistrictChange: (d: DistrictId) => void;
+  onNearbyChange: (prompt: NearbyPrompt | null) => void;
+  onAutoCollectPart: (partId: string) => void;
+  onRobberHit: (robber: RobberEntity) => void;
+  onAutoRideArrive: () => void;
+  onDeliveryTimerTick: (newTimeLeft: number) => void;
+  onDeliveryTimeout: () => void;
+  onSafetyTip: (msg: string) => void;
+  onSpaceAction: () => void;
+  onToggleArrowKey: () => void;
+}
+
+const SAFETY_TIPS = [
+  '🚦 交通安全小提醒：車子要開在馬路上，不要開上人行道喔！',
+  '🐢 慢慢開！禮讓路邊的行人最棒了！',
+  '🛑 小心障礙物！保護建築物和行車安全喔！',
+];
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * Math.min(1, t);
 }
 
 export function GameCanvas({
   stateRef,
   playerRef,
+  vehiclesRef,
+  missionRef,
+  autoRideRef,
+  ringingPhoneRef,
   paused,
   miniMapCanvasRef,
   dpadRef,
-  onZoneChange,
-  onStaminaUpdate,
-  onToast,
-  onInteractNpc,
-  onInteractBuilding,
-  onInteractBank,
-  onInteractTransit,
+  onDistrictChange,
+  onNearbyChange,
+  onAutoCollectPart,
+  onRobberHit,
+  onAutoRideArrive,
+  onDeliveryTimerTick,
+  onDeliveryTimeout,
+  onSafetyTip,
+  onSpaceAction,
+  onToggleArrowKey,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
@@ -59,22 +88,38 @@ export function GameCanvas({
 
   const cameraRef = useRef({ x: 0, y: 0 });
   const keysRef = useRef<Record<string, boolean>>({});
-  const vehiclesRef = useRef(createInitialVehicles());
-  const ripplesRef = useRef<TapRipple[]>([]);
-  const lastZoneRef = useRef('');
-  const hungryWarnedRef = useRef(false);
-  const staminaAccumRef = useRef(0);
-  const liveStaminaRef = useRef(stateRef.current.stamina);
+  const trafficRef = useRef(createAmbientTraffic());
+  const pedestriansRef = useRef(createPedestrians());
+  const robbersRef = useRef(createRobbers());
 
-  // Keep live stamina ref in sync when meals/missions/reset change state.stamina
-  useEffect(() => {
-    liveStaminaRef.current = stateRef.current.stamina;
-  });
+  const lastDistrictRef = useRef<DistrictId>('campus');
+  const lastPromptKeyRef = useRef('');
+  const timerUiAccumRef = useRef(0);
+
+  const spaceActionRef = useRef(onSpaceAction);
+  spaceActionRef.current = onSpaceAction;
+  const toggleArrowRef = useRef(onToggleArrowKey);
+  toggleArrowRef.current = onToggleArrowKey;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       unlockAudioForMobile();
-      keysRef.current[e.key.toLowerCase()] = true;
+      const k = e.key.toLowerCase();
+      if (k === ' ' || k === 'e') {
+        if (!pausedRef.current) {
+          e.preventDefault();
+          spaceActionRef.current();
+        }
+        return;
+      }
+      if (k === 'm' && !pausedRef.current) {
+        toggleArrowRef.current();
+        return;
+      }
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        e.preventDefault();
+      }
+      keysRef.current[k] = true;
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current[e.key.toLowerCase()] = false;
@@ -110,138 +155,230 @@ export function GameCanvas({
 
       const st = stateRef.current;
       const player = playerRef.current;
+      const vehicles = vehiclesRef.current;
+      const mission = missionRef.current;
+      const autoRide = autoRideRef.current;
       const vw = canvas.clientWidth || window.innerWidth;
       const vh = canvas.clientHeight || window.innerHeight;
 
-      // Always animate vehicles and ripples
-      updateVehicles(vehiclesRef.current, dt);
-      const ripples = ripplesRef.current;
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        ripples[i].r += 48 * dt;
-        ripples[i].alpha -= 1.8 * dt;
-        if (ripples[i].alpha <= 0) ripples.splice(i, 1);
-      }
+      // Always keep traffic moving smoothly
+      updateAmbientTraffic(trafficRef.current, dt);
 
       if (!pausedRef.current) {
-        let spd =
-          st.career === 'driver' || st.career === 'pilot'
-            ? player.speed * 1.25
-            : player.speed;
-        if (st.stamina < 25) spd *= 0.65;
+        player.robberImmunitySec = Math.max(0, player.robberImmunitySec - dt);
+        player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
 
-        const keys = keysRef.current;
-        const dpad = dpadRef.current;
-        let vx = 0;
-        let vy = 0;
-        if (keys['arrowleft'] || keys['a'] || dpad.left) vx -= 1;
-        if (keys['arrowright'] || keys['d'] || dpad.right) vx += 1;
-        if (keys['arrowup'] || keys['w'] || dpad.up) vy -= 1;
-        if (keys['arrowdown'] || keys['s'] || dpad.down) vy += 1;
-
-        let moving = false;
-        if (vx !== 0 || vy !== 0) {
+        if (autoRide.active) {
+          // Public Bus / Taxi Auto-Ride following road waypoints!
+          updateAutoRide(autoRide, dt, onAutoRideArrive);
+          player.x = autoRide.x;
+          player.y = autoRide.y;
           player.targetX = null;
           player.targetY = null;
-          player.pendingAction = null;
-          const len = Math.hypot(vx, vy);
-          moving = tryMovePlayer(player, (vx / len) * spd * dt, (vy / len) * spd * dt, st);
-          if (vx !== 0) player.facing = vx > 0 ? 1 : -1;
-        } else if (player.targetX !== null && player.targetY !== null) {
-          const dx = player.targetX - player.x;
-          const dy = player.targetY - player.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 14) {
-            player.targetX = null;
-            player.targetY = null;
-            if (player.pendingAction) {
-              const fn = player.pendingAction;
-              player.pendingAction = null;
-              fn();
-            }
-          } else {
-            const step = Math.min(dist, spd * dt);
-            if (tryMovePlayer(player, (dx / dist) * step, (dy / dist) * step, st)) {
-              moving = true;
-              if (Math.abs(dx) > 2) player.facing = dx > 0 ? 1 : -1;
-            } else {
-              // Smooth corner-slide around solid buildings
-              const slideX = player.x % ZONE_W < ZONE_W / 2 ? -1 : 1;
-              if (
-                tryMovePlayer(player, slideX * spd * dt, 0, st) ||
-                tryMovePlayer(player, 0, (dy >= 0 ? 1 : -1) * spd * dt, st) ||
-                tryMovePlayer(player, -slideX * spd * dt, 0, st)
-              ) {
-                moving = true;
-              } else {
+        } else {
+          // Read directional input (WASD / Arrows / Virtual D-Pad)
+          const keys = keysRef.current;
+          const dpad = dpadRef.current;
+          let ix = 0;
+          let iy = 0;
+          if (keys['arrowleft'] || keys['a'] || dpad.left) ix -= 1;
+          if (keys['arrowright'] || keys['d'] || dpad.right) ix += 1;
+          if (keys['arrowup'] || keys['w'] || dpad.up) iy -= 1;
+          if (keys['arrowdown'] || keys['s'] || dpad.down) iy += 1;
+
+          const activeVeh = player.drivingVehicleUid
+            ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
+            : null;
+
+          if (activeVeh) {
+            // ===== DRIVING MODE =====
+            const spec = getVehicleSpec(activeVeh.typeId);
+            const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y);
+            const maxSpd = onRoad ? spec.maxSpeed : spec.maxSpeed * 0.52;
+
+            let moveX = ix;
+            let moveY = iy;
+            if (moveX === 0 && moveY === 0 && player.targetX !== null && player.targetY !== null) {
+              const dx = player.targetX - activeVeh.x;
+              const dy = player.targetY - activeVeh.y;
+              if (Math.hypot(dx, dy) < 22) {
                 player.targetX = null;
                 player.targetY = null;
-                player.pendingAction = null;
+              } else {
+                moveX = dx;
+                moveY = dy;
+              }
+            } else if (moveX !== 0 || moveY !== 0) {
+              player.targetX = null;
+              player.targetY = null;
+            }
+
+            if (moveX !== 0 || moveY !== 0) {
+              const targetAngle = Math.atan2(moveY, moveX);
+              activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
+              activeVeh.speed = Math.min(maxSpd, activeVeh.speed + 520 * dt);
+            } else {
+              activeVeh.speed = Math.max(0, activeVeh.speed - 650 * dt);
+            }
+
+            if (activeVeh.speed > 5) {
+              const vx = Math.cos(activeVeh.angle) * activeVeh.speed * dt;
+              const vy = Math.sin(activeVeh.angle) * activeVeh.speed * dt;
+              const res = moveWithWallSlide(activeVeh.x, activeVeh.y, vx, vy, 16);
+              activeVeh.x = res.x;
+              activeVeh.y = res.y;
+
+              // Child-friendly safety reminder if grazing obstacle or driving onto sidewalk
+              if ((res.hitWall || (!onRoad && activeVeh.speed > 130 && spec.id !== 'bike')) && player.safetyTipCooldown <= 0) {
+                player.safetyTipCooldown = 5.5;
+                if (res.hitWall) activeVeh.speed *= 0.35;
+                onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
+              }
+            }
+
+            player.x = activeVeh.x;
+            player.y = activeVeh.y;
+            player.angle = activeVeh.angle;
+          } else {
+            // ===== WALKING MODE =====
+            const careerBoost = st.career === 'driver' || st.career === 'pilot' ? 1.2 : 1;
+            const walkSpd = 225 * careerBoost;
+            let moving = false;
+
+            if (ix !== 0 || iy !== 0) {
+              player.targetX = null;
+              player.targetY = null;
+              const len = Math.hypot(ix, iy);
+              const res = moveWithWallSlide(
+                player.x,
+                player.y,
+                (ix / len) * walkSpd * dt,
+                (iy / len) * walkSpd * dt,
+                13
+              );
+              player.x = res.x;
+              player.y = res.y;
+              moving = true;
+              if (ix !== 0) player.facing = ix > 0 ? 1 : -1;
+            } else if (player.targetX !== null && player.targetY !== null) {
+              const dx = player.targetX - player.x;
+              const dy = player.targetY - player.y;
+              const dist = Math.hypot(dx, dy);
+              if (dist < 12) {
+                player.targetX = null;
+                player.targetY = null;
+              } else {
+                const step = Math.min(dist, walkSpd * dt);
+                const res = moveWithWallSlide(
+                  player.x,
+                  player.y,
+                  (dx / dist) * step,
+                  (dy / dist) * step,
+                  13
+                );
+                if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
+                  player.x = res.x;
+                  player.y = res.y;
+                  moving = true;
+                  if (Math.abs(dx) > 2) player.facing = dx > 0 ? 1 : -1;
+                } else {
+                  player.targetX = null;
+                  player.targetY = null;
+                }
+              }
+            }
+            player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
+
+            // Auto-collect scattered radical parts when walking directly over them!
+            if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
+              for (const part of mission.scatteredParts) {
+                if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 30) {
+                  onAutoCollectPart(part.id);
+                  break;
+                }
               }
             }
           }
-        }
 
-        player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
+          // Update Pedestrians (with friendly car dodge!) and 3 Roaming Robbers
+          updatePedestrians(pedestriansRef.current, dt, player, activeVeh);
+          updateRobbers(robbersRef.current, dt, player, onRobberHit);
 
-        // Physiological Stamina Drain
-        liveStaminaRef.current = Math.max(
-          0,
-          liveStaminaRef.current - (moving ? 0.85 : 0.2) * dt
-        );
-        staminaAccumRef.current += dt;
-        if (staminaAccumRef.current >= 0.5) {
-          staminaAccumRef.current = 0;
-          onStaminaUpdate(liveStaminaRef.current);
-          if (liveStaminaRef.current < 25 && !hungryWarnedRef.current) {
-            hungryWarnedRef.current = true;
-            onToast('🍙 肚餓喇！體力低於 25%，快去香港餐廳買美食補充體力！');
-          } else if (liveStaminaRef.current >= 35) {
-            hungryWarnedRef.current = false;
+          // Update Delivery Mission Countdown Timer
+          if (mission?.type === 'delivery' && mission.timeLeftSec !== undefined) {
+            mission.timeLeftSec = Math.max(0, mission.timeLeftSec - dt);
+            timerUiAccumRef.current += dt;
+            if (mission.timeLeftSec <= 0) {
+              timerUiAccumRef.current = 0;
+              onDeliveryTimeout();
+            } else if (timerUiAccumRef.current >= 0.5) {
+              timerUiAccumRef.current = 0;
+              onDeliveryTimerTick(mission.timeLeftSec);
+            }
+          }
+
+          // Detect nearby contextual Spacebar action
+          const prompt = detectNearbyPrompt(
+            player,
+            vehicles,
+            mission,
+            ringingPhoneRef.current
+          );
+          const promptKey = prompt ? `${prompt.kind}:${prompt.targetId}:${prompt.label}` : '';
+          if (promptKey !== lastPromptKeyRef.current) {
+            lastPromptKeyRef.current = promptKey;
+            onNearbyChange(prompt);
           }
         }
       }
 
-      // Smooth Camera Tracking (with top HUD safe padding)
-      const topPad = 76;
-      const desiredX =
-        vw >= WORLD_W
-          ? -(vw - WORLD_W) / 2
-          : clamp(player.x - vw / 2, -24, WORLD_W - vw + 24);
-      const desiredY =
-        vh >= WORLD_H + topPad
-          ? -topPad - (vh - WORLD_H - topPad) / 2
-          : clamp(player.y - vh / 2, -topPad, WORLD_H - vh + 24);
+      // Smooth Camera Centering on Player / Vehicle
+      const desiredX = clamp(player.x - vw / 2, 0, Math.max(0, WORLD_W - vw));
+      const desiredY = clamp(player.y - vh / 2, 0, Math.max(0, WORLD_H - vh));
       cameraRef.current.x += (desiredX - cameraRef.current.x) * Math.min(1, dt * 8);
       cameraRef.current.y += (desiredY - cameraRef.current.y) * Math.min(1, dt * 8);
 
-      const curZone = WORLD_ZONES[st.currentWorld][getZoneAt(player.x, player.y)];
-      if (curZone && curZone.name !== lastZoneRef.current) {
-        lastZoneRef.current = curZone.name;
-        onZoneChange(curZone.name);
+      const curDist = getDistrictAt(player.x, player.y);
+      if (curDist !== lastDistrictRef.current) {
+        lastDistrictRef.current = curDist;
+        onDistrictChange(curDist);
       }
 
-      // Render City World
+      // Render Top-Down Open World
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         ctx.save();
         ctx.scale(dpr, dpr);
-        drawWorld(
+        drawOpenWorld(
           ctx,
           vw,
           vh,
           cameraRef.current,
           st,
           player,
-          vehiclesRef.current,
-          ripplesRef.current,
+          vehicles,
+          trafficRef.current,
+          pedestriansRef.current,
+          robbersRef.current,
+          mission,
+          autoRide,
+          ringingPhoneRef.current,
           nowMs
         );
         ctx.restore();
       }
 
+      // Render Real-Time 2D Mini-Map
       if (miniMapCanvasRef.current) {
-        drawMiniMap(miniMapCanvasRef.current, st, player);
+        drawOpenWorldMiniMap(
+          miniMapCanvasRef.current,
+          player,
+          robbersRef.current,
+          mission,
+          ringingPhoneRef.current,
+          nowMs
+        );
       }
 
       rafId = requestAnimationFrame(frame);
@@ -255,90 +392,32 @@ export function GameCanvas({
   }, [
     stateRef,
     playerRef,
+    vehiclesRef,
+    missionRef,
+    autoRideRef,
+    ringingPhoneRef,
     miniMapCanvasRef,
     dpadRef,
-    onZoneChange,
-    onStaminaUpdate,
-    onToast,
+    onDistrictChange,
+    onNearbyChange,
+    onAutoCollectPart,
+    onRobberHit,
+    onAutoRideArrive,
+    onDeliveryTimerTick,
+    onDeliveryTimeout,
+    onSafetyTip,
   ]);
-
-  const walkToAndRun = (doorX: number, doorY: number, action: () => void) => {
-    const p = playerRef.current;
-    if (Math.hypot(p.x - doorX, p.y - doorY) <= 52) {
-      action();
-    } else {
-      p.targetX = doorX;
-      p.targetY = doorY;
-      p.pendingAction = action;
-    }
-  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudioForMobile();
-    if (pausedRef.current) return;
-
+    if (pausedRef.current || autoRideRef.current.active) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const wx = e.clientX - rect.left + cameraRef.current.x;
-    const wy = e.clientY - rect.top + cameraRef.current.y;
-
-    const st = stateRef.current;
-    const clickedZoneId = getZoneAt(wx, wy);
-
-    if (!isZoneUnlocked(st, clickedZoneId)) {
-      const z = WORLD_ZONES[st.currentWorld][clickedZoneId];
-      playSFX('bonk', st.soundOn);
-      onToast(`🔒 「${z.name}」尚未解鎖，需要累積 ${z.reqStars} ⭐！`);
-      return;
-    }
-
-    ripplesRef.current.push({ x: wx, y: wy, r: 6, alpha: 0.9 });
-
-    // 1. Check Mission NPCs
-    for (const npc of WORLD_NPCS[st.currentWorld]) {
-      if (!isZoneUnlocked(st, npc.zone)) continue;
-      if (Math.hypot(wx - npc.x, wy - npc.y) <= npc.r + 16) {
-        walkToAndRun(npc.x, npc.y + 18, () => onInteractNpc(npc));
-        return;
-      }
-    }
-
-    // 2. Check HK Detective Bank
-    const bankR = getBankRect();
-    if (pointInRect(wx, wy, bankR, 8)) {
-      walkToAndRun(bankR.doorX, bankR.doorY, onInteractBank);
-      return;
-    }
-
-    // 3. Check 4 Real HK Buildings in Active World
-    for (const b of getActiveWorldBuildings(st.currentWorld)) {
-      if (!isZoneUnlocked(st, b.zone)) continue;
-      if (pointInRect(wx, wy, b, 6)) {
-        walkToAndRun(b.doorX, b.doorY, () => onInteractBuilding(b.id));
-        return;
-      }
-    }
-
-    // 4. Check MTR Stations & Bus Stops
-    for (const z of WORLD_ZONES[st.currentWorld]) {
-      if (!isZoneUnlocked(st, z.id)) continue;
-      const mtrR = getTransitRect(z.id, 'mtr', st.currentWorld);
-      if (pointInRect(wx, wy, mtrR, 6)) {
-        walkToAndRun(mtrR.doorX, mtrR.doorY, () => onInteractTransit('mtr', z.id));
-        return;
-      }
-      const busR = getTransitRect(z.id, 'bus', st.currentWorld);
-      if (pointInRect(wx, wy, busR, 6)) {
-        walkToAndRun(busR.doorX, busR.doorY, () => onInteractTransit('bus', z.id));
-        return;
-      }
-    }
-
-    // 5. Walk to tapped ground position
-    playerRef.current.targetX = clamp(wx, 24, WORLD_W - 24);
-    playerRef.current.targetY = clamp(wy, 28, WORLD_H - 24);
-    playerRef.current.pendingAction = null;
+    const wx = clamp(e.clientX - rect.left + cameraRef.current.x, 56, WORLD_W - 56);
+    const wy = clamp(e.clientY - rect.top + cameraRef.current.y, 56, WORLD_H - 56);
+    playerRef.current.targetX = wx;
+    playerRef.current.targetY = wy;
   };
 
   return (

@@ -1,35 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CAREERS } from '../data/careers';
-import { WORLD_META } from '../data/worlds';
-import { resolveMissionCompletion } from '../engine/economyEngine';
+import { computeHonorLevel, resolveRewardCompletion } from '../engine/economyEngine';
 import type {
   CareerId,
   GameState,
+  GradeLevel,
   MissionCompletionSummary,
+  MissionType,
+  VehicleTypeId,
   WardrobeSlot,
-  WorldId,
 } from '../types/game';
 
-const STORAGE_KEY = 'hk_hanzi_detective_v6_modular';
+const STORAGE_KEY = 'city_word_adventure_gta_v1';
+
+const DEFAULT_VEHICLES: VehicleTypeId[] = [
+  'bike',
+  'delivery_van',
+  'ice_cream',
+  'taxi_cab',
+  'school_bus',
+];
 
 export function createDefaultState(): GameState {
   return {
-    currentWorld: 'p1',
+    gradeLevel: 'low',
+    showGuideArrow: true,
     stars: 0,
-    coins: 40,
+    honorLevel: 1,
+    coins: 60,
     bankBalance: 0,
     bankLog: [],
     stamina: 100,
     totalClears: 0,
     career: 'detective',
     soundOn: true,
-    unlockAllZones: false,
     unlockAllCareers: false,
     showDpad: false,
     equipped: { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
     owned: ['none', 'detective', 'uniform'],
+    unlockedVehicles: [...DEFAULT_VEHICLES],
     mastery: {},
-    completedMissions: [],
+    completedMissionIds: [],
   };
 }
 
@@ -39,18 +50,22 @@ function loadSavedState(): GameState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return def;
     const p = JSON.parse(raw) as Partial<GameState>;
-    const validWorld =
-      p.currentWorld && p.currentWorld in WORLD_META ? p.currentWorld : 'p1';
+    const validGrade: GradeLevel =
+      p.gradeLevel === 'low' || p.gradeLevel === 'mid' || p.gradeLevel === 'high'
+        ? p.gradeLevel
+        : 'low';
     const validCareer = CAREERS.some((c) => c.id === p.career)
       ? (p.career as CareerId)
       : 'detective';
+    const stars = Number.isFinite(p.stars) ? Math.max(0, Math.floor(p.stars as number)) : 0;
 
     return {
       ...def,
       ...p,
-      currentWorld: validWorld,
-      stars: Number.isFinite(p.stars) ? Math.max(0, Math.floor(p.stars as number)) : 0,
-      coins: Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins as number)) : 40,
+      gradeLevel: validGrade,
+      stars,
+      honorLevel: computeHonorLevel(stars),
+      coins: Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins as number)) : 60,
       bankBalance: Number.isFinite(p.bankBalance)
         ? Math.max(0, Math.floor(p.bankBalance as number))
         : 0,
@@ -66,8 +81,11 @@ function loadSavedState(): GameState {
       owned: Array.isArray(p.owned)
         ? Array.from(new Set(['none', 'detective', 'uniform', ...p.owned]))
         : def.owned,
+      unlockedVehicles: Array.isArray(p.unlockedVehicles)
+        ? (Array.from(new Set([...DEFAULT_VEHICLES, ...p.unlockedVehicles])) as VehicleTypeId[])
+        : def.unlockedVehicles,
       mastery: p.mastery && typeof p.mastery === 'object' ? p.mastery : {},
-      completedMissions: Array.isArray(p.completedMissions) ? p.completedMissions : [],
+      completedMissionIds: Array.isArray(p.completedMissionIds) ? p.completedMissionIds : [],
     };
   } catch {
     return def;
@@ -92,12 +110,23 @@ export function useGameStore() {
     }
   }, [state]);
 
-  const setCurrentWorld = useCallback(
-    (worldId: WorldId) => {
-      commit({ ...stateRef.current, currentWorld: worldId });
+  const setGradeLevel = useCallback(
+    (gradeLevel: GradeLevel, autoArrow?: boolean) => {
+      const cur = stateRef.current;
+      commit({
+        ...cur,
+        gradeLevel,
+        showGuideArrow:
+          autoArrow !== undefined ? autoArrow : gradeLevel === 'high' ? false : true,
+      });
     },
     [commit]
   );
+
+  const toggleGuideArrow = useCallback(() => {
+    const cur = stateRef.current;
+    commit({ ...cur, showGuideArrow: !cur.showGuideArrow });
+  }, [commit]);
 
   const spendCoins = useCallback(
     (amount: number) => {
@@ -114,6 +143,20 @@ export function useGameStore() {
     },
     [commit]
   );
+
+  /**
+   * Non-violent cartoon robber snatch: takes ~25% of carried coins (halved for Police).
+   * Bank balance is always 100% protected!
+   */
+  const applyRobberSnatch = useCallback((): { lost: number; policeSaved: boolean } => {
+    const cur = stateRef.current;
+    if (cur.coins <= 0) return { lost: 0, policeSaved: false };
+    const rawLoss = Math.max(4, Math.round(cur.coins * 0.25));
+    const policeSaved = cur.career === 'police';
+    const lost = Math.min(cur.coins, policeSaved ? Math.max(2, Math.floor(rawLoss / 2)) : rawLoss);
+    commit({ ...cur, coins: cur.coins - lost });
+    return { lost, policeSaved };
+  }, [commit]);
 
   const setStamina = useCallback(
     (val: number) => {
@@ -209,6 +252,21 @@ export function useGameStore() {
     [commit]
   );
 
+  const unlockVehicle = useCallback(
+    (vehicleId: VehicleTypeId, price: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.unlockedVehicles.includes(vehicleId) || price === 0) return 'owned';
+      if (cur.coins < price) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - price,
+        unlockedVehicles: [...cur.unlockedVehicles, vehicleId],
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
   const recordMastery = useCallback(
     (char: string | undefined, isCorrect: boolean, elapsedMs: number) => {
       if (!char) return;
@@ -230,9 +288,24 @@ export function useGameStore() {
     [commit]
   );
 
-  const completeMission = useCallback(
-    (missionId: string | null, title: string, isPerfect: boolean): MissionCompletionSummary => {
-      const outcome = resolveMissionCompletion(stateRef.current, missionId, title, isPerfect);
+  const completeReward = useCallback(
+    (
+      title: string,
+      missionType: MissionType | 'quiz',
+      baseCoins: number,
+      starsEarned: number,
+      missionId?: string,
+      bonusNote?: string
+    ): MissionCompletionSummary => {
+      const outcome = resolveRewardCompletion(
+        stateRef.current,
+        title,
+        missionType,
+        baseCoins,
+        starsEarned,
+        missionId,
+        bonusNote
+      );
       commit(outcome.nextState);
       return outcome.summary;
     },
@@ -247,11 +320,6 @@ export function useGameStore() {
   const toggleDpad = useCallback(() => {
     const cur = stateRef.current;
     commit({ ...cur, showDpad: !cur.showDpad });
-  }, [commit]);
-
-  const toggleUnlockAllZones = useCallback(() => {
-    const cur = stateRef.current;
-    commit({ ...cur, unlockAllZones: !cur.unlockAllZones });
   }, [commit]);
 
   const toggleUnlockAllCareers = useCallback(() => {
@@ -272,9 +340,11 @@ export function useGameStore() {
   return {
     state,
     stateRef,
-    setCurrentWorld,
+    setGradeLevel,
+    toggleGuideArrow,
     spendCoins,
     addCoins,
+    applyRobberSnatch,
     setStamina,
     eatFood,
     claimFreeBiscuit,
@@ -282,11 +352,11 @@ export function useGameStore() {
     withdrawBank,
     selectCareer,
     buyOrEquipWardrobe,
+    unlockVehicle,
     recordMastery,
-    completeMission,
+    completeReward,
     toggleSound,
     toggleDpad,
-    toggleUnlockAllZones,
     toggleUnlockAllCareers,
     resetSave,
   };

@@ -1,10 +1,10 @@
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import { canClaimFreeBiscuit } from '../engine/economyEngine';
-import type { GameState, PlacedBuilding } from '../types/game';
+import type { CityBuilding, GameState } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface RestaurantModalProps {
-  building: PlacedBuilding;
+  building: CityBuilding;
   state: GameState;
   onEatFood: (price: number, staminaGain: number) => boolean;
   onClaimFreeBiscuit: () => void;
@@ -57,7 +57,7 @@ export function RestaurantModal({
         <div className="bg-white border-2 border-amber-300 rounded-2xl p-3.5 flex items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold text-slate-500">
-              目前體力／飽食度 {chefExtra > 0 ? '（👨‍🍳 大廚進食額外 +15%）' : ''}
+              目前體力 {chefExtra > 0 ? '（👨‍🍳 大廚進食額外 +15%）' : ''}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <div className="w-32 sm:w-44 h-3.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
@@ -67,7 +67,7 @@ export function RestaurantModal({
             </div>
           </div>
           <div className="text-right">
-            <div className="text-xs font-bold text-orange-600">身上現金</div>
+            <div className="text-xs font-bold text-orange-600">身上金幣</div>
             <div className="text-xl font-black text-orange-800">🪙 {state.coins}</div>
           </div>
         </div>
@@ -102,7 +102,7 @@ export function RestaurantModal({
             onClick={handleFree}
             className="w-full btn-3d bg-rose-500 hover:bg-rose-400 text-white font-black py-3 rounded-2xl border-2 border-rose-300 cursor-pointer"
           >
-            ❤️ 街坊免費愛心餅乾（防卡死愛心支援・免費 +35% 體力）
+            ❤️ 街坊免費愛心餅乾（免費 +35% 體力）
           </button>
         )}
       </div>
