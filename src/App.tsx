@@ -21,6 +21,7 @@ import {
 import { buildArrestQuestion, createSpatialMission } from './engine/missionEngine';
 import {
   buildRoadRoute,
+  collidesWithWorldObstacle,
   createRobbers,
   findOwnedHouseParkingAt,
 } from './engine/openWorldEngine';
@@ -584,8 +585,21 @@ export default function App() {
           );
           return;
         }
-        playerRef.current.x = veh.x;
-        playerRef.current.y = veh.y + 28;
+        const offsets = [
+          [0, 30],
+          [0, -30],
+          [-32, 0],
+          [32, 0],
+          [-26, 26],
+          [26, 26],
+          [-26, -26],
+          [26, -26],
+        ];
+        const safe = offsets.find(
+          ([ox, oy]) => !collidesWithWorldObstacle(veh.x + ox, veh.y + oy, 13, false)
+        );
+        playerRef.current.x = safe ? veh.x + safe[0] : veh.x;
+        playerRef.current.y = safe ? veh.y + safe[1] : veh.y;
       }
       playSFX('coin', stateRef.current.soundOn);
       showToast('🚶 已停車下車，切換為步行模式！');
