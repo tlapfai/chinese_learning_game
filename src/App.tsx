@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CITY_ATMS,
+  CITY_HOUSES,
   CITY_NPCS,
   DISTRICTS,
   getBuildingById,
+  getHouseById,
   PHONE_BOOTHS,
+  PRISON_CELL,
   TRANSIT_STOPS,
+  WOODEN_PIERS,
 } from './data/cityMap';
 import { createInitialParkedVehicles, getVehicleSpec } from './data/vehicles';
 import {
@@ -13,8 +18,12 @@ import {
   stopSpeech,
   unlockAudioForMobile,
 } from './engine/audioEngine';
-import { createSpatialMission } from './engine/missionEngine';
-import { buildRoadRoute } from './engine/openWorldEngine';
+import { buildArrestQuestion, createSpatialMission } from './engine/missionEngine';
+import {
+  buildRoadRoute,
+  createRobbers,
+  findOwnedHouseParkingAt,
+} from './engine/openWorldEngine';
 import { buildFlagQuiz, buildReviewQuiz, buildStandardQuiz } from './engine/quizEngine';
 import { useGameStore } from './store/useGameStore';
 import type {
@@ -23,17 +32,22 @@ import type {
   AutoRideState,
   DistrictId,
   GradeLevel,
+  JailedRobberStatus,
   MissionType,
   NearbyPrompt,
   PlayerState,
   RobberEntity,
+  SavedHouseVehicle,
   TransitStopDef,
   VehicleTypeId,
   WorldVehicle,
 } from './types/game';
+import { ArrestQuizModal } from './components/ArrestQuizModal';
 import { BankModal } from './components/BankModal';
 import { CareerModal } from './components/CareerModal';
+import { ClothingShopModal } from './components/ClothingShopModal';
 import { GameCanvas } from './components/GameCanvas';
+import { HouseModal } from './components/HouseModal';
 import { HUD, type DpadState } from './components/HUD';
 import { MissionCompleteModal } from './components/MissionCompleteModal';
 import { ParentSettingsModal } from './components/ParentSettingsModal';
@@ -49,18 +63,50 @@ import { WelcomeModal } from './components/WelcomeModal';
 
 const MISSION_TYPES: MissionType[] = ['delivery', 'radical_hunt', 'taxi_clue', 'typo_patrol'];
 
+function buildInitialVehiclesWithHouseSaves(saved: SavedHouseVehicle[]): WorldVehicle[] {
+  const list = createInitialParkedVehicles();
+  for (const sv of saved) {
+    const house = getHouseById(sv.houseId);
+    const slot = house?.parkingZone?.slots[sv.slotIndex];
+    if (!house || !slot) continue;
+    const spec = getVehicleSpec(sv.typeId);
+    list.push({
+      uid: `v_house_${sv.houseId}_${sv.slotIndex}`,
+      typeId: sv.typeId,
+      category: 'land',
+      x: slot.x,
+      y: slot.y,
+      angle: 0,
+      speed: 0,
+      district: house.district,
+      spawnX: slot.x,
+      spawnY: slot.y,
+      savedHouseId: sv.houseId,
+    });
+    // ensure spec read so no unused import
+    void spec;
+  }
+  return list;
+}
+
 export default function App() {
   const {
     state,
     stateRef,
     setGradeLevel,
     toggleGuideArrow,
+    spendCoins,
     addCoins,
     applyRobberSnatch,
+    setStamina,
+    restAtHome,
     eatFood,
     claimFreeBiscuit,
     depositBank,
     withdrawBank,
+    buyPoliceUniform,
+    buyHouse,
+    saveVehicleToHouse,
     selectCareer,
     buyOrEquipWardrobe,
     unlockVehicle,
@@ -78,6 +124,8 @@ export default function App() {
   const [activeMission, setActiveMissionState] = useState<ActiveMission | null>(null);
   const [nearbyPrompt, setNearbyPrompt] = useState<NearbyPrompt | null>(null);
   const [drivingLabel, setDrivingLabel] = useState<string | null>(null);
+  const [drivingCategory, setDrivingCategory] = useState<'land' | 'boat' | null>(null);
+  const [jailedRobbers, setJailedRobbers] = useState<JailedRobberStatus[]>([]);
   const [toastText, setToastText] = useState<string | null>(null);
   const [autoRideUi, setAutoRideUi] = useState<AutoRideState>({
     active: false,
@@ -98,11 +146,14 @@ export default function App() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const miniMapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dpadRef = useRef<DpadState>({ up: false, down: false, left: false, right: false });
-  const vehiclesRef = useRef<WorldVehicle[]>(createInitialParkedVehicles());
+  const vehiclesRef = useRef<WorldVehicle[]>(
+    buildInitialVehiclesWithHouseSaves(state.savedHouseVehicles)
+  );
+  const robbersRef = useRef<RobberEntity[]>(createRobbers());
   const autoRideRef = useRef<AutoRideState>({ ...autoRideUi });
   const playerRef = useRef<PlayerState>({
-    x: 430,
-    y: 445,
+    x: 420,
+    y: 440,
     facing: 1,
     angle: 0,
     walkPhase: 0,
@@ -125,10 +176,9 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastText(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastText(null), 3200);
+    toastTimerRef.current = setTimeout(() => setToastText(null), 3400);
   }, []);
 
-  // Unlock iPad Safari audio & speech on first user gesture
   useEffect(() => {
     const unlock = () => unlockAudioForMobile();
     window.addEventListener('pointerdown', unlock, { once: true });
@@ -139,7 +189,7 @@ export default function App() {
     };
   }, []);
 
-  // Periodic GTA-style Red Public Phone Booth ringing when player has no active mission
+  // Periodic GTA-style Red Public Phone Booth ringing
   useEffect(() => {
     const iv = setInterval(() => {
       if (showWelcome || missionRef.current || ringingPhoneRef.current) return;
@@ -173,9 +223,9 @@ export default function App() {
       const gradeMsg =
         grade === 'high'
           ? '高年級挑戰模式！預設關閉箭頭，靠看路名與招牌找路吧！'
-          : '歡迎來到城市文字大冒險！走去和 NPC 對話或接聽紅色電話亭開始任務吧！';
+          : '歡迎來到海陸開放世界！走路、開車或到海濱碼頭開船探索全城吧！';
       showToast(`🏙️ ${gradeMsg}`);
-      speakCantonese('歡迎嚟到城市文字大冒險！四個城區無縫相連，快啲出發探索啦！', stateRef.current.soundOn);
+      speakCantonese('歡迎嚟到城市文字大冒險！五大海陸區域任你探索！', stateRef.current.soundOn);
     },
     [setGradeLevel, stateRef, showToast]
   );
@@ -185,14 +235,16 @@ export default function App() {
       type: MissionType,
       giverName: string,
       giverIcon: string,
-      isEmergencyPhone = false
+      isEmergencyPhone = false,
+      preferSeaDelivery = false
     ) => {
       const m = createSpatialMission(
         type,
         stateRef.current.gradeLevel,
         giverName,
         giverIcon,
-        isEmergencyPhone
+        isEmergencyPhone,
+        preferSeaDelivery
       );
       setActiveMission(m);
       setRingingPhone(null);
@@ -200,15 +252,17 @@ export default function App() {
       showToast(`${giverIcon} 新任務：${m.title}`);
       speakCantonese(m.speakBrief, stateRef.current.soundOn);
 
-      // For taxi_clue, if player is not already in a car, park a friendly taxi right nearby if none is close!
       if (type === 'taxi_clue' && !playerRef.current.drivingVehicleUid) {
         const nearbyCar = vehiclesRef.current.find(
-          (v) => Math.hypot(v.x - playerRef.current.x, v.y - playerRef.current.y) < 160
+          (v) =>
+            v.category === 'land' &&
+            Math.hypot(v.x - playerRef.current.x, v.y - playerRef.current.y) < 160
         );
         if (!nearbyCar) {
           vehiclesRef.current.push({
             uid: `v_mission_taxi_${Date.now()}`,
             typeId: 'taxi_cab',
+            category: 'land',
             x: playerRef.current.x + 52,
             y: playerRef.current.y,
             angle: 0,
@@ -286,16 +340,112 @@ export default function App() {
       const res = applyRobberSnatch();
       playSFX('alarm', stateRef.current.soundOn);
       if (res.lost > 0) {
-        const msg = res.policeSaved
-          ? `👮 遇上${robber.name}！幸好警察技能保護了一半，只被拿走 🪙 ${res.lost}（銀行存款安全！）`
-          : `💰 哎呀！被${robber.name}搶走了 🪙 ${res.lost}！快開車避開他，或把金幣存進銀行喔！`;
-        showToast(msg);
-        speakCantonese(`哎呀！被劫匪搶走咗${res.lost}個金幣！記得把錢存入銀行最安全！`, stateRef.current.soundOn);
+        showToast(
+          `💰 哎呀！被${robber.name}搶走了 🪙 ${res.lost}！記得把金幣存進「銀行總行」或街口「ATM」，或去服裝店換上警察制服抓捕他！`
+        );
+        speakCantonese(
+          `哎呀！被劫匪搶走咗${res.lost}個金幣！快去銀行或者ATM存錢，或者換上警察制服捉佢！`,
+          stateRef.current.soundOn
+        );
       } else {
-        showToast(`😄 ${robber.name}翻了翻口袋發現你身上沒有現金，只好空手逃跑了！`);
+        showToast(`😄 ${robber.name}翻了翻口袋發現你身上沒有現金，只好空手溜走了！`);
       }
     },
     [applyRobberSnatch, stateRef, showToast]
+  );
+
+  const handlePoliceCatchRobber = useCallback(
+    (robber: RobberEntity) => {
+      if (robber.jailedSec > 0) return;
+      const question = buildArrestQuestion(stateRef.current.gradeLevel);
+      playSFX('magic', stateRef.current.soundOn);
+      setModal({
+        type: 'arrest_quiz',
+        robberId: robber.id,
+        robberName: robber.name,
+        question,
+      });
+    },
+    [stateRef]
+  );
+
+  const handleArrestSuccess = useCallback(
+    (robberId: string, robberName: string) => {
+      const robber = robbersRef.current.find((r) => r.id === robberId);
+      if (robber) {
+        robber.jailedSec = 120; // EXACTLY 2 MINUTES (120 seconds) in Prison Cell!
+        const slot = PRISON_CELL.slots[robber.cellSlot] ?? PRISON_CELL.slots[0];
+        robber.x = slot.x;
+        robber.y = slot.y;
+        robber.taunt = null;
+        setJailedRobbers(
+          robbersRef.current
+            .filter((r) => r.jailedSec > 0)
+            .map((r) => ({ id: r.id, name: r.name, jailedSec: r.jailedSec }))
+        );
+      }
+      const summary = completeReward(
+        `🚔 成功逮捕「${robberName}」！`,
+        'arrest',
+        45,
+        1,
+        undefined,
+        '🔒 劫匪已被押入警察局監獄關押 2 分鐘！走去警察局就能看到他在牢房裡喔！'
+      );
+      setModal({ type: 'mission_complete', summary });
+    },
+    [completeReward]
+  );
+
+  const handleArrestFailed = useCallback(
+    (robberId: string, robberName: string) => {
+      closeModal();
+      const robber = robbersRef.current.find((r) => r.id === robberId);
+      if (robber) {
+        robber.cooldown = 4.5;
+        robber.patrolIdx = (robber.patrolIdx + 2) % robber.patrol.length;
+        robber.x = Math.min(2620, Math.max(180, robber.x + 110));
+        robber.taunt = '哈哈答錯了，我先溜囉！';
+        robber.tauntTimer = 3.2;
+      }
+      showToast(`💨 哎呀！「${robberName}」趁亂逃跑了，快重新追捕他！`);
+    },
+    [closeModal, showToast]
+  );
+
+  const handleRobberReleased = useCallback(
+    (robber: RobberEntity) => {
+      showToast(`🚨 2 分鐘監禁期滿！「${robber.name}」已出獄並重新在城市街道遊蕩！`);
+      speakCantonese(`${robber.name}已經出獄，重新喺城市入面周圍走喇！`, stateRef.current.soundOn);
+    },
+    [showToast, stateRef]
+  );
+
+  const handleSaveVehicleToHouseSlot = useCallback(
+    (houseId: string, slotIndex: number, typeId: VehicleTypeId) => {
+      saveVehicleToHouse(houseId, slotIndex, typeId);
+      const house = getHouseById(houseId);
+      const slot = house?.parkingZone?.slots[slotIndex];
+      if (!house || !slot) return;
+      const uid = `v_house_${houseId}_${slotIndex}`;
+      const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === uid);
+      const parked: WorldVehicle = {
+        uid,
+        typeId,
+        category: 'land',
+        x: slot.x,
+        y: slot.y,
+        angle: 0,
+        speed: 0,
+        district: house.district,
+        spawnX: slot.x,
+        spawnY: slot.y,
+        savedHouseId: houseId,
+      };
+      if (existingIdx >= 0) vehiclesRef.current[existingIdx] = parked;
+      else vehiclesRef.current.push(parked);
+    },
+    [saveVehicleToHouse]
   );
 
   const handleOpenBuilding = useCallback(
@@ -304,7 +454,6 @@ export default function App() {
       if (!b) return;
       const m = missionRef.current;
 
-      // 1. Check active mission interactions at this building first!
       if (m?.type === 'delivery') {
         if (m.targetBuildingId === b.id) {
           finishActiveMission(`📦 準時把「${m.itemName}」送達「${b.name}」！`);
@@ -340,9 +489,16 @@ export default function App() {
         }
       }
 
-      // 2. Normal open-world landmark interactions!
       if (b.kind === 'bank') {
-        setModal({ type: 'bank' });
+        setModal({ type: 'bank', sourceName: b.name });
+        return;
+      }
+      if (b.kind === 'house' && b.houseId) {
+        setModal({ type: 'house', houseId: b.houseId });
+        return;
+      }
+      if (b.kind === 'clothing') {
+        setModal({ type: 'clothing_shop' });
         return;
       }
       if (b.kind === 'garage') {
@@ -380,12 +536,54 @@ export default function App() {
     const prompt = nearbyPromptRef.current;
     if (!prompt || autoRideRef.current.active) return;
 
+    if (prompt.kind === 'robber_arrest') {
+      const r = robbersRef.current.find((x) => x.id === prompt.targetId);
+      if (r) handlePoliceCatchRobber(r);
+      return;
+    }
+
+    if (prompt.kind === 'dock_boat') {
+      const pier = WOODEN_PIERS.find((p) => p.id === prompt.targetId);
+      const boat = vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid);
+      if (pier && boat) {
+        boat.x = pier.boatSpotX;
+        boat.y = pier.boatSpotY;
+        boat.speed = 0;
+        playerRef.current.drivingVehicleUid = null;
+        playerRef.current.x = pier.disembarkX;
+        playerRef.current.y = pier.disembarkY;
+        setDrivingLabel(null);
+        setDrivingCategory(null);
+        playSFX('coin', stateRef.current.soundOn);
+        showToast(`⚓ 已靠岸「${pier.name}」並下船步行！`);
+      }
+      return;
+    }
+
     if (prompt.kind === 'exit_car') {
       const veh = vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid);
       playerRef.current.drivingVehicleUid = null;
       setDrivingLabel(null);
+      setDrivingCategory(null);
       if (veh) {
         veh.speed = 0;
+        // Check if parked inside an OWNED house's private parking lot -> persist it!
+        const parkingMatch = findOwnedHouseParkingAt(veh.x, veh.y, stateRef.current.ownedHouses);
+        if (parkingMatch) {
+          const slot = parkingMatch.house.parkingZone!.slots[parkingMatch.slotIndex];
+          veh.x = slot.x;
+          veh.y = slot.y;
+          veh.angle = 0;
+          veh.savedHouseId = parkingMatch.house.id;
+          saveVehicleToHouse(parkingMatch.house.id, parkingMatch.slotIndex, veh.typeId);
+          playerRef.current.x = slot.x;
+          playerRef.current.y = slot.y - 34;
+          playSFX('win', stateRef.current.soundOn);
+          showToast(
+            `🅿️ 已將「${getVehicleSpec(veh.typeId).name}」永久停入「${parkingMatch.house.name}」私人停車場保存！`
+          );
+          return;
+        }
         playerRef.current.x = veh.x;
         playerRef.current.y = veh.y + 28;
       }
@@ -394,7 +592,7 @@ export default function App() {
       return;
     }
 
-    if (prompt.kind === 'vehicle') {
+    if (prompt.kind === 'boat' || prompt.kind === 'vehicle') {
       const veh = vehiclesRef.current.find((v) => v.uid === prompt.targetId);
       if (!veh) return;
       const spec = getVehicleSpec(veh.typeId);
@@ -408,8 +606,19 @@ export default function App() {
       playerRef.current.targetX = null;
       playerRef.current.targetY = null;
       setDrivingLabel(spec.name);
+      setDrivingCategory(veh.category);
       playSFX('magic', stateRef.current.soundOn);
-      showToast(`🚗 已坐上「${spec.name}」！用方向鍵／WASD 駕駛，按空白鍵隨時下車！`);
+      showToast(
+        veh.category === 'boat'
+          ? `🚤 已登上「${spec.name}」！用方向鍵在海面自由航行，靠近碼頭按空白鍵下船！`
+          : `🚗 已坐上「${spec.name}」！用方向鍵／WASD 駕駛，按空白鍵隨時下車！`
+      );
+      return;
+    }
+
+    if (prompt.kind === 'atm') {
+      const atm = CITY_ATMS.find((a) => a.id === prompt.targetId);
+      if (atm) setModal({ type: 'bank', sourceName: atm.name });
       return;
     }
 
@@ -427,7 +636,13 @@ export default function App() {
     if (prompt.kind === 'npc') {
       const npc = CITY_NPCS.find((n) => n.id === prompt.targetId);
       if (!npc) return;
-      assignMission(npc.preferredMission, npc.name, npc.icon, false);
+      assignMission(
+        npc.preferredMission,
+        npc.name,
+        npc.icon,
+        false,
+        npc.id === 'npc_captain'
+      );
       return;
     }
 
@@ -441,10 +656,23 @@ export default function App() {
     if (prompt.kind === 'building') {
       handleOpenBuilding(prompt.targetId);
     }
-  }, [assignMission, handleCollectPart, handleOpenBuilding, showToast, stateRef]);
+  }, [
+    assignMission,
+    handleCollectPart,
+    handleOpenBuilding,
+    handlePoliceCatchRobber,
+    saveVehicleToHouse,
+    showToast,
+    stateRef,
+  ]);
 
   const handleStartAutoRide = useCallback(
-    (fromStop: TransitStopDef, toStop: TransitStopDef) => {
+    (fromStop: TransitStopDef, toStop: TransitStopDef, fare: number) => {
+      if (fare > 0 && !spendCoins(fare)) {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast(`🪙 現金唔夠付車費 🪙 ${fare}！`);
+        return;
+      }
       closeModal();
       const waypoints = buildRoadRoute(fromStop, toStop);
       const ride: AutoRideState = {
@@ -467,7 +695,7 @@ export default function App() {
         stateRef.current.soundOn
       );
     },
-    [closeModal, stateRef]
+    [closeModal, spendCoins, showToast, stateRef]
   );
 
   const handleAutoRideArrive = useCallback(() => {
@@ -503,28 +731,29 @@ export default function App() {
     [closeModal, finishActiveMission, setActiveMission, showToast]
   );
 
-  const handleSummonVehicle = useCallback((vehicleTypeId: VehicleTypeId) => {
-    const p = playerRef.current;
-    const spawnX = Math.min(2650, p.x + 56);
-    const spawnY = p.y;
-    const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === 'v_summoned_custom');
-    const newVeh: WorldVehicle = {
-      uid: 'v_summoned_custom',
-      typeId: vehicleTypeId,
-      x: spawnX,
-      y: spawnY,
-      angle: 0,
-      speed: 0,
-      district: currentDistrict,
-      spawnX,
-      spawnY,
-    };
-    if (existingIdx >= 0) {
-      vehiclesRef.current[existingIdx] = newVeh;
-    } else {
-      vehiclesRef.current.push(newVeh);
-    }
-  }, [currentDistrict]);
+  const handleSummonVehicle = useCallback(
+    (vehicleTypeId: VehicleTypeId) => {
+      const p = playerRef.current;
+      const spawnX = Math.min(2660, Math.max(120, p.x + 56));
+      const spawnY = p.y;
+      const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === 'v_summoned_custom');
+      const newVeh: WorldVehicle = {
+        uid: 'v_summoned_custom',
+        typeId: vehicleTypeId,
+        category: 'land',
+        x: spawnX,
+        y: spawnY,
+        angle: 0,
+        speed: 0,
+        district: currentDistrict,
+        spawnX,
+        spawnY,
+      };
+      if (existingIdx >= 0) vehiclesRef.current[existingIdx] = newVeh;
+      else vehiclesRef.current.push(newVeh);
+    },
+    [currentDistrict]
+  );
 
   const handleStartReview = useCallback(() => {
     if (reviewChars.length === 0) {
@@ -553,8 +782,8 @@ export default function App() {
   const handleDeliveryTimeout = useCallback(() => {
     playSFX('bonk', stateRef.current.soundOn);
     setActiveMission(null);
-    showToast('⏱️ 快遞時間到囉！別灰心，試著開車或搭公車再去接一次任務吧！');
-    speakCantonese('快遞時間到喇，唔緊要，下次開車或者搭公車會更快！', stateRef.current.soundOn);
+    showToast('⏱️ 快遞時間到囉！別灰心，試著開車、開船或搭公車再去接一次任務吧！');
+    speakCantonese('快遞時間到喇，唔緊要，下次開車或者開船會更快！', stateRef.current.soundOn);
   }, [setActiveMission, showToast, stateRef]);
 
   const handleToggleArrow = useCallback(() => {
@@ -565,6 +794,8 @@ export default function App() {
 
   const activeRestaurantBuilding =
     modal.type === 'restaurant' ? getBuildingById(modal.buildingId) ?? null : null;
+  const activeHouseDef =
+    modal.type === 'house' ? CITY_HOUSES.find((h) => h.id === modal.houseId) ?? null : null;
 
   return (
     <main className="relative w-full h-full overflow-hidden">
@@ -572,6 +803,7 @@ export default function App() {
         stateRef={stateRef}
         playerRef={playerRef}
         vehiclesRef={vehiclesRef}
+        robbersRef={robbersRef}
         missionRef={missionRef}
         autoRideRef={autoRideRef}
         ringingPhoneRef={ringingPhoneRef}
@@ -580,8 +812,12 @@ export default function App() {
         dpadRef={dpadRef}
         onDistrictChange={setCurrentDistrict}
         onNearbyChange={handleNearbyChange}
+        onStaminaChange={setStamina}
+        onPrisonStatusChange={setJailedRobbers}
         onAutoCollectPart={handleCollectPart}
         onRobberHit={handleRobberHit}
+        onPoliceCatchRobber={handlePoliceCatchRobber}
+        onRobberReleased={handleRobberReleased}
         onAutoRideArrive={handleAutoRideArrive}
         onDeliveryTimerTick={handleDeliveryTimerTick}
         onDeliveryTimeout={handleDeliveryTimeout}
@@ -596,6 +832,8 @@ export default function App() {
         activeMission={activeMission}
         nearbyPrompt={nearbyPrompt}
         drivingLabel={drivingLabel}
+        drivingCategory={drivingCategory}
+        jailedRobbers={jailedRobbers}
         autoRide={autoRideUi}
         reviewCount={reviewChars.length}
         toastText={toastText}
@@ -610,9 +848,12 @@ export default function App() {
           showToast('📋 已取消目前任務，可隨時向其他 NPC 接取新任務！');
         }}
         onToggleArrow={handleToggleArrow}
+        onBankHint={() => {
+          playSFX('coin', state.soundOn);
+          showToast('🏦 存提款請親自前往「市政廣場・銀行總行」或各區街口「ATM 提款機」（看小地圖綠點）！');
+        }}
         onOpenGarage={() => setModal({ type: 'garage' })}
         onOpenCareer={() => setModal({ type: 'career' })}
-        onOpenBank={() => setModal({ type: 'bank' })}
         onOpenWardrobe={() => setModal({ type: 'wardrobe' })}
         onOpenPokedex={() => setModal({ type: 'pokedex' })}
         onStartReview={handleStartReview}
@@ -626,12 +867,49 @@ export default function App() {
 
       {showWelcome && <WelcomeModal onStart={handleStartGame} />}
 
+      {modal.type === 'arrest_quiz' && (
+        <ArrestQuizModal
+          robberName={modal.robberName}
+          question={modal.question}
+          soundOn={state.soundOn}
+          onArrestSuccess={() => handleArrestSuccess(modal.robberId, modal.robberName)}
+          onArrestFailed={() => handleArrestFailed(modal.robberId, modal.robberName)}
+          onRecordMastery={recordMastery}
+        />
+      )}
+
+      {modal.type === 'house' && activeHouseDef && (
+        <HouseModal
+          house={activeHouseDef}
+          state={state}
+          onBuyHouse={buyHouse}
+          onRestAtHome={restAtHome}
+          onSaveVehicleToSlot={handleSaveVehicleToHouseSlot}
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'clothing_shop' && (
+        <ClothingShopModal
+          state={state}
+          onBuyPoliceUniform={buyPoliceUniform}
+          onSwitchDetective={() => selectCareer('detective')}
+          onOpenWardrobe={() => setModal({ type: 'wardrobe' })}
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
       {modal.type === 'transit_stop' && (
         <TransitStopModal
           currentStopId={modal.stopId}
           mode={modal.mode}
+          coins={state.coins}
+          career={state.career}
           soundOn={state.soundOn}
           onSelectDestination={handleStartAutoRide}
+          onToast={showToast}
           onClose={closeModal}
         />
       )}
@@ -688,7 +966,6 @@ export default function App() {
         <MissionCompleteModal
           summary={modal.summary}
           onOpenGarage={() => setModal({ type: 'garage' })}
-          onOpenBank={() => setModal({ type: 'bank' })}
           onClose={closeModal}
         />
       )}
@@ -706,6 +983,7 @@ export default function App() {
 
       {modal.type === 'bank' && (
         <BankModal
+          sourceName={modal.sourceName}
           state={state}
           onDeposit={depositBank}
           onWithdraw={withdrawBank}
@@ -766,11 +1044,14 @@ export default function App() {
           onResetSave={() => {
             resetSave();
             setActiveMission(null);
-            playerRef.current.x = 430;
-            playerRef.current.y = 445;
+            playerRef.current.x = 420;
+            playerRef.current.y = 440;
             playerRef.current.drivingVehicleUid = null;
             setDrivingLabel(null);
+            setDrivingCategory(null);
             vehiclesRef.current = createInitialParkedVehicles();
+            robbersRef.current = createRobbers();
+            setJailedRobbers([]);
           }}
           onToast={showToast}
           onClose={closeModal}

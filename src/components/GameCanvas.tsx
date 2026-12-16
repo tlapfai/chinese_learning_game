@@ -6,9 +6,9 @@ import {
   clamp,
   createAmbientTraffic,
   createPedestrians,
-  createRobbers,
   detectNearbyPrompt,
   isOnAsphaltRoad,
+  moveBoatWithSlide,
   moveWithWallSlide,
   updateAmbientTraffic,
   updateAutoRide,
@@ -21,6 +21,7 @@ import type {
   AutoRideState,
   DistrictId,
   GameState,
+  JailedRobberStatus,
   NearbyPrompt,
   PlayerState,
   RobberEntity,
@@ -32,6 +33,7 @@ interface GameCanvasProps {
   stateRef: MutableRefObject<GameState>;
   playerRef: MutableRefObject<PlayerState>;
   vehiclesRef: MutableRefObject<WorldVehicle[]>;
+  robbersRef: MutableRefObject<RobberEntity[]>;
   missionRef: MutableRefObject<ActiveMission | null>;
   autoRideRef: MutableRefObject<AutoRideState>;
   ringingPhoneRef: MutableRefObject<string | null>;
@@ -40,8 +42,12 @@ interface GameCanvasProps {
   dpadRef: MutableRefObject<DpadState>;
   onDistrictChange: (d: DistrictId) => void;
   onNearbyChange: (prompt: NearbyPrompt | null) => void;
+  onStaminaChange: (stamina: number) => void;
+  onPrisonStatusChange: (jailed: JailedRobberStatus[]) => void;
   onAutoCollectPart: (partId: string) => void;
   onRobberHit: (robber: RobberEntity) => void;
+  onPoliceCatchRobber: (robber: RobberEntity) => void;
+  onRobberReleased: (robber: RobberEntity) => void;
   onAutoRideArrive: () => void;
   onDeliveryTimerTick: (newTimeLeft: number) => void;
   onDeliveryTimeout: () => void;
@@ -57,7 +63,7 @@ const SAFETY_TIPS = [
 ];
 
 function lerpAngle(a: number, b: number, t: number): number {
-  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   return a + diff * Math.min(1, t);
 }
 
@@ -65,6 +71,7 @@ export function GameCanvas({
   stateRef,
   playerRef,
   vehiclesRef,
+  robbersRef,
   missionRef,
   autoRideRef,
   ringingPhoneRef,
@@ -73,8 +80,12 @@ export function GameCanvas({
   dpadRef,
   onDistrictChange,
   onNearbyChange,
+  onStaminaChange,
+  onPrisonStatusChange,
   onAutoCollectPart,
   onRobberHit,
+  onPoliceCatchRobber,
+  onRobberReleased,
   onAutoRideArrive,
   onDeliveryTimerTick,
   onDeliveryTimeout,
@@ -90,11 +101,20 @@ export function GameCanvas({
   const keysRef = useRef<Record<string, boolean>>({});
   const trafficRef = useRef(createAmbientTraffic());
   const pedestriansRef = useRef(createPedestrians());
-  const robbersRef = useRef(createRobbers());
 
   const lastDistrictRef = useRef<DistrictId>('campus');
   const lastPromptKeyRef = useRef('');
   const timerUiAccumRef = useRef(0);
+  const staminaAccumRef = useRef(0);
+  const prisonUiAccumRef = useRef(0);
+  const lastPrisonKeyRef = useRef('');
+  const liveStaminaRef = useRef(stateRef.current.stamina);
+  const hungryWarnedRef = useRef(false);
+
+  // Sync live stamina when meals/rest update state.stamina externally
+  useEffect(() => {
+    liveStaminaRef.current = stateRef.current.stamina;
+  });
 
   const spaceActionRef = useRef(onSpaceAction);
   spaceActionRef.current = onSpaceAction;
@@ -156,12 +176,12 @@ export function GameCanvas({
       const st = stateRef.current;
       const player = playerRef.current;
       const vehicles = vehiclesRef.current;
+      const robbers = robbersRef.current;
       const mission = missionRef.current;
       const autoRide = autoRideRef.current;
       const vw = canvas.clientWidth || window.innerWidth;
       const vh = canvas.clientHeight || window.innerHeight;
 
-      // Always keep traffic moving smoothly
       updateAmbientTraffic(trafficRef.current, dt);
 
       if (!pausedRef.current) {
@@ -169,14 +189,12 @@ export function GameCanvas({
         player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
 
         if (autoRide.active) {
-          // Public Bus / Taxi Auto-Ride following road waypoints!
           updateAutoRide(autoRide, dt, onAutoRideArrive);
           player.x = autoRide.x;
           player.y = autoRide.y;
           player.targetX = null;
           player.targetY = null;
         } else {
-          // Read directional input (WASD / Arrows / Virtual D-Pad)
           const keys = keysRef.current;
           const dpad = dpadRef.current;
           let ix = 0;
@@ -190,11 +208,51 @@ export function GameCanvas({
             ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
             : null;
 
-          if (activeVeh) {
-            // ===== DRIVING MODE =====
+          if (activeVeh && activeVeh.category === 'boat') {
+            // ===== OCEAN BOATING MODE =====
+            const spec = getVehicleSpec(activeVeh.typeId);
+            let moveX = ix;
+            let moveY = iy;
+            if (moveX === 0 && moveY === 0 && player.targetX !== null && player.targetY !== null) {
+              const dx = player.targetX - activeVeh.x;
+              const dy = player.targetY - activeVeh.y;
+              if (Math.hypot(dx, dy) < 24) {
+                player.targetX = null;
+                player.targetY = null;
+              } else {
+                moveX = dx;
+                moveY = dy;
+              }
+            } else if (moveX !== 0 || moveY !== 0) {
+              player.targetX = null;
+              player.targetY = null;
+            }
+
+            if (moveX !== 0 || moveY !== 0) {
+              const targetAngle = Math.atan2(moveY, moveX);
+              activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
+              activeVeh.speed = Math.min(spec.maxSpeed, activeVeh.speed + 460 * dt);
+            } else {
+              activeVeh.speed = Math.max(0, activeVeh.speed - 380 * dt);
+            }
+
+            if (activeVeh.speed > 5) {
+              const vx = Math.cos(activeVeh.angle) * activeVeh.speed * dt;
+              const vy = Math.sin(activeVeh.angle) * activeVeh.speed * dt;
+              const res = moveBoatWithSlide(activeVeh.x, activeVeh.y, vx, vy, 18);
+              activeVeh.x = res.x;
+              activeVeh.y = res.y;
+              if (res.hitShore) activeVeh.speed *= 0.45;
+            }
+
+            player.x = activeVeh.x;
+            player.y = activeVeh.y;
+            player.angle = activeVeh.angle;
+          } else if (activeVeh) {
+            // ===== LAND DRIVING MODE =====
             const spec = getVehicleSpec(activeVeh.typeId);
             const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y);
-            const maxSpd = onRoad ? spec.maxSpeed : spec.maxSpeed * 0.52;
+            const maxSpd = onRoad ? spec.maxSpeed : spec.maxSpeed * 0.56;
 
             let moveX = ix;
             let moveY = iy;
@@ -224,12 +282,14 @@ export function GameCanvas({
             if (activeVeh.speed > 5) {
               const vx = Math.cos(activeVeh.angle) * activeVeh.speed * dt;
               const vy = Math.sin(activeVeh.angle) * activeVeh.speed * dt;
-              const res = moveWithWallSlide(activeVeh.x, activeVeh.y, vx, vy, 16);
+              const res = moveWithWallSlide(activeVeh.x, activeVeh.y, vx, vy, 16, true);
               activeVeh.x = res.x;
               activeVeh.y = res.y;
 
-              // Child-friendly safety reminder if grazing obstacle or driving onto sidewalk
-              if ((res.hitWall || (!onRoad && activeVeh.speed > 130 && spec.id !== 'bike')) && player.safetyTipCooldown <= 0) {
+              if (
+                (res.hitWall || (!onRoad && activeVeh.speed > 135 && spec.id !== 'bike')) &&
+                player.safetyTipCooldown <= 0
+              ) {
                 player.safetyTipCooldown = 5.5;
                 if (res.hitWall) activeVeh.speed *= 0.35;
                 onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
@@ -242,7 +302,8 @@ export function GameCanvas({
           } else {
             // ===== WALKING MODE =====
             const careerBoost = st.career === 'driver' || st.career === 'pilot' ? 1.2 : 1;
-            const walkSpd = 225 * careerBoost;
+            const hungryPenalty = liveStaminaRef.current < 25 ? 0.72 : 1;
+            const walkSpd = 228 * careerBoost * hungryPenalty;
             let moving = false;
 
             if (ix !== 0 || iy !== 0) {
@@ -254,7 +315,8 @@ export function GameCanvas({
                 player.y,
                 (ix / len) * walkSpd * dt,
                 (iy / len) * walkSpd * dt,
-                13
+                13,
+                false
               );
               player.x = res.x;
               player.y = res.y;
@@ -274,7 +336,8 @@ export function GameCanvas({
                   player.y,
                   (dx / dist) * step,
                   (dy / dist) * step,
-                  13
+                  13,
+                  false
                 );
                 if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
                   player.x = res.x;
@@ -287,9 +350,28 @@ export function GameCanvas({
                 }
               }
             }
+
             player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
 
-            // Auto-collect scattered radical parts when walking directly over them!
+            // Walking stamina drain (replenishable at restaurants or free at owned home!)
+            if (moving) {
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.9 * dt);
+            } else {
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.1 * dt);
+            }
+            staminaAccumRef.current += dt;
+            if (staminaAccumRef.current >= 0.6) {
+              staminaAccumRef.current = 0;
+              onStaminaChange(liveStaminaRef.current);
+              if (liveStaminaRef.current < 25 && !hungryWarnedRef.current) {
+                hungryWarnedRef.current = true;
+                onSafetyTip('🍙 體力低於 25% 囉！快去茶餐廳、麵包店買食物，或回家免費休息！');
+              } else if (liveStaminaRef.current >= 35) {
+                hungryWarnedRef.current = false;
+              }
+            }
+
+            // Auto-collect scattered radical parts
             if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
               for (const part of mission.scatteredParts) {
                 if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 30) {
@@ -300,11 +382,33 @@ export function GameCanvas({
             }
           }
 
-          // Update Pedestrians (with friendly car dodge!) and 3 Roaming Robbers
+          // Pedestrians + Exactly 2 Robbers (with 2-minute Prison Countdown & Police Pursuit!)
           updatePedestrians(pedestriansRef.current, dt, player, activeVeh);
-          updateRobbers(robbersRef.current, dt, player, onRobberHit);
+          updateRobbers(
+            robbers,
+            dt,
+            player,
+            st.career === 'police',
+            onRobberHit,
+            onPoliceCatchRobber,
+            onRobberReleased
+          );
 
-          // Update Delivery Mission Countdown Timer
+          // Push jailed robber 2-minute countdown to HUD every 0.5s
+          prisonUiAccumRef.current += dt;
+          if (prisonUiAccumRef.current >= 0.5) {
+            prisonUiAccumRef.current = 0;
+            const jailed = robbers
+              .filter((r) => r.jailedSec > 0)
+              .map((r) => ({ id: r.id, name: r.name, jailedSec: r.jailedSec }));
+            const key = jailed.map((j) => `${j.id}:${Math.ceil(j.jailedSec)}`).join('|');
+            if (key !== lastPrisonKeyRef.current) {
+              lastPrisonKeyRef.current = key;
+              onPrisonStatusChange(jailed);
+            }
+          }
+
+          // Delivery Mission Countdown Timer
           if (mission?.type === 'delivery' && mission.timeLeftSec !== undefined) {
             mission.timeLeftSec = Math.max(0, mission.timeLeftSec - dt);
             timerUiAccumRef.current += dt;
@@ -317,12 +421,15 @@ export function GameCanvas({
             }
           }
 
-          // Detect nearby contextual Spacebar action
+          // Contextual Spacebar Action Detector
           const prompt = detectNearbyPrompt(
             player,
             vehicles,
+            robbers,
             mission,
-            ringingPhoneRef.current
+            ringingPhoneRef.current,
+            st.career === 'police',
+            st.ownedHouses
           );
           const promptKey = prompt ? `${prompt.kind}:${prompt.targetId}:${prompt.label}` : '';
           if (promptKey !== lastPromptKeyRef.current) {
@@ -332,7 +439,7 @@ export function GameCanvas({
         }
       }
 
-      // Smooth Camera Centering on Player / Vehicle
+      // Smooth Camera Centering
       const desiredX = clamp(player.x - vw / 2, 0, Math.max(0, WORLD_W - vw));
       const desiredY = clamp(player.y - vh / 2, 0, Math.max(0, WORLD_H - vh));
       cameraRef.current.x += (desiredX - cameraRef.current.x) * Math.min(1, dt * 8);
@@ -344,7 +451,7 @@ export function GameCanvas({
         onDistrictChange(curDist);
       }
 
-      // Render Top-Down Open World
+      // Render 5-Zone Sea & Land Open World
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -360,7 +467,7 @@ export function GameCanvas({
           vehicles,
           trafficRef.current,
           pedestriansRef.current,
-          robbersRef.current,
+          robbers,
           mission,
           autoRide,
           ringingPhoneRef.current,
@@ -369,12 +476,12 @@ export function GameCanvas({
         ctx.restore();
       }
 
-      // Render Real-Time 2D Mini-Map
+      // Render Mini-Map (STRICTLY ZERO ROBBER MARKERS!)
       if (miniMapCanvasRef.current) {
         drawOpenWorldMiniMap(
           miniMapCanvasRef.current,
+          st,
           player,
-          robbersRef.current,
           mission,
           ringingPhoneRef.current,
           nowMs
@@ -393,6 +500,7 @@ export function GameCanvas({
     stateRef,
     playerRef,
     vehiclesRef,
+    robbersRef,
     missionRef,
     autoRideRef,
     ringingPhoneRef,
@@ -400,8 +508,12 @@ export function GameCanvas({
     dpadRef,
     onDistrictChange,
     onNearbyChange,
+    onStaminaChange,
+    onPrisonStatusChange,
     onAutoCollectPart,
     onRobberHit,
+    onPoliceCatchRobber,
+    onRobberReleased,
     onAutoRideArrive,
     onDeliveryTimerTick,
     onDeliveryTimeout,
@@ -414,8 +526,8 @@ export function GameCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const wx = clamp(e.clientX - rect.left + cameraRef.current.x, 56, WORLD_W - 56);
-    const wy = clamp(e.clientY - rect.top + cameraRef.current.y, 56, WORLD_H - 56);
+    const wx = clamp(e.clientX - rect.left + cameraRef.current.x, 48, WORLD_W - 48);
+    const wy = clamp(e.clientY - rect.top + cameraRef.current.y, 48, WORLD_H - 48);
     playerRef.current.targetX = wx;
     playerRef.current.targetY = wy;
   };

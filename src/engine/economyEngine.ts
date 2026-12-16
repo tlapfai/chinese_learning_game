@@ -34,7 +34,7 @@ export function canClaimFreeBiscuit(state: GameState): boolean {
 export function resolveRewardCompletion(
   prevState: GameState,
   title: string,
-  missionType: MissionType | 'quiz',
+  missionType: MissionType | 'quiz' | 'arrest',
   baseCoins: number,
   starsEarned: number,
   missionId?: string,
@@ -47,9 +47,10 @@ export function resolveRewardCompletion(
   const nextHonorLevel = computeHonorLevel(nextStars);
   const nextCoins = prevState.coins + coinsEarned;
   const nextTotalClears = prevState.totalClears + 1;
-  const nextStamina = Math.max(15, Math.round(prevState.stamina - 4));
+  const nextArrestCount =
+    missionType === 'arrest' ? prevState.arrestCount + 1 : prevState.arrestCount;
+  const nextStamina = Math.max(10, Math.round(prevState.stamina - 4));
 
-  // Compound Bank Interest
   const rate = getBankInterestRate(prevState.career);
   const interestRatePct = Math.round(rate * 100);
   let nextBankBalance = prevState.bankBalance;
@@ -82,6 +83,7 @@ export function resolveRewardCompletion(
     bankLog: nextBankLog,
     stamina: nextStamina,
     totalClears: nextTotalClears,
+    arrestCount: nextArrestCount,
     completedMissionIds: nextCompleted,
   };
 

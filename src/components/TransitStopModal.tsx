@@ -1,25 +1,41 @@
 import { DISTRICT_LIST, TRANSIT_STOPS } from '../data/cityMap';
-import { speakCantonese } from '../engine/audioEngine';
-import type { TransitMode, TransitStopDef } from '../types/game';
+import { playSFX, speakCantonese } from '../engine/audioEngine';
+import type { CareerId, TransitMode, TransitStopDef } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface TransitStopModalProps {
   currentStopId: string;
   mode: TransitMode;
+  coins: number;
+  career: CareerId;
   soundOn: boolean;
-  onSelectDestination: (fromStop: TransitStopDef, toStop: TransitStopDef) => void;
+  onSelectDestination: (fromStop: TransitStopDef, toStop: TransitStopDef, fare: number) => void;
+  onToast: (msg: string) => void;
   onClose: () => void;
 }
 
 export function TransitStopModal({
   currentStopId,
   mode,
+  coins,
+  career,
   soundOn,
   onSelectDestination,
+  onToast,
   onClose,
 }: TransitStopModalProps) {
   const fromStop = TRANSIT_STOPS.find((s) => s.id === currentStopId) ?? TRANSIT_STOPS[0];
   const isBus = mode === 'bus';
+  const fare = career === 'driver' ? 0 : isBus ? 2 : 5;
+
+  const handlePick = (st: TransitStopDef) => {
+    if (coins < fare) {
+      playSFX('bonk', soundOn);
+      onToast(`🪙 身上現金唔夠搭車（車費 🪙 ${fare}），可步行或去 ATM 提款！`);
+      return;
+    }
+    onSelectDestination(fromStop, st, fare);
+  };
 
   return (
     <ModalFrame>
@@ -29,15 +45,15 @@ export function TransitStopModal({
         onClose={onClose}
       />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-slate-50 space-y-3.5">
-        <div className="bg-white border-2 border-amber-300 rounded-2xl p-3 flex items-center justify-between gap-2">
-          <p className="text-xs sm:text-sm font-black text-slate-700">
-            請仔細閱讀以下繁體中文站名，點選你想前往的目的地，{isBus ? '公車' : '計程車'}將沿著城市馬路自動載你出發！
-          </p>
+        <div className="bg-white border-2 border-amber-300 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs sm:text-sm font-black text-slate-700 flex-1">
+            請認出正確的繁體中文站名並付費上車（車費：{fare === 0 ? '車長免費' : `🪙 ${fare}`}｜目前現金：🪙 {coins}）
+          </div>
           <button
             type="button"
             onClick={() =>
               speakCantonese(
-                '請認出正確嘅繁體中文站名，揀選目的地，我哋即刻沿路開車出發！',
+                '請認出正確嘅繁體中文站名，揀選目的地付費搭車，我哋即刻沿路出發！',
                 soundOn
               )
             }
@@ -47,9 +63,8 @@ export function TransitStopModal({
           </button>
         </div>
 
-        {/* Pure Traditional Chinese Destination List grouped by the 4 districts (no emojis on station names!) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {DISTRICT_LIST.map((dist) => {
+          {DISTRICT_LIST.filter((d) => d.id !== 'ocean').map((dist) => {
             const stops = TRANSIT_STOPS.filter((s) => s.district === dist.id);
             return (
               <div
@@ -68,7 +83,7 @@ export function TransitStopModal({
                         type="button"
                         data-testid={`transit-dest-${st.id}`}
                         disabled={isHere}
-                        onClick={() => onSelectDestination(fromStop, st)}
+                        onClick={() => handlePick(st)}
                         className={`w-full btn-3d text-left px-3.5 py-2.5 rounded-xl border-2 font-black text-sm flex items-center justify-between cursor-pointer ${
                           isHere
                             ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -79,7 +94,7 @@ export function TransitStopModal({
                       >
                         <span>{st.name}</span>
                         <span className="text-xs font-bold text-slate-500">
-                          {isHere ? '目前位置' : '上車出發'}
+                          {isHere ? '目前位置' : fare === 0 ? '免費上車' : `付 🪙 ${fare}`}
                         </span>
                       </button>
                     );

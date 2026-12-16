@@ -2,7 +2,7 @@ export type WorldId = 'p1' | 'p2' | 'p3';
 
 export type GradeLevel = 'low' | 'mid' | 'high';
 
-export type DistrictId = 'campus' | 'market' | 'park' | 'civic';
+export type DistrictId = 'campus' | 'market' | 'park' | 'civic' | 'ocean';
 
 export type CareerId =
   | 'detective'
@@ -18,18 +18,25 @@ export type WardrobeSlot = 'hat' | 'cape' | 'acc' | 'outfit';
 export type TransitMode = 'bus' | 'taxi';
 export type MissionType = 'delivery' | 'radical_hunt' | 'taxi_clue' | 'typo_patrol';
 
+export type VehicleCategory = 'land' | 'boat';
+
 export type VehicleTypeId =
   | 'bike'
+  | 'sedan'
   | 'delivery_van'
   | 'ice_cream'
   | 'patrol_car'
   | 'school_bus'
   | 'taxi_cab'
   | 'ev_sport'
-  | 'fire_truck';
+  | 'fire_truck'
+  | 'speedboat'
+  | 'fishing_boat'
+  | 'tour_boat';
 
 export interface VehicleCatalogItem {
   id: VehicleTypeId;
+  category: VehicleCategory;
   name: string;
   icon: string;
   price: number;
@@ -46,6 +53,7 @@ export interface VehicleCatalogItem {
 export interface WorldVehicle {
   uid: string;
   typeId: VehicleTypeId;
+  category: VehicleCategory;
   x: number;
   y: number;
   angle: number;
@@ -53,6 +61,13 @@ export interface WorldVehicle {
   district: DistrictId;
   spawnX: number;
   spawnY: number;
+  savedHouseId?: string;
+}
+
+export interface SavedHouseVehicle {
+  houseId: string;
+  typeId: VehicleTypeId;
+  slotIndex: number;
 }
 
 export interface DistrictDef {
@@ -73,6 +88,57 @@ export interface RoadLabelDef {
   orientation: 'h' | 'v';
 }
 
+export interface PierDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  disembarkX: number;
+  disembarkY: number;
+  boatSpotX: number;
+  boatSpotY: number;
+  side: 'mainland' | 'island';
+}
+
+export interface IslandDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface AtmDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  y: number;
+}
+
+export interface HouseParkingZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  slots: { x: number; y: number }[];
+}
+
+export interface HouseDef {
+  id: string;
+  buildingId: string;
+  name: string;
+  district: DistrictId;
+  price: number;
+  styleLabel: string;
+  desc: string;
+  hasParking: boolean;
+  parkingZone?: HouseParkingZone;
+}
+
 export interface FoodItem {
   name: string;
   price: number;
@@ -84,7 +150,7 @@ export type LandmarkKind =
   | 'school'
   | 'library'
   | 'park'
-  | 'residence'
+  | 'house'
   | 'bank'
   | 'food'
   | 'bakery'
@@ -92,15 +158,19 @@ export type LandmarkKind =
   | 'flower'
   | 'pharmacy'
   | 'fruit'
+  | 'clothing'
   | 'zoo'
   | 'botanical'
   | 'flags'
   | 'fire'
   | 'post'
   | 'police'
+  | 'hospital'
   | 'bus_terminal'
   | 'garage'
-  | 'museum';
+  | 'museum'
+  | 'lighthouse'
+  | 'island_post';
 
 export interface CityBuilding {
   id: string;
@@ -120,6 +190,7 @@ export interface CityBuilding {
   icon: string;
   quizBankKey?: string;
   menu?: FoodItem[];
+  houseId?: string;
 }
 
 export interface TransitStopDef {
@@ -182,10 +253,18 @@ export interface RobberEntity {
   speed: number;
   walkPhase: number;
   cooldown: number;
+  jailedSec: number; // > 0 means locked inside Police Station Prison Cell for 120s!
+  cellSlot: number;
   patrol: { x: number; y: number }[];
   patrolIdx: number;
   taunt: string | null;
   tauntTimer: number;
+}
+
+export interface JailedRobberStatus {
+  id: string;
+  name: string;
+  jailedSec: number;
 }
 
 export interface TrafficCarEntity {
@@ -232,19 +311,16 @@ export interface ActiveMission {
   rewardStars: number;
   timeLimitSec?: number;
   timeLeftSec?: number;
-  // Delivery & Taxi Clue
   targetBuildingId?: string;
   itemName?: string;
   passengerClue?: string;
   passengerPickedUp?: boolean;
-  // Radical Hunt
   radicalTargetChar?: string;
   radicalRequired?: [string, string];
   radicalExplain?: string;
   radicalReturnBuildingId?: string;
   scatteredParts?: ScatteredPart[];
   readyToAssemble?: boolean;
-  // Typo Patrol
   typoTargets?: TypoTarget[];
 }
 
@@ -362,26 +438,30 @@ export interface GameState {
   gradeLevel: GradeLevel;
   showGuideArrow: boolean;
   stars: number;
-  honorLevel: number; // 1 to 5 stars badge
+  honorLevel: number;
   coins: number;
   bankBalance: number;
   bankLog: string[];
   stamina: number;
   totalClears: number;
+  arrestCount: number;
   career: CareerId;
+  policeUniformOwned: boolean;
   soundOn: boolean;
   unlockAllCareers: boolean;
   showDpad: boolean;
   equipped: EquippedGear;
   owned: string[];
   unlockedVehicles: VehicleTypeId[];
+  ownedHouses: string[];
+  savedHouseVehicles: SavedHouseVehicle[];
   mastery: Record<string, MasteryEntry>;
   completedMissionIds: string[];
 }
 
 export interface MissionCompletionSummary {
   title: string;
-  missionType: MissionType | 'quiz';
+  missionType: MissionType | 'quiz' | 'arrest';
   starsEarned: number;
   coinsEarned: number;
   interestEarned: number;
@@ -405,7 +485,18 @@ export interface PlayerState {
 }
 
 export interface NearbyPrompt {
-  kind: 'npc' | 'building' | 'vehicle' | 'transit' | 'phone' | 'part' | 'exit_car';
+  kind:
+    | 'npc'
+    | 'building'
+    | 'atm'
+    | 'vehicle'
+    | 'boat'
+    | 'transit'
+    | 'phone'
+    | 'part'
+    | 'robber_arrest'
+    | 'exit_car'
+    | 'dock_boat';
   label: string;
   sublabel?: string;
   targetId: string;
@@ -420,12 +511,15 @@ export type ActiveModal =
       questions: QuizQuestion[];
       mode: 'study' | 'fun';
     }
+  | { type: 'arrest_quiz'; robberId: string; robberName: string; question: QuizQuestion }
   | { type: 'transit_stop'; stopId: string; mode: TransitMode }
   | { type: 'typo_fix'; buildingId: string; target: TypoTarget }
   | { type: 'radical_assemble'; mission: ActiveMission }
   | { type: 'mission_complete'; summary: MissionCompletionSummary }
   | { type: 'restaurant'; buildingId: string }
-  | { type: 'bank' }
+  | { type: 'house'; houseId: string }
+  | { type: 'clothing_shop' }
+  | { type: 'bank'; sourceName: string }
   | { type: 'garage' }
   | { type: 'career' }
   | { type: 'wardrobe' }

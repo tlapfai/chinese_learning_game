@@ -5,6 +5,7 @@ import type { GameState } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface BankModalProps {
+  sourceName: string;
   state: GameState;
   onDeposit: (amount: number) => boolean;
   onWithdraw: (amount: number) => boolean;
@@ -13,6 +14,7 @@ interface BankModalProps {
 }
 
 export function BankModal({
+  sourceName,
   state,
   onDeposit,
   onWithdraw,
@@ -26,7 +28,7 @@ export function BankModal({
     if (amt <= 0) return;
     if (onDeposit(amt)) {
       playSFX('coin', state.soundOn);
-      onToast(`🏦 成功存入 🪙 ${amt} 至香港偵探銀行！`);
+      onToast(`🏦 已於「${sourceName}」存入 🪙 ${amt}！`);
       setCustomAmt('');
     } else {
       playSFX('bonk', state.soundOn);
@@ -38,7 +40,7 @@ export function BankModal({
     if (amt <= 0) return;
     if (onWithdraw(amt)) {
       playSFX('coin', state.soundOn);
-      onToast(`💵 成功從銀行提取 🪙 ${amt}！`);
+      onToast(`💵 已於「${sourceName}」提取 🪙 ${amt}！`);
       setCustomAmt('');
     } else {
       playSFX('bonk', state.soundOn);
@@ -52,13 +54,13 @@ export function BankModal({
     <ModalFrame>
       <ModalHeader
         bgClass="bg-teal-700"
-        title={`🏦 香港偵探銀行（每關自動派息 ${ratePct}%）`}
+        title={`🏦 ${sourceName}（每任務派息 ${ratePct}%）`}
         onClose={onClose}
       />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-teal-50/40 space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-white border-2 border-orange-300 rounded-2xl p-3.5 text-center">
-            <div className="text-xs font-bold text-orange-600">身上現金</div>
+            <div className="text-xs font-bold text-orange-600">身上現金（注意街上劫匪）</div>
             <div data-testid="bank-cash" className="text-2xl font-black text-orange-800">
               🪙 {state.coins}
             </div>
@@ -71,10 +73,9 @@ export function BankModal({
           </div>
         </div>
 
-        {/* Quick Deposit */}
         <div className="bg-white border-2 border-teal-200 rounded-2xl p-3.5 space-y-2.5">
           <div className="text-xs font-black text-teal-900">
-            💰 快速存款（安全保護・每過一關自動派發 {ratePct}% 複利息）
+            💰 辦理存款（銀行存款完全安全防劫匪，完成任務自動派發 {ratePct}% 利息）
           </div>
           <div className="grid grid-cols-4 gap-2">
             {[10, 20, 50].map((v) => (
@@ -97,9 +98,8 @@ export function BankModal({
           </div>
         </div>
 
-        {/* Quick Withdraw */}
         <div className="bg-white border-2 border-orange-200 rounded-2xl p-3.5 space-y-2.5">
-          <div className="text-xs font-black text-orange-900">💵 隨時提款</div>
+          <div className="text-xs font-black text-orange-900">💵 辦理提款（買房子、買制服或吃美食時提款）</div>
           <div className="grid grid-cols-4 gap-2">
             {[10, 20, 50].map((v) => (
               <button
@@ -121,7 +121,6 @@ export function BankModal({
           </div>
         </div>
 
-        {/* Custom Amount */}
         <div className="bg-white border-2 border-slate-200 rounded-2xl p-3.5">
           <div className="text-xs font-black text-slate-700 mb-2">🔢 自訂金額存取</div>
           <div className="flex flex-wrap gap-2">
@@ -150,12 +149,11 @@ export function BankModal({
           </div>
         </div>
 
-        {/* Passbook Log */}
         <div className="bg-white border-2 border-teal-200 rounded-2xl p-3.5">
           <div className="text-xs font-black text-teal-900 mb-2">📒 存摺交易紀錄</div>
           {state.bankLog.length === 0 ? (
             <div className="text-xs font-bold text-slate-400 py-2">
-              暫時未有存款或派息紀錄，快把金幣存入銀行生息吧！
+              暫時未有存款或派息紀錄，快把金幣存入銀行防劫匪兼生息吧！
             </div>
           ) : (
             <ul className="space-y-1.5 max-h-36 overflow-y-auto nice-scroll">

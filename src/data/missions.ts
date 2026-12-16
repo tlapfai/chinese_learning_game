@@ -7,6 +7,7 @@ export interface DeliveryTemplate {
   districtName: string;
   targetName: string;
   timeSec: number;
+  seaRoute?: boolean;
 }
 
 export interface RadicalHuntTemplate {
@@ -44,13 +45,14 @@ export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['low', 'mid'], item: '熱騰騰的包子', targetBuildingId: 'library', districtName: '校園與住宅區', targetName: '市中心圖書館', timeSec: 95 },
   { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '陽光小學', timeSec: 95 },
   { grade: ['low', 'mid'], item: '香甜牛奶麵包', targetBuildingId: 'zoo', districtName: '自然公園與動物園', targetName: '快樂動物園', timeSec: 105 },
-  { grade: ['low', 'mid'], item: '彩色故事繪本', targetBuildingId: 'residence', districtName: '校園與住宅區', targetName: '幸福家園', timeSec: 95 },
+  { grade: ['low', 'mid', 'high'], item: '燈塔補給電池箱', targetBuildingId: 'lighthouse', districtName: '海濱碼頭與大海區（請到碼頭開船！）', targetName: '海角燈塔', timeSec: 125, seaRoute: true },
+  { grade: ['low', 'mid', 'high'], item: '離島加急包裹', targetBuildingId: 'island_post', districtName: '海濱碼頭與大海區（請到碼頭開船！）', targetName: '寶藏離島驛站', timeSec: 125, seaRoute: true },
   { grade: ['low', 'mid', 'high'], item: '美麗玫瑰花束', targetBuildingId: 'post_office', districtName: '交通樞紐與市政廣場', targetName: '郵局總站', timeSec: 105 },
-  { grade: ['mid', 'high'], item: '急救醫藥箱', targetBuildingId: 'fire_station', districtName: '交通樞紐與市政廣場', targetName: '第一消防局', timeSec: 95 },
+  { grade: ['mid', 'high'], item: '急救醫藥箱', targetBuildingId: 'hospital', districtName: '交通樞紐與市政廣場', targetName: '市立醫院', timeSec: 95 },
   { grade: ['mid', 'high'], item: '珍貴文物圖冊', targetBuildingId: 'culture_museum', districtName: '交通樞紐與市政廣場', targetName: '中華文化館', timeSec: 100 },
   { grade: ['mid', 'high'], item: '植物標本禮盒', targetBuildingId: 'botanical_garden', districtName: '自然公園與動物園', targetName: '自然植物園', timeSec: 100 },
-  { grade: ['low', 'mid', 'high'], item: '冰涼檸檬茶', targetBuildingId: 'police_station', districtName: '交通樞紐與市政廣場', targetName: '市民警察局', timeSec: 100 },
-  { grade: ['low', 'mid', 'high'], item: '新鮮多汁芒果', targetBuildingId: 'bakery', districtName: '熱鬧商店街', targetName: '香噴噴麵包店', timeSec: 95 },
+  { grade: ['low', 'mid', 'high'], item: '冰涼港式奶茶', targetBuildingId: 'police_station', districtName: '交通樞紐與市政廣場', targetName: '市民警察局', timeSec: 100 },
+  { grade: ['low', 'mid', 'high'], item: '新款帥氣外套', targetBuildingId: 'clothing_shop', districtName: '熱鬧商店街', targetName: '城市服裝店', timeSec: 95 },
 ];
 
 export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
@@ -172,10 +174,18 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
   {
     grade: ['low', 'mid'],
     passengerName: '王阿姨',
-    clue: '我想買剛出爐的菠蘿包、牛角包和生日蛋糕。',
-    targetBuildingId: 'bakery',
-    targetName: '香噴噴麵包店',
-    hint: '買麵包要去「熱鬧商店街」的「香噴噴麵包店」！',
+    clue: '我想買一件帥氣的新衣服和警察制服給小朋友！',
+    targetBuildingId: 'clothing_shop',
+    targetName: '城市服裝店',
+    hint: '買衣服要去「熱鬧商店街」的「城市服裝店」！',
+  },
+  {
+    grade: ['low', 'mid', 'high'],
+    passengerName: '何伯伯',
+    clue: '我有點頭暈，想去有醫生和護士幫忙看病檢查的地方。',
+    targetBuildingId: 'hospital',
+    targetName: '市立醫院',
+    hint: '看醫生要去「市政廣場」的「市立醫院」！',
   },
   {
     grade: ['mid', 'high'],
@@ -190,8 +200,8 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
     passengerName: '林先生',
     clue: '我想把身上辛苦賺來的金幣存起來，安全保管兼賺利息！',
     targetBuildingId: 'bank',
-    targetName: '城市偵探銀行',
-    hint: '存錢生息要去「城市偵探銀行」！',
+    targetName: '城市銀行總行',
+    hint: '存錢生息要去「市政廣場」的「城市銀行總行」！',
   },
   {
     grade: ['high'],
@@ -200,14 +210,6 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
     targetBuildingId: 'culture_museum',
     targetName: '中華文化館',
     hint: '去「市政廣場」尋找「中華文化館」！',
-  },
-  {
-    grade: ['high'],
-    passengerName: '黃媽媽',
-    clue: '我想去「百花齊放、綠草如茵」的溫室欣賞奇花異草。',
-    targetBuildingId: 'botanical_garden',
-    targetName: '自然植物園',
-    hint: '去「自然公園」找「自然植物園」！',
   },
   {
     grade: ['mid', 'high'],
@@ -262,13 +264,13 @@ export const TYPO_TEMPLATES: TypoTemplate[] = [
   },
   {
     grade: ['mid', 'high'],
-    buildingId: 'fire_station',
-    originalSign: '消防局',
-    corruptedSign: '消房局',
-    wrongChar: '房',
-    correctChar: '防',
-    distractors: ['房', '訪'],
-    hint: '預防災害的「防」是左耳旁！',
+    buildingId: 'hospital',
+    originalSign: '市立醫院',
+    corruptedSign: '市立醫完',
+    wrongChar: '完',
+    correctChar: '院',
+    distractors: ['完', '玩'],
+    hint: '醫院的「院」左邊是阜部（左耳旁）！',
   },
   {
     grade: ['mid', 'high'],

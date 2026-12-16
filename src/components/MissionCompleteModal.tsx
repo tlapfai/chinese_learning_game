@@ -4,20 +4,20 @@ import { ModalFrame } from './ModalFrame';
 interface MissionCompleteModalProps {
   summary: MissionCompletionSummary;
   onOpenGarage: () => void;
-  onOpenBank: () => void;
   onClose: () => void;
 }
 
 export function MissionCompleteModal({
   summary,
   onOpenGarage,
-  onOpenBank,
   onClose,
 }: MissionCompleteModalProps) {
   return (
     <ModalFrame>
       <div className="p-5 sm:p-6 text-center bg-gradient-to-b from-amber-50 to-white overflow-y-auto nice-scroll">
-        <div className="text-5xl mb-2 animate-float">🏆🌟🎉</div>
+        <div className="text-5xl mb-2 animate-float">
+          {summary.missionType === 'arrest' ? '🚔🏆✨' : '🏆🌟🎉'}
+        </div>
         <h2 className="text-2xl font-black text-amber-900 mb-1">{summary.title}</h2>
         {summary.bonusNote && (
           <div className="inline-block bg-yellow-200 border-2 border-yellow-500 text-yellow-900 text-xs font-black px-3 py-1 rounded-full mb-3">
@@ -50,6 +50,10 @@ export function MissionCompleteModal({
           </div>
         </div>
 
+        <div className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-1.5 max-w-md mx-auto mb-3">
+          💡 提示：身上現金過多時，記得步行或開車前往「銀行總行」或各區街口「ATM 提款機」安全存款喔！
+        </div>
+
         {summary.newlyUnlockedCareer && (
           <div className="bg-indigo-100 border-2 border-indigo-400 text-indigo-900 rounded-2xl p-3 text-xs sm:text-sm font-black mb-3">
             💼 解鎖新職業：{summary.newlyUnlockedCareer.icon} {summary.newlyUnlockedCareer.name}（
@@ -67,18 +71,11 @@ export function MissionCompleteModal({
           </button>
           <button
             type="button"
-            onClick={onOpenBank}
-            className="btn-3d bg-teal-600 hover:bg-teal-500 text-white font-black px-4 py-2.5 rounded-2xl text-sm cursor-pointer"
-          >
-            🏦 銀行存錢
-          </button>
-          <button
-            type="button"
             data-testid="mission-complete-close"
             onClick={onClose}
             className="btn-3d bg-amber-500 hover:bg-amber-400 text-white font-black px-7 py-2.5 rounded-2xl text-base cursor-pointer"
           >
-            繼續探索城市 🗺️
+            繼續探索海陸城市 🗺️
           </button>
         </div>
       </div>

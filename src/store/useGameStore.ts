@@ -7,18 +7,23 @@ import type {
   GradeLevel,
   MissionCompletionSummary,
   MissionType,
+  SavedHouseVehicle,
   VehicleTypeId,
   WardrobeSlot,
 } from '../types/game';
 
-const STORAGE_KEY = 'city_word_adventure_gta_v1';
+const STORAGE_KEY = 'city_word_adventure_sealand_v2';
 
 const DEFAULT_VEHICLES: VehicleTypeId[] = [
   'bike',
+  'sedan',
   'delivery_van',
   'ice_cream',
   'taxi_cab',
   'school_bus',
+  'speedboat',
+  'fishing_boat',
+  'tour_boat',
 ];
 
 export function createDefaultState(): GameState {
@@ -27,18 +32,22 @@ export function createDefaultState(): GameState {
     showGuideArrow: true,
     stars: 0,
     honorLevel: 1,
-    coins: 60,
+    coins: 80,
     bankBalance: 0,
     bankLog: [],
     stamina: 100,
     totalClears: 0,
+    arrestCount: 0,
     career: 'detective',
+    policeUniformOwned: false,
     soundOn: true,
     unlockAllCareers: false,
     showDpad: false,
     equipped: { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
     owned: ['none', 'detective', 'uniform'],
     unlockedVehicles: [...DEFAULT_VEHICLES],
+    ownedHouses: [],
+    savedHouseVehicles: [],
     mastery: {},
     completedMissionIds: [],
   };
@@ -65,7 +74,7 @@ function loadSavedState(): GameState {
       gradeLevel: validGrade,
       stars,
       honorLevel: computeHonorLevel(stars),
-      coins: Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins as number)) : 60,
+      coins: Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins as number)) : 80,
       bankBalance: Number.isFinite(p.bankBalance)
         ? Math.max(0, Math.floor(p.bankBalance as number))
         : 0,
@@ -76,7 +85,11 @@ function loadSavedState(): GameState {
       totalClears: Number.isFinite(p.totalClears)
         ? Math.max(0, Math.floor(p.totalClears as number))
         : 0,
+      arrestCount: Number.isFinite(p.arrestCount)
+        ? Math.max(0, Math.floor(p.arrestCount as number))
+        : 0,
       career: validCareer,
+      policeUniformOwned: Boolean(p.policeUniformOwned),
       equipped: { ...def.equipped, ...(p.equipped || {}) },
       owned: Array.isArray(p.owned)
         ? Array.from(new Set(['none', 'detective', 'uniform', ...p.owned]))
@@ -84,6 +97,8 @@ function loadSavedState(): GameState {
       unlockedVehicles: Array.isArray(p.unlockedVehicles)
         ? (Array.from(new Set([...DEFAULT_VEHICLES, ...p.unlockedVehicles])) as VehicleTypeId[])
         : def.unlockedVehicles,
+      ownedHouses: Array.isArray(p.ownedHouses) ? p.ownedHouses : [],
+      savedHouseVehicles: Array.isArray(p.savedHouseVehicles) ? p.savedHouseVehicles : [],
       mastery: p.mastery && typeof p.mastery === 'object' ? p.mastery : {},
       completedMissionIds: Array.isArray(p.completedMissionIds) ? p.completedMissionIds : [],
     };
@@ -129,9 +144,11 @@ export function useGameStore() {
   }, [commit]);
 
   const spendCoins = useCallback(
-    (amount: number) => {
+    (amount: number): boolean => {
       const cur = stateRef.current;
-      commit({ ...cur, coins: Math.max(0, cur.coins - amount) });
+      if (cur.coins < amount) return false;
+      commit({ ...cur, coins: cur.coins - amount });
+      return true;
     },
     [commit]
   );
@@ -144,29 +161,28 @@ export function useGameStore() {
     [commit]
   );
 
-  /**
-   * Non-violent cartoon robber snatch: takes ~25% of carried coins (halved for Police).
-   * Bank balance is always 100% protected!
-   */
-  const applyRobberSnatch = useCallback((): { lost: number; policeSaved: boolean } => {
+  const applyRobberSnatch = useCallback((): { lost: number } => {
     const cur = stateRef.current;
-    if (cur.coins <= 0) return { lost: 0, policeSaved: false };
-    const rawLoss = Math.max(4, Math.round(cur.coins * 0.25));
-    const policeSaved = cur.career === 'police';
-    const lost = Math.min(cur.coins, policeSaved ? Math.max(2, Math.floor(rawLoss / 2)) : rawLoss);
+    if (cur.coins <= 0) return { lost: 0 };
+    const lost = Math.min(cur.coins, Math.max(5, Math.round(cur.coins * 0.25)));
     commit({ ...cur, coins: cur.coins - lost });
-    return { lost, policeSaved };
+    return { lost };
   }, [commit]);
 
   const setStamina = useCallback(
     (val: number) => {
       const clamped = Math.max(0, Math.min(100, val));
       const cur = stateRef.current;
-      if (Math.abs(cur.stamina - clamped) < 0.01) return;
+      if (Math.abs(cur.stamina - clamped) < 0.05) return;
       commit({ ...cur, stamina: clamped });
     },
     [commit]
   );
+
+  const restAtHome = useCallback(() => {
+    const cur = stateRef.current;
+    commit({ ...cur, stamina: 100 });
+  }, [commit]);
 
   const eatFood = useCallback(
     (price: number, staminaGain: number): boolean => {
@@ -221,6 +237,55 @@ export function useGameStore() {
         bankLog: [`提取 -${amt} 🪙 → 結餘 ${nextBal}`, ...cur.bankLog].slice(0, 15),
       });
       return true;
+    },
+    [commit]
+  );
+
+  const buyPoliceUniform = useCallback(
+    (price: number): 'equipped' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.policeUniformOwned) {
+        commit({ ...cur, career: 'police' });
+        return 'equipped';
+      }
+      if (cur.coins < price) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - price,
+        policeUniformOwned: true,
+        career: 'police',
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const buyHouse = useCallback(
+    (houseId: string, price: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.ownedHouses.includes(houseId)) return 'owned';
+      if (cur.coins < price) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - price,
+        ownedHouses: [...cur.ownedHouses, houseId],
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const saveVehicleToHouse = useCallback(
+    (houseId: string, slotIndex: number, typeId: VehicleTypeId) => {
+      const cur = stateRef.current;
+      const filtered = cur.savedHouseVehicles.filter(
+        (sv) => !(sv.houseId === houseId && sv.slotIndex === slotIndex)
+      );
+      const nextSaved: SavedHouseVehicle[] = [
+        ...filtered,
+        { houseId, slotIndex, typeId },
+      ];
+      commit({ ...cur, savedHouseVehicles: nextSaved });
     },
     [commit]
   );
@@ -291,7 +356,7 @@ export function useGameStore() {
   const completeReward = useCallback(
     (
       title: string,
-      missionType: MissionType | 'quiz',
+      missionType: MissionType | 'quiz' | 'arrest',
       baseCoins: number,
       starsEarned: number,
       missionId?: string,
@@ -346,10 +411,14 @@ export function useGameStore() {
     addCoins,
     applyRobberSnatch,
     setStamina,
+    restAtHome,
     eatFood,
     claimFreeBiscuit,
     depositBank,
     withdrawBank,
+    buyPoliceUniform,
+    buyHouse,
+    saveVehicleToHouse,
     selectCareer,
     buyOrEquipWardrobe,
     unlockVehicle,

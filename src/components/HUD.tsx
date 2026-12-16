@@ -1,11 +1,13 @@
 import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
+import { formatCountdown } from '../engine/openWorldRenderer';
 import type {
   ActiveMission,
   AutoRideState,
   DistrictId,
   GameState,
+  JailedRobberStatus,
   NearbyPrompt,
 } from '../types/game';
 
@@ -22,6 +24,8 @@ interface HUDProps {
   activeMission: ActiveMission | null;
   nearbyPrompt: NearbyPrompt | null;
   drivingLabel: string | null;
+  drivingCategory: 'land' | 'boat' | null;
+  jailedRobbers: JailedRobberStatus[];
   autoRide: AutoRideState;
   reviewCount: number;
   toastText: string | null;
@@ -31,9 +35,9 @@ interface HUDProps {
   onReplayMissionVoice: () => void;
   onCancelMission: () => void;
   onToggleArrow: () => void;
+  onBankHint: () => void;
   onOpenGarage: () => void;
   onOpenCareer: () => void;
-  onOpenBank: () => void;
   onOpenWardrobe: () => void;
   onOpenPokedex: () => void;
   onStartReview: () => void;
@@ -53,6 +57,8 @@ export function HUD({
   activeMission,
   nearbyPrompt,
   drivingLabel,
+  drivingCategory,
+  jailedRobbers,
   autoRide,
   reviewCount,
   toastText,
@@ -62,9 +68,9 @@ export function HUD({
   onReplayMissionVoice,
   onCancelMission,
   onToggleArrow,
+  onBankHint,
   onOpenGarage,
   onOpenCareer,
-  onOpenBank,
   onOpenWardrobe,
   onOpenPokedex,
   onStartReview,
@@ -83,7 +89,6 @@ export function HUD({
     dpadRef.current[dir] = pressed;
   };
 
-  // Mission progress pill text
   let missionProgressText = '';
   if (activeMission?.type === 'delivery' && activeMission.timeLeftSec !== undefined) {
     missionProgressText = `⏱️ 剩餘 ${Math.ceil(activeMission.timeLeftSec)} 秒`;
@@ -107,8 +112,12 @@ export function HUD({
             id="hud-career-btn"
             type="button"
             onClick={onOpenCareer}
-            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl px-2 py-1 transition cursor-pointer"
-            title="切換職業與造型"
+            className={`flex items-center gap-1.5 border rounded-xl px-2 py-1 transition cursor-pointer ${
+              state.career === 'police'
+                ? 'bg-blue-50 hover:bg-blue-100 border-blue-400'
+                : 'bg-amber-50 hover:bg-amber-100 border-amber-300'
+            }`}
+            title="檢視或切換職業身分"
           >
             <span className="text-xl leading-none">{career.icon}</span>
             <div className="text-left leading-tight">
@@ -117,14 +126,14 @@ export function HUD({
               </div>
               <div
                 id="hudDistrictName"
-                className="text-xs font-black text-slate-900 max-w-[130px] truncate"
+                className="text-xs font-black text-slate-900 max-w-[138px] truncate"
               >
                 📍 {district.name}
               </div>
             </div>
           </button>
 
-          {/* 1-5 Honor Star Badge + Total Stars */}
+          {/* 1-5 Honor Stars */}
           <div
             className="flex items-center gap-1 bg-yellow-100 border border-yellow-400 rounded-xl px-2 py-1"
             title={`小幫手榮譽星 ${state.honorLevel} 級（累計 ${state.stars} 顆星）`}
@@ -138,9 +147,10 @@ export function HUD({
             </span>
           </div>
 
+          {/* Carried Cash */}
           <div
             className="flex items-center gap-1 bg-orange-100 border border-orange-400 rounded-xl px-2 py-1"
-            title="身上城市金幣（注意街上劫匪，可存入銀行）"
+            title="身上現金（帶在身上有被劫匪搶走的風險）"
           >
             <span className="text-sm">🪙</span>
             <span id="hudCoins" className="font-black text-orange-800 text-sm">
@@ -148,12 +158,13 @@ export function HUD({
             </span>
           </div>
 
+          {/* Safe Bank Balance (Display-only: must physically visit Bank HQ or ATM!) */}
           <button
-            id="hud-bank-btn"
+            id="hud-bank-info"
             type="button"
-            onClick={onOpenBank}
-            className="flex items-center gap-1 bg-emerald-100 hover:bg-emerald-200 border border-emerald-400 rounded-xl px-2 py-1 transition cursor-pointer"
-            title="城市偵探銀行（存錢防劫匪兼享 5%+ 複利息）"
+            onClick={onBankHint}
+            className="flex items-center gap-1 bg-emerald-100 border border-emerald-400 rounded-xl px-2 py-1 cursor-pointer"
+            title="銀行安全存款（請前往銀行總行或街口 ATM 辦理存提款）"
           >
             <span className="text-sm">🏦</span>
             <span id="hudBank" className="font-black text-emerald-800 text-sm">
@@ -161,23 +172,43 @@ export function HUD({
             </span>
           </button>
 
+          {/* Stamina Bar */}
           <div
-            className="hidden sm:flex items-center gap-1.5 bg-lime-100 border border-lime-500 rounded-xl px-2 py-1"
-            title="體力（可至麵包店、大家樂或米線館補充）"
+            className="flex items-center gap-1.5 bg-lime-100 border border-lime-500 rounded-xl px-2 py-1"
+            title="體力／飽食度（步行會慢慢消耗，可到餐廳買食物或回家免費休息）"
           >
             <span className="text-xs">🍙</span>
-            <div className="w-11 h-2 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
+            <div className="w-11 h-2.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
               <div
                 className={`h-full transition-all duration-300 ${staminaBarColor}`}
                 style={{ width: `${staminaPct}%` }}
               />
             </div>
-            <span className="font-black text-lime-900 text-[11px]">{staminaPct}%</span>
+            <span id="hudStaminaText" className="font-black text-lime-900 text-[11px]">
+              {staminaPct}%
+            </span>
           </div>
 
+          {/* Active Driving / Sailing Status */}
           {drivingLabel && (
             <div className="bg-sky-600 text-white text-[11px] font-black px-2.5 py-1 rounded-xl">
-              🚗 駕駛中：{drivingLabel}
+              {drivingCategory === 'boat' ? '🚤 航行中：' : '🚗 駕駛中：'}
+              {drivingLabel}
+            </div>
+          )}
+
+          {/* Live 2-Minute Prison Countdown Status (when robbers are jailed!) */}
+          {jailedRobbers.length > 0 && (
+            <div
+              id="hud-prison-status"
+              className="bg-blue-900 text-yellow-200 border border-blue-400 text-[11px] font-black px-2.5 py-1 rounded-xl flex items-center gap-1.5"
+            >
+              <span>🚔 監獄倒數：</span>
+              {jailedRobbers.map((jr) => (
+                <span key={jr.id} className="bg-blue-800 px-1.5 py-0.5 rounded-md">
+                  {jr.name.replace('劫匪・', '')} {formatCountdown(jr.jailedSec)}
+                </span>
+              ))}
             </div>
           )}
         </div>
@@ -193,7 +224,7 @@ export function HUD({
                 ? 'bg-amber-400 text-slate-900 border-amber-200'
                 : 'bg-slate-800 text-amber-200 border-slate-600'
             }`}
-            title="開關動態指引箭頭（高年級可關閉，純看路名與招牌找路）"
+            title="開關動態指引箭頭"
           >
             <span>🧭</span>
             <span className="hidden md:inline">
@@ -278,7 +309,7 @@ export function HUD({
         </div>
       </header>
 
-      {/* Active Spatial Mission Banner (Top-Left below HUD) */}
+      {/* Active Mission Card */}
       {activeMission && (
         <div
           id="activeMissionCard"
@@ -324,14 +355,18 @@ export function HUD({
         </div>
       )}
 
-      {/* Contextual Spacebar / Tap Interaction Button + Persistent Control Hint Bar */}
+      {/* Contextual Spacebar Interaction Button + Persistent Control Hint Bar */}
       <div className="pointer-events-none fixed bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[95vw]">
         {nearbyPrompt && !autoRide.active && (
           <button
             id="hud-context-action"
             type="button"
             onClick={onActionPress}
-            className="pointer-events-auto btn-3d bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white border-2 border-yellow-200 rounded-2xl px-5 py-2.5 shadow-2xl flex items-center gap-2.5 cursor-pointer animate-pop"
+            className={`pointer-events-auto btn-3d text-white border-2 rounded-2xl px-5 py-2.5 shadow-2xl flex items-center gap-2.5 cursor-pointer animate-pop ${
+              nearbyPrompt.kind === 'robber_arrest'
+                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 border-blue-200'
+                : 'bg-gradient-to-r from-amber-500 to-orange-500 border-yellow-200'
+            }`}
           >
             <span className="bg-slate-900/80 text-yellow-300 text-xs font-black px-2 py-0.5 rounded-lg">
               空白鍵
@@ -341,14 +376,14 @@ export function HUD({
         )}
 
         <div className="bg-slate-900/85 text-slate-100 border border-slate-600 rounded-xl px-3.5 py-1 text-[11px] font-bold shadow-lg whitespace-nowrap">
-          ⬆️⬇️⬅️➡️ / WASD 移動與開車 ｜ 空白鍵 對話・上下車・互動 ｜ M 開關指引箭頭
+          ⬆️⬇️⬅️➡️ / WASD 移動・開車・開船 ｜ 空白鍵 對話・上下車・登船・ATM・抓捕劫匪 ｜ M 開關箭頭
         </div>
       </div>
 
-      {/* Collapsible Real-Time 2D Open-World Mini-Map (Bottom-Right) */}
+      {/* Collapsible Real-Time 5-Zone Sea & Land Mini-Map (ZERO ROBBERS SHOWN!) */}
       <div className="fixed bottom-3 right-3 z-20 bg-slate-900/92 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
         <div className="flex items-center justify-between gap-2 px-1 pb-1">
-          <span className="text-[10px] font-black text-amber-300">🗺️ 城市平面小地圖</span>
+          <span className="text-[10px] font-black text-amber-300">🗺️ 海陸城市小地圖</span>
           <button
             type="button"
             onClick={() => setMiniMapCollapsed((v) => !v)}
@@ -359,13 +394,21 @@ export function HUD({
         </div>
         <canvas
           ref={miniMapCanvasRef}
-          width={186}
-          height={132}
+          width={214}
+          height={124}
           className={`rounded-xl block border border-slate-700 ${miniMapCollapsed ? 'hidden' : ''}`}
         />
+        {!miniMapCollapsed && (
+          <div className="flex items-center justify-center gap-2 text-[9px] font-bold text-slate-300 pt-1">
+            <span>🔵我</span>
+            <span>🟢ATM/銀行</span>
+            <span>🟡我的家</span>
+            <span>🔷警局</span>
+          </div>
+        )}
       </div>
 
-      {/* Optional On-Screen Virtual D-Pad for iPad / Touch Devices */}
+      {/* Optional On-Screen Virtual D-Pad */}
       {state.showDpad && (
         <div className="fixed bottom-12 left-4 z-20 grid grid-cols-3 gap-1.5 w-36 h-36">
           <div />

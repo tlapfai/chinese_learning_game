@@ -18,6 +18,9 @@ export function VehicleShopModal({
   onToast,
   onClose,
 }: VehicleShopModalProps) {
+  const landVehicles = VEHICLE_CATALOG.filter((v) => v.category === 'land');
+  const boats = VEHICLE_CATALOG.filter((v) => v.category === 'boat');
+
   const handleSelect = (id: VehicleTypeId, name: string, price: number) => {
     const owned = state.unlockedVehicles.includes(id) || price === 0;
     if (owned) {
@@ -31,7 +34,7 @@ export function VehicleShopModal({
     const res = onUnlockVehicle(id, price);
     if (res === 'insufficient') {
       playSFX('bonk', state.soundOn);
-      onToast(`🪙 金幣唔夠解鎖「${name}」（需要 ${price} 金幣）！`);
+      onToast(`🪙 身上現金唔夠解鎖「${name}」（需要 ${price} 金幣）！`);
     } else {
       onSummonVehicle(id);
       playSFX('win', state.soundOn);
@@ -44,16 +47,16 @@ export function VehicleShopModal({
     <ModalFrame>
       <ModalHeader
         bgClass="bg-cyan-700"
-        title={`🚗 城市載具車庫（身上金幣：🪙 ${state.coins}）`}
+        title={`🚗 城市載具車庫（身上現金：🪙 ${state.coins}）`}
         onClose={onClose}
       />
-      <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-cyan-50/40 space-y-3">
+      <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-cyan-50/40 space-y-4">
         <p className="text-xs sm:text-sm font-bold text-slate-600 bg-white border border-cyan-200 rounded-xl p-3">
-          不同載具的速度與轉彎靈活度各有特色！用城市金幣解鎖超帥新載具，並可隨時召喚到身邊上車駕駛！
+          買下附設私人停車場的房子後，把愛車開進自家車格並下車即可永久保存！海上的快艇、漁船與觀光船則停泊在東邊「海濱木造碼頭」供免費登船駕駛。
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {VEHICLE_CATALOG.map((v) => {
+          {landVehicles.map((v) => {
             const owned = state.unlockedVehicles.includes(v.id) || v.price === 0;
             const speedPct = Math.round((v.maxSpeed / 480) * 100);
             const turnPct = Math.round((v.turnRate / 10) * 100);
@@ -100,6 +103,20 @@ export function VehicleShopModal({
               </button>
             );
           })}
+        </div>
+
+        <div className="bg-sky-50 border-2 border-sky-200 rounded-2xl p-3">
+          <div className="text-xs font-black text-sky-900 mb-2">⚓ 海濱碼頭停泊船隻一覽（步行至東側木造碼頭即可登船）</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {boats.map((b) => (
+              <div key={b.id} className="bg-white rounded-xl border border-sky-200 p-2.5 text-xs">
+                <div className="font-black text-slate-900">
+                  {b.icon} {b.name}
+                </div>
+                <div className="font-bold text-slate-500 mt-0.5">{b.desc}</div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </ModalFrame>

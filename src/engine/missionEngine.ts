@@ -10,34 +10,34 @@ import type {
   DistrictId,
   GradeLevel,
   MissionType,
+  QuizQuestion,
   ScatteredPart,
   TypoTarget,
 } from '../types/game';
-import { shuffle } from './quizEngine';
+import { QUIZ_BANKS, shuffle } from './quizEngine';
 
-// Safe, guaranteed-walkable sidewalk/plaza drop spots per district for scattered radical parts
 const DISTRICT_PART_SPOTS: Record<DistrictId, { x: number; y: number }[]> = {
   campus: [
     { x: 250, y: 430 },
     { x: 560, y: 455 },
     { x: 890, y: 450 },
-    { x: 1220, y: 425 },
-    { x: 520, y: 740 },
-    { x: 640, y: 825 },
+    { x: 1210, y: 425 },
+    { x: 280, y: 840 },
+    { x: 960, y: 865 },
   ],
   market: [
     { x: 1580, y: 435 },
     { x: 1900, y: 455 },
     { x: 2230, y: 445 },
     { x: 2550, y: 440 },
-    { x: 1560, y: 840 },
-    { x: 2210, y: 775 },
+    { x: 1620, y: 840 },
+    { x: 2220, y: 845 },
   ],
   park: [
     { x: 260, y: 1320 },
     { x: 580, y: 1200 },
     { x: 560, y: 1620 },
-    { x: 630, y: 1790 },
+    { x: 560, y: 1790 },
     { x: 940, y: 1765 },
     { x: 1240, y: 1620 },
   ],
@@ -45,9 +45,15 @@ const DISTRICT_PART_SPOTS: Record<DistrictId, { x: number; y: number }[]> = {
     { x: 1580, y: 1310 },
     { x: 1860, y: 1320 },
     { x: 2240, y: 1315 },
-    { x: 1865, y: 1680 },
-    { x: 2170, y: 1740 },
-    { x: 2540, y: 1690 },
+    { x: 1865, y: 1790 },
+    { x: 2240, y: 1790 },
+    { x: 2540, y: 1790 },
+  ],
+  ocean: [
+    { x: 2845, y: 475 },
+    { x: 2845, y: 1000 },
+    { x: 2845, y: 1550 },
+    { x: 2845, y: 720 },
   ],
 };
 
@@ -66,28 +72,39 @@ export function createSpatialMission(
   grade: GradeLevel,
   giverName: string,
   giverIcon: string,
-  isEmergencyPhone = false
+  isEmergencyPhone = false,
+  preferSeaDelivery = false
 ): ActiveMission {
   const uid = `m_${Date.now()}_${missionCounter++}`;
-  const bonusCoins = isEmergencyPhone ? 12 : 0;
+  const bonusCoins = isEmergencyPhone ? 14 : 0;
   const gradeBonus = grade === 'high' ? 10 : grade === 'mid' ? 5 : 0;
 
   if (type === 'delivery') {
-    const candidates = pickByGrade(DELIVERY_TEMPLATES, grade);
+    let candidates = pickByGrade(DELIVERY_TEMPLATES, grade);
+    if (preferSeaDelivery) {
+      const seaOnly = candidates.filter((t) => t.seaRoute);
+      if (seaOnly.length > 0) candidates = seaOnly;
+    }
     const tpl = shuffle(candidates)[0];
-    const timeLimit = grade === 'high' ? Math.max(70, tpl.timeSec - 15) : tpl.timeSec;
-    const prefix = isEmergencyPhone ? '☎️ 緊急電話快遞' : '📦 限時快遞任務';
+    const timeLimit = grade === 'high' ? Math.max(75, tpl.timeSec - 15) : tpl.timeSec;
+    const prefix = tpl.seaRoute
+      ? '🚤 海陸限時快遞'
+      : isEmergencyPhone
+        ? '☎️ 緊急電話快遞'
+        : '📦 海陸限時快遞';
     return {
       id: uid,
       type: 'delivery',
       grade,
       title: `${prefix}：送達「${tpl.targetName}」`,
-      brief: `請把「${tpl.item}」在限時內送到「${tpl.districtName}」的「${tpl.targetName}」！走路、開車或搭公車都可以喔！`,
-      speakBrief: `接到快遞任務！請把${tpl.item}，送到${tpl.districtName}嘅${tpl.targetName}！`,
+      brief: `請把「${tpl.item}」在限時內送到「${tpl.districtName}」的「${tpl.targetName}」！${
+        tpl.seaRoute ? '請步行至海濱木造碼頭登船航向離島！' : '走路、開車或搭公車都可以喔！'
+      }`,
+      speakBrief: `接到快遞任務！請把${tpl.item}，送到${tpl.targetName}！`,
       giverName,
       giverIcon,
-      rewardCoins: 28 + bonusCoins + gradeBonus,
-      rewardStars: isEmergencyPhone ? 2 : 1,
+      rewardCoins: (tpl.seaRoute ? 38 : 28) + bonusCoins + gradeBonus,
+      rewardStars: tpl.seaRoute || isEmergencyPhone ? 2 : 1,
       timeLimitSec: timeLimit,
       timeLeftSec: timeLimit,
       targetBuildingId: tpl.targetBuildingId,
@@ -197,8 +214,20 @@ export function createSpatialMission(
 }
 
 /**
- * Returns the primary map coordinate for the dynamic directional arrow & Mini-Map beacon.
+ * Picks a zero-emoji Traditional Chinese challenge question tailored to grade level
+ * when a Police-uniformed player catches one of the 2 city robbers!
  */
+export function buildArrestQuestion(grade: GradeLevel): QuizQuestion {
+  const prefix = grade === 'low' ? 'p1_' : grade === 'mid' ? 'p2_' : 'p3_';
+  const keys = Object.keys(QUIZ_BANKS).filter((k) => k.startsWith(prefix));
+  const pool = keys.flatMap((k) => QUIZ_BANKS[k]);
+  const chosen = shuffle(pool)[0];
+  return {
+    ...chosen,
+    options: shuffle(chosen.options),
+  };
+}
+
 export function getMissionGuideTarget(
   mission: ActiveMission | null,
   playerX: number,
