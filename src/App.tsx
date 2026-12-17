@@ -189,6 +189,14 @@ export default function App() {
   const [toastText, setToastText] = useState<string | null>(null);
 
   // ===== STAGE 3: PEERJS 2-PLAYER MULTIPLAYER STATE =====
+  const initialInviteCode = useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('room') || '';
+    } catch {
+      return '';
+    }
+  }, []);
   const [mpMode, setMpMode] = useState<MultiplayerMode>('solo');
   const [peerStatus, setPeerStatus] = useState<PeerConnStatus>('idle');
   const [peerDetail, setPeerDetail] = useState<string>('');
@@ -2236,6 +2244,7 @@ export default function App() {
           peerStatus={peerStatus}
           peerDetail={peerDetail}
           roomCode={roomCode}
+          initialInviteCode={initialInviteCode}
           onSelectSolo={handleSelectSolo}
           onCreateHostRoom={handleCreateHostRoom}
           onJoinRoom={handleJoinRoom}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { PeerConnStatus } from '../engine/multiplayerEngine';
+import { normalizeRoomCode, type PeerConnStatus } from '../engine/multiplayerEngine';
 import type { GradeLevel, MultiplayerMode } from '../types/game';
 
 interface WelcomeModalProps {
@@ -7,6 +7,7 @@ interface WelcomeModalProps {
   peerStatus: PeerConnStatus;
   peerDetail: string;
   roomCode: string;
+  initialInviteCode?: string;
   onSelectSolo: () => void;
   onCreateHostRoom: () => void;
   onJoinRoom: (code: string) => void;
@@ -18,20 +19,44 @@ export function WelcomeModal({
   peerStatus,
   peerDetail,
   roomCode,
+  initialInviteCode = '',
   onSelectSolo,
   onCreateHostRoom,
   onJoinRoom,
   onStart,
 }: WelcomeModalProps) {
-  const [selectedTab, setSelectedTab] = useState<MultiplayerMode>(mpMode);
-  const [joinInput, setJoinInput] = useState('');
-  const [copied, setCopied] = useState(false);
+  const normalizedInvite = normalizeRoomCode(initialInviteCode);
+  const [selectedTab, setSelectedTab] = useState<MultiplayerMode>(
+    normalizedInvite.length >= 4 ? 'guest' : mpMode
+  );
+  const [joinInput, setJoinInput] = useState(normalizedInvite);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
-  const handleCopy = () => {
+  const handleCopyCode = () => {
     if (!roomCode) return;
     navigator.clipboard?.writeText(roomCode).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!roomCode) return;
+    const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomCode)}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleClickHostTab = () => {
+    const alreadyActiveHost =
+      selectedTab === 'host' &&
+      roomCode &&
+      (peerStatus === 'creating' || peerStatus === 'waiting' || peerStatus === 'connected');
+    setSelectedTab('host');
+    if (!alreadyActiveHost) {
+      onCreateHostRoom();
+    }
   };
 
   const canEnterGame =
@@ -59,7 +84,7 @@ export function WelcomeModal({
           {/* 3-Mode Multiplayer Selector */}
           <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-3.5 space-y-3">
             <div className="text-xs sm:text-sm font-black text-sky-950">
-              🌐 步驟一：選擇遊玩模式（支援免伺服器 PeerJS 雙人連線）
+              🌐 步驟一：選擇遊玩模式（支援免伺服器 PeerJS + TURN 中繼雙人連線）
             </div>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -80,10 +105,7 @@ export function WelcomeModal({
               <button
                 id="mode-btn-host"
                 type="button"
-                onClick={() => {
-                  setSelectedTab('host');
-                  onCreateHostRoom();
-                }}
+                onClick={handleClickHostTab}
                 className={`rounded-xl border-2 py-2.5 px-2 text-xs sm:text-sm font-black transition cursor-pointer ${
                   selectedTab === 'host'
                     ? 'bg-emerald-600 border-emerald-400 text-white shadow'
@@ -110,7 +132,7 @@ export function WelcomeModal({
               <div className="bg-white border-2 border-emerald-300 rounded-xl p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-[11px] font-bold text-slate-500">請把房號告訴另一台電腦的夥伴：</div>
+                    <div className="text-[11px] font-bold text-slate-500">請把房號或邀請連結傳給夥伴：</div>
                     <div
                       id="host-room-code"
                       className="text-2xl font-black tracking-widest text-emerald-700"
@@ -118,15 +140,25 @@ export function WelcomeModal({
                       {roomCode || '產生中...'}
                     </div>
                   </div>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
+                      id="host-copy-code-btn"
                       type="button"
-                      onClick={handleCopy}
+                      onClick={handleCopyCode}
                       className="rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-black px-3 py-1.5 text-xs cursor-pointer"
                     >
-                      {copied ? '✅ 已複製' : '📋 複製房號'}
+                      {copiedCode ? '✅ 已複製房號' : '📋 複製房號'}
                     </button>
                     <button
+                      id="host-copy-link-btn"
+                      type="button"
+                      onClick={handleCopyInviteLink}
+                      className="rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 font-black px-3 py-1.5 text-xs cursor-pointer"
+                    >
+                      {copiedLink ? '✅ 已複製連結' : '🔗 複製邀請連結'}
+                    </button>
+                    <button
+                      id="host-regen-btn"
                       type="button"
                       onClick={onCreateHostRoom}
                       className="rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black px-3 py-1.5 text-xs cursor-pointer"
@@ -152,21 +184,28 @@ export function WelcomeModal({
                     type="text"
                     maxLength={6}
                     value={joinInput}
-                    onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                    onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && peerStatus !== 'connecting') {
+                        onJoinRoom(joinInput);
+                      }
+                    }}
                     placeholder="輸入 4～6 碼房號 (例: HK842)"
                     className="flex-1 rounded-xl border-2 border-violet-300 px-3 py-2 text-sm font-black tracking-widest uppercase text-slate-900 focus:border-violet-600 focus:outline-none"
                   />
                   <button
                     id="guest-connect-btn"
                     type="button"
+                    disabled={peerStatus === 'connecting'}
                     onClick={() => onJoinRoom(joinInput)}
-                    className="btn-3d bg-violet-600 hover:bg-violet-500 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm cursor-pointer"
+                    className="btn-3d bg-violet-600 hover:bg-violet-500 disabled:bg-violet-300 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm cursor-pointer disabled:cursor-wait"
                   >
                     {peerStatus === 'connecting' ? '連線中...' : '連線加入'}
                   </button>
                 </div>
                 {peerDetail && (
                   <div
+                    id="guest-conn-status"
                     className={`text-xs font-black ${
                       peerStatus === 'connected'
                         ? 'text-emerald-700'
@@ -176,6 +215,11 @@ export function WelcomeModal({
                     }`}
                   >
                     狀態：{peerDetail}
+                  </div>
+                )}
+                {peerStatus === 'error' && (
+                  <div className="text-[11px] font-bold text-slate-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    💡 小提示：已內建跨網路 TURN 中繼重試；若仍無法連上，請確認房主頁面未休眠或重新按下「🔄 重建」取得新房號後再試。
                   </div>
                 )}
               </div>
