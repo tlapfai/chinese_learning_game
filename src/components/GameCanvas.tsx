@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { getDistrictAt, WORLD_H, WORLD_W } from '../data/cityMap';
+import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
 import { unlockAudioForMobile } from '../engine/audioEngine';
 import {
@@ -12,19 +13,28 @@ import {
   moveWithWallSlide,
   updateAmbientTraffic,
   updateAutoRide,
+  updateFlightAnim,
+  updateInspector,
   updatePedestrians,
   updateRobbers,
+  updateStreetRace,
+  updateVehicleJumpAndRamps,
 } from '../engine/openWorldEngine';
 import { drawOpenWorld, drawOpenWorldMiniMap } from '../engine/openWorldRenderer';
 import type {
   ActiveMission,
+  ActiveSideJob,
   AutoRideState,
   DistrictId,
+  FlightAnimState,
   GameState,
+  InspectorEntity,
   JailedRobberStatus,
+  LostItemState,
   NearbyPrompt,
   PlayerState,
   RobberEntity,
+  StreetRaceState,
   WorldVehicle,
 } from '../types/game';
 import type { DpadState } from './HUD';
@@ -37,29 +47,51 @@ interface GameCanvasProps {
   missionRef: MutableRefObject<ActiveMission | null>;
   autoRideRef: MutableRefObject<AutoRideState>;
   ringingPhoneRef: MutableRefObject<string | null>;
+  activeSideJobRef: MutableRefObject<ActiveSideJob | null>;
+  inspectorRef: MutableRefObject<InspectorEntity>;
+  streetRaceRef: MutableRefObject<StreetRaceState>;
+  lostItemRef: MutableRefObject<LostItemState>;
+  raceInvitePosRef: MutableRefObject<{ x: number; y: number } | null>;
+  flightAnimRef: MutableRefObject<FlightAnimState>;
   paused: boolean;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
   onDistrictChange: (d: DistrictId) => void;
   onNearbyChange: (prompt: NearbyPrompt | null) => void;
   onStaminaChange: (stamina: number) => void;
+  onVehicleStatsChange: (fuel: number | null, hp: number | null) => void;
   onPrisonStatusChange: (jailed: JailedRobberStatus[]) => void;
   onAutoCollectPart: (partId: string) => void;
+  onGoldenRadicalCollect: (radicalId: string) => void;
   onRobberHit: (robber: RobberEntity) => void;
   onPoliceCatchRobber: (robber: RobberEntity) => void;
   onRobberReleased: (robber: RobberEntity) => void;
+  onRecklessBump: () => void;
+  onInspectorCatch: () => void;
+  onInspectorEvaded: () => void;
+  onStuntLaunch: (rampName: string) => void;
+  onStuntWordHit: (rampName: string, isCorrect: boolean, word: string) => void;
+  onRaceGateResult: (correct: boolean, word: string) => void;
+  onRaceFinish: (won: boolean) => void;
+  onRaceTimerTick: (sec: number) => void;
+  onLostItemTimerTick: (sec: number) => void;
+  onLostItemTimeout: () => void;
+  onFlightArrive: () => void;
   onAutoRideArrive: () => void;
   onDeliveryTimerTick: (newTimeLeft: number) => void;
   onDeliveryTimeout: () => void;
   onSafetyTip: (msg: string) => void;
   onSpaceAction: () => void;
   onToggleArrowKey: () => void;
+  onHonkKey: () => void;
+  onSideJobKey: () => void;
+  onRadioCycleKey: () => void;
 }
 
 const SAFETY_TIPS = [
   '🚦 交通安全小提醒：車子要開在馬路上，不要開上人行道喔！',
   '🐢 慢慢開！禮讓路邊的行人最棒了！',
-  '🛑 小心障礙物！保護建築物和行車安全喔！',
+  '🛑 小心障礙物！連續擦撞會引起禮貌督察注意喔！',
 ];
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -75,23 +107,45 @@ export function GameCanvas({
   missionRef,
   autoRideRef,
   ringingPhoneRef,
+  activeSideJobRef,
+  inspectorRef,
+  streetRaceRef,
+  lostItemRef,
+  raceInvitePosRef,
+  flightAnimRef,
   paused,
   miniMapCanvasRef,
   dpadRef,
   onDistrictChange,
   onNearbyChange,
   onStaminaChange,
+  onVehicleStatsChange,
   onPrisonStatusChange,
   onAutoCollectPart,
+  onGoldenRadicalCollect,
   onRobberHit,
   onPoliceCatchRobber,
   onRobberReleased,
+  onRecklessBump,
+  onInspectorCatch,
+  onInspectorEvaded,
+  onStuntLaunch,
+  onStuntWordHit,
+  onRaceGateResult,
+  onRaceFinish,
+  onRaceTimerTick,
+  onLostItemTimerTick,
+  onLostItemTimeout,
+  onFlightArrive,
   onAutoRideArrive,
   onDeliveryTimerTick,
   onDeliveryTimeout,
   onSafetyTip,
   onSpaceAction,
   onToggleArrowKey,
+  onHonkKey,
+  onSideJobKey,
+  onRadioCycleKey,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
@@ -101,17 +155,18 @@ export function GameCanvas({
   const keysRef = useRef<Record<string, boolean>>({});
   const trafficRef = useRef(createAmbientTraffic());
   const pedestriansRef = useRef(createPedestrians());
+  const rampCooldownRef = useRef<Record<string, number>>({});
 
   const lastDistrictRef = useRef<DistrictId>('campus');
   const lastPromptKeyRef = useRef('');
   const timerUiAccumRef = useRef(0);
   const staminaAccumRef = useRef(0);
+  const vehStatAccumRef = useRef(0);
   const prisonUiAccumRef = useRef(0);
   const lastPrisonKeyRef = useRef('');
   const liveStaminaRef = useRef(stateRef.current.stamina);
   const hungryWarnedRef = useRef(false);
 
-  // Sync live stamina when meals/rest update state.stamina externally
   useEffect(() => {
     liveStaminaRef.current = stateRef.current.stamina;
   });
@@ -120,6 +175,12 @@ export function GameCanvas({
   spaceActionRef.current = onSpaceAction;
   const toggleArrowRef = useRef(onToggleArrowKey);
   toggleArrowRef.current = onToggleArrowKey;
+  const honkRef = useRef(onHonkKey);
+  honkRef.current = onHonkKey;
+  const sideJobKeyRef = useRef(onSideJobKey);
+  sideJobKeyRef.current = onSideJobKey;
+  const radioCycleRef = useRef(onRadioCycleKey);
+  radioCycleRef.current = onRadioCycleKey;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -134,6 +195,18 @@ export function GameCanvas({
       }
       if (k === 'm' && !pausedRef.current) {
         toggleArrowRef.current();
+        return;
+      }
+      if (k === 'h' && !pausedRef.current) {
+        honkRef.current();
+        return;
+      }
+      if (k === 'j' && !pausedRef.current) {
+        sideJobKeyRef.current();
+        return;
+      }
+      if (k === 'r' && !pausedRef.current) {
+        radioCycleRef.current();
         return;
       }
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
@@ -179,6 +252,11 @@ export function GameCanvas({
       const robbers = robbersRef.current;
       const mission = missionRef.current;
       const autoRide = autoRideRef.current;
+      const flight = flightAnimRef.current;
+      const sideJob = activeSideJobRef.current;
+      const inspector = inspectorRef.current;
+      const race = streetRaceRef.current;
+      const lostItem = lostItemRef.current;
       const vw = canvas.clientWidth || window.innerWidth;
       const vh = canvas.clientHeight || window.innerHeight;
 
@@ -188,7 +266,15 @@ export function GameCanvas({
         player.robberImmunitySec = Math.max(0, player.robberImmunitySec - dt);
         player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
 
-        if (autoRide.active) {
+        if (flight.active) {
+          // ===== ANIMATED AIRPLANE FLIGHT =====
+          updateFlightAnim(flight, dt, onFlightArrive);
+          const p = flight.progress;
+          player.x = flight.startX + (flight.endX - flight.startX) * p;
+          player.y = flight.startY + (flight.endY - flight.startY) * p;
+          player.targetX = null;
+          player.targetY = null;
+        } else if (autoRide.active) {
           updateAutoRide(autoRide, dt, onAutoRideArrive);
           player.x = autoRide.x;
           player.y = autoRide.y;
@@ -249,10 +335,20 @@ export function GameCanvas({
             player.y = activeVeh.y;
             player.angle = activeVeh.angle;
           } else if (activeVeh) {
-            // ===== LAND DRIVING MODE =====
+            // ===== LAND DRIVING MODE (Fuel, HP, Turbo, Race Boost, Stunt Ramps!) =====
             const spec = getVehicleSpec(activeVeh.typeId);
+            const custom = activeVeh.custom ?? st.vehicleCustoms[activeVeh.typeId];
             const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y);
-            const maxSpd = onRoad ? spec.maxSpeed : spec.maxSpeed * 0.56;
+            const turboMult = custom && custom.speedLevel >= 1 ? 1.18 : 1;
+            const raceBoostMult = race.active && race.boostSec > 0 ? 1.25 : 1;
+            const lowFuelMult = activeVeh.typeId !== 'bike' && activeVeh.fuel <= 1 ? 0.45 : 1;
+            const lowHpMult = activeVeh.hp <= 15 ? 0.65 : 1;
+            const maxSpd =
+              (onRoad ? spec.maxSpeed : spec.maxSpeed * 0.58) *
+              turboMult *
+              raceBoostMult *
+              lowFuelMult *
+              lowHpMult;
 
             let moveX = ix;
             let moveY = iy;
@@ -274,7 +370,10 @@ export function GameCanvas({
             if (moveX !== 0 || moveY !== 0) {
               const targetAngle = Math.atan2(moveY, moveX);
               activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
-              activeVeh.speed = Math.min(maxSpd, activeVeh.speed + 520 * dt);
+              activeVeh.speed = Math.min(maxSpd, activeVeh.speed + 540 * dt);
+              if (activeVeh.typeId !== 'bike') {
+                activeVeh.fuel = Math.max(0, activeVeh.fuel - 0.85 * dt);
+              }
             } else {
               activeVeh.speed = Math.max(0, activeVeh.speed - 650 * dt);
             }
@@ -286,14 +385,38 @@ export function GameCanvas({
               activeVeh.x = res.x;
               activeVeh.y = res.y;
 
-              if (
-                (res.hitWall || (!onRoad && activeVeh.speed > 135 && spec.id !== 'bike')) &&
-                player.safetyTipCooldown <= 0
-              ) {
+              if (res.hitWall) {
+                activeVeh.speed *= 0.38;
+                activeVeh.hp = Math.max(10, activeVeh.hp - 5);
+                if (player.safetyTipCooldown <= 0) {
+                  player.safetyTipCooldown = 3.2;
+                  player.recklessCount += 1;
+                  if (player.recklessCount >= 3) {
+                    player.recklessCount = 0;
+                    onRecklessBump();
+                  } else {
+                    onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
+                  }
+                }
+              } else if (!onRoad && activeVeh.speed > 140 && spec.id !== 'bike' && player.safetyTipCooldown <= 0) {
                 player.safetyTipCooldown = 5.5;
-                if (res.hitWall) activeVeh.speed *= 0.35;
-                onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
+                onSafetyTip(SAFETY_TIPS[0]);
               }
+            }
+
+            // Stunt Ramp Launch & Floating Sky Word Sign Check!
+            updateVehicleJumpAndRamps(
+              activeVeh,
+              dt,
+              rampCooldownRef.current,
+              onStuntLaunch,
+              onStuntWordHit
+            );
+
+            vehStatAccumRef.current += dt;
+            if (vehStatAccumRef.current >= 0.5) {
+              vehStatAccumRef.current = 0;
+              onVehicleStatsChange(activeVeh.fuel, activeVeh.hp);
             }
 
             player.x = activeVeh.x;
@@ -353,11 +476,10 @@ export function GameCanvas({
 
             player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
 
-            // Walking stamina drain (replenishable at restaurants or free at owned home!)
             if (moving) {
-              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.9 * dt);
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.85 * dt);
             } else {
-              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.1 * dt);
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.08 * dt);
             }
             staminaAccumRef.current += dt;
             if (staminaAccumRef.current >= 0.6) {
@@ -365,13 +487,13 @@ export function GameCanvas({
               onStaminaChange(liveStaminaRef.current);
               if (liveStaminaRef.current < 25 && !hungryWarnedRef.current) {
                 hungryWarnedRef.current = true;
-                onSafetyTip('🍙 體力低於 25% 囉！快去茶餐廳、麵包店買食物，或回家免費休息！');
+                onSafetyTip('🍙 體力低於 25% 囉！快去聖安娜、茶餐廳補充體力，或回家免費休息！');
               } else if (liveStaminaRef.current >= 35) {
                 hungryWarnedRef.current = false;
               }
             }
 
-            // Auto-collect scattered radical parts
+            // Auto-collect mission radical parts
             if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
               for (const part of mission.scatteredParts) {
                 if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 30) {
@@ -382,7 +504,16 @@ export function GameCanvas({
             }
           }
 
-          // Pedestrians + Exactly 2 Robbers (with 2-minute Prison Countdown & Police Pursuit!)
+          // Auto-collect any of the 20 glowing Golden Radicals (walking or driving!)
+          for (const gr of GOLDEN_RADICALS) {
+            if (st.collectedRadicalIds.includes(gr.id)) continue;
+            if (Math.hypot(player.x - gr.x, player.y - gr.y) <= 34) {
+              onGoldenRadicalCollect(gr.id);
+              break;
+            }
+          }
+
+          // Pedestrians + Exactly 2 Robbers + Polite Inspector
           updatePedestrians(pedestriansRef.current, dt, player, activeVeh);
           updateRobbers(
             robbers,
@@ -393,6 +524,39 @@ export function GameCanvas({
             onPoliceCatchRobber,
             onRobberReleased
           );
+          updateInspector(
+            inspector,
+            dt,
+            st.whistleStars,
+            player,
+            onInspectorCatch,
+            onInspectorEvaded
+          );
+
+          // Street Race Checkpoint Updates
+          if (race.active) {
+            updateStreetRace(
+              race,
+              dt,
+              player.x,
+              player.y,
+              (correct, word) => {
+                if (!correct && activeVeh) activeVeh.speed *= 0.45;
+                onRaceGateResult(correct, word);
+              },
+              onRaceFinish
+            );
+          }
+
+          // Lost Item Escort Timer
+          if (lostItem.active && lostItem.pickedUp) {
+            lostItem.timeLeftSec = Math.max(0, lostItem.timeLeftSec - dt);
+            if (lostItem.timeLeftSec <= 0) {
+              lostItem.active = false;
+              lostItem.pickedUp = false;
+              onLostItemTimeout();
+            }
+          }
 
           // Push jailed robber 2-minute countdown to HUD every 0.5s
           prisonUiAccumRef.current += dt;
@@ -406,6 +570,8 @@ export function GameCanvas({
               lastPrisonKeyRef.current = key;
               onPrisonStatusChange(jailed);
             }
+            if (race.active) onRaceTimerTick(race.timeLeftSec);
+            if (lostItem.active && lostItem.pickedUp) onLostItemTimerTick(lostItem.timeLeftSec);
           }
 
           // Delivery Mission Countdown Timer
@@ -429,7 +595,12 @@ export function GameCanvas({
             mission,
             ringingPhoneRef.current,
             st.career === 'police',
-            st.ownedHouses
+            st.ownedHouses,
+            st.ownedShops,
+            st.cleanedGraffitiIds,
+            sideJob,
+            lostItem,
+            raceInvitePosRef.current
           );
           const promptKey = prompt ? `${prompt.kind}:${prompt.targetId}:${prompt.label}` : '';
           if (promptKey !== lastPromptKeyRef.current) {
@@ -451,7 +622,7 @@ export function GameCanvas({
         onDistrictChange(curDist);
       }
 
-      // Render 5-Zone Sea & Land Open World
+      // Render 5-Zone Hong Kong & Tsing Yi Open World
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -471,6 +642,14 @@ export function GameCanvas({
           mission,
           autoRide,
           ringingPhoneRef.current,
+          {
+            activeSideJob: sideJob,
+            inspector,
+            streetRace: race,
+            lostItem,
+            raceInvitePos: raceInvitePosRef.current,
+            flightAnim: flight,
+          },
           nowMs
         );
         ctx.restore();
@@ -484,6 +663,7 @@ export function GameCanvas({
           player,
           mission,
           ringingPhoneRef.current,
+          sideJob,
           nowMs
         );
       }
@@ -504,16 +684,35 @@ export function GameCanvas({
     missionRef,
     autoRideRef,
     ringingPhoneRef,
+    activeSideJobRef,
+    inspectorRef,
+    streetRaceRef,
+    lostItemRef,
+    raceInvitePosRef,
+    flightAnimRef,
     miniMapCanvasRef,
     dpadRef,
     onDistrictChange,
     onNearbyChange,
     onStaminaChange,
+    onVehicleStatsChange,
     onPrisonStatusChange,
     onAutoCollectPart,
+    onGoldenRadicalCollect,
     onRobberHit,
     onPoliceCatchRobber,
     onRobberReleased,
+    onRecklessBump,
+    onInspectorCatch,
+    onInspectorEvaded,
+    onStuntLaunch,
+    onStuntWordHit,
+    onRaceGateResult,
+    onRaceFinish,
+    onRaceTimerTick,
+    onLostItemTimerTick,
+    onLostItemTimeout,
+    onFlightArrive,
     onAutoRideArrive,
     onDeliveryTimerTick,
     onDeliveryTimeout,
@@ -522,7 +721,7 @@ export function GameCanvas({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudioForMobile();
-    if (pausedRef.current || autoRideRef.current.active) return;
+    if (pausedRef.current || autoRideRef.current.active || flightAnimRef.current.active) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();

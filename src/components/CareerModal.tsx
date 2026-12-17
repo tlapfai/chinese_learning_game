@@ -71,7 +71,7 @@ export function CareerModal({
           {CAREERS.map((c) => {
             const unlocked =
               state.unlockAllCareers ||
-              (c.id === 'police' && state.policeUniformOwned) ||
+              state.ownedUniforms.includes(c.id) ||
               state.totalClears >= c.reqClears;
             const isActive = state.career === c.id;
             return (

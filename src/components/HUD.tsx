@@ -1,14 +1,18 @@
 import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
+import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { formatCountdown } from '../engine/openWorldRenderer';
 import type {
   ActiveMission,
+  ActiveSideJob,
   AutoRideState,
   DistrictId,
   GameState,
   JailedRobberStatus,
+  LostItemState,
   NearbyPrompt,
+  StreetRaceState,
 } from '../types/game';
 
 export interface DpadState {
@@ -22,9 +26,15 @@ interface HUDProps {
   state: GameState;
   currentDistrict: DistrictId;
   activeMission: ActiveMission | null;
+  activeSideJob: ActiveSideJob | null;
+  streetRace: StreetRaceState;
+  lostItem: LostItemState;
   nearbyPrompt: NearbyPrompt | null;
   drivingLabel: string | null;
   drivingCategory: 'land' | 'boat' | null;
+  drivingFuel: number | null;
+  drivingHp: number | null;
+  drivingCanSideJob: boolean;
   jailedRobbers: JailedRobberStatus[];
   autoRide: AutoRideState;
   reviewCount: number;
@@ -32,6 +42,10 @@ interface HUDProps {
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
   onActionPress: () => void;
+  onStartSideJob: () => void;
+  onHonkHorn: () => void;
+  onUseHourglass: () => void;
+  onOpenInspectorQuiz: () => void;
   onReplayMissionVoice: () => void;
   onCancelMission: () => void;
   onToggleArrow: () => void;
@@ -55,9 +69,15 @@ export function HUD({
   state,
   currentDistrict,
   activeMission,
+  activeSideJob,
+  streetRace,
+  lostItem,
   nearbyPrompt,
   drivingLabel,
   drivingCategory,
+  drivingFuel,
+  drivingHp,
+  drivingCanSideJob,
   jailedRobbers,
   autoRide,
   reviewCount,
@@ -65,6 +85,10 @@ export function HUD({
   miniMapCanvasRef,
   dpadRef,
   onActionPress,
+  onStartSideJob,
+  onHonkHorn,
+  onUseHourglass,
+  onOpenInspectorQuiz,
   onReplayMissionVoice,
   onCancelMission,
   onToggleArrow,
@@ -83,7 +107,11 @@ export function HUD({
   const district = DISTRICTS[currentDistrict];
   const staminaPct = Math.round(Math.max(0, Math.min(100, state.stamina)));
   const staminaBarColor =
-    staminaPct >= 55 ? 'bg-emerald-500' : staminaPct >= 25 ? 'bg-amber-500' : 'bg-red-500 animate-pulse';
+    staminaPct >= 55
+      ? 'bg-emerald-500'
+      : staminaPct >= 25
+        ? 'bg-amber-500'
+        : 'bg-red-500 animate-pulse';
 
   const setDir = (dir: keyof DpadState, pressed: boolean) => {
     dpadRef.current[dir] = pressed;
@@ -94,7 +122,8 @@ export function HUD({
     missionProgressText = `⏱️ 剩餘 ${Math.ceil(activeMission.timeLeftSec)} 秒`;
   } else if (activeMission?.type === 'radical_hunt' && activeMission.scatteredParts) {
     const got = activeMission.scatteredParts.filter((p) => p.isTarget && p.collected).length;
-    missionProgressText = got >= 2 ? '✅ 零件齊全！請帶回指定建築拼裝' : `🧩 已收集正確部首 ${got} / 2`;
+    missionProgressText =
+      got >= 2 ? '✅ 零件齊全！請帶回指定建築拼裝' : `🧩 已收集正確部首 ${got} / 2`;
   } else if (activeMission?.type === 'typo_patrol' && activeMission.typoTargets) {
     const fixed = activeMission.typoTargets.filter((t) => t.fixed).length;
     missionProgressText = `🔍 已修復招牌 ${fixed} / ${activeMission.typoTargets.length}`;
@@ -150,7 +179,7 @@ export function HUD({
           {/* Carried Cash */}
           <div
             className="flex items-center gap-1 bg-orange-100 border border-orange-400 rounded-xl px-2 py-1"
-            title="身上現金（帶在身上有被劫匪搶走的風險）"
+            title="身上現金（請存入香港銀行或 ATM 防條紋衣神秘人！）"
           >
             <span className="text-sm">🪙</span>
             <span id="hudCoins" className="font-black text-orange-800 text-sm">
@@ -158,13 +187,13 @@ export function HUD({
             </span>
           </div>
 
-          {/* Safe Bank Balance (Display-only: must physically visit Bank HQ or ATM!) */}
+          {/* Safe Bank Balance (Display-only: must physically visit 香港銀行 or ATM!) */}
           <button
             id="hud-bank-info"
             type="button"
             onClick={onBankHint}
             className="flex items-center gap-1 bg-emerald-100 border border-emerald-400 rounded-xl px-2 py-1 cursor-pointer"
-            title="銀行安全存款（請前往銀行總行或街口 ATM 辦理存提款）"
+            title="香港銀行安全存款（請親自前往香港銀行或街口 ATM 辦理存提款）"
           >
             <span className="text-sm">🏦</span>
             <span id="hudBank" className="font-black text-emerald-800 text-sm">
@@ -175,10 +204,10 @@ export function HUD({
           {/* Stamina Bar */}
           <div
             className="flex items-center gap-1.5 bg-lime-100 border border-lime-500 rounded-xl px-2 py-1"
-            title="體力／飽食度（步行會慢慢消耗，可到餐廳買食物或回家免費休息）"
+            title="體力／飽食度"
           >
             <span className="text-xs">🍙</span>
-            <div className="w-11 h-2.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
+            <div className="w-10 h-2.5 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
               <div
                 className={`h-full transition-all duration-300 ${staminaBarColor}`}
                 style={{ width: `${staminaPct}%` }}
@@ -189,32 +218,50 @@ export function HUD({
             </span>
           </div>
 
-          {/* Active Driving / Sailing Status */}
-          {drivingLabel && (
-            <div className="bg-sky-600 text-white text-[11px] font-black px-2.5 py-1 rounded-xl">
-              {drivingCategory === 'boat' ? '🚤 航行中：' : '🚗 駕駛中：'}
-              {drivingLabel}
-            </div>
-          )}
+          {/* Golden Radicals Counter */}
+          <div
+            className="flex items-center gap-1 bg-amber-100 border border-amber-400 rounded-xl px-2 py-1 text-[11px] font-black text-amber-900"
+            title="已收集的黃金部首（每集滿 5 個自動解鎖大獎！）"
+          >
+            <span>✨</span>
+            <span>
+              {state.collectedRadicalIds.length}/{GOLDEN_RADICALS.length}
+            </span>
+          </div>
 
-          {/* Live 2-Minute Prison Countdown Status (when robbers are jailed!) */}
+          {/* Live 2-Minute Prison Countdown Status */}
           {jailedRobbers.length > 0 && (
             <div
               id="hud-prison-status"
               className="bg-blue-900 text-yellow-200 border border-blue-400 text-[11px] font-black px-2.5 py-1 rounded-xl flex items-center gap-1.5"
             >
-              <span>🚔 監獄倒數：</span>
+              <span>🚔 監獄：</span>
               {jailedRobbers.map((jr) => (
                 <span key={jr.id} className="bg-blue-800 px-1.5 py-0.5 rounded-md">
-                  {jr.name.replace('劫匪・', '')} {formatCountdown(jr.jailedSec)}
+                  {jr.name.replace('條紋衣・', '')} {formatCountdown(jr.jailedSec)}
                 </span>
               ))}
             </div>
           )}
         </div>
 
-        {/* Right Quick Action Bar */}
+        {/* Right Quick Action Bar + Polite Inspector Whistle Stars */}
         <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end">
+          {state.whistleStars > 0 && (
+            <button
+              id="hud-whistle-stars"
+              type="button"
+              onClick={onOpenInspectorQuiz}
+              className="btn-3d bg-rose-600 hover:bg-rose-500 text-white font-black rounded-2xl px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-2 border-yellow-300 animate-pulse cursor-pointer"
+              title="點擊主動停車接受禮貌督察 3 題小測驗，免罰單消星！"
+            >
+              <span>{'🔔'.repeat(state.whistleStars)}</span>
+              <span className="bg-yellow-300 text-rose-950 px-1.5 py-0.5 rounded-lg text-[10px]">
+                停車測驗消星
+              </span>
+            </button>
+          )}
+
           <button
             id="hud-arrow-toggle"
             type="button"
@@ -309,49 +356,88 @@ export function HUD({
         </div>
       </header>
 
-      {/* Active Mission Card */}
-      {activeMission && (
-        <div
-          id="activeMissionCard"
-          className="fixed top-16 sm:top-18 left-2.5 z-20 max-w-md bg-slate-900/92 text-white border-2 border-amber-400 rounded-2xl p-3 shadow-2xl backdrop-blur"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="font-black text-xs sm:text-sm text-amber-300 leading-snug">
-              {activeMission.title}
+      {/* Left Stack: Active Mission / Side-Job / Street Race / Lost Item Cards */}
+      <div className="pointer-events-none fixed top-28 sm:top-24 left-2.5 z-20 flex flex-col gap-2 max-w-sm">
+        {activeMission && (
+          <div
+            id="activeMissionCard"
+            className="pointer-events-auto bg-slate-900/92 text-white border-2 border-amber-400 rounded-2xl p-3 shadow-2xl backdrop-blur"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-black text-xs sm:text-sm text-amber-300 leading-snug">
+                {activeMission.title}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onReplayMissionVoice}
+                  className="bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-black px-2 py-0.5 rounded-lg cursor-pointer"
+                >
+                  🔊 重聽
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelMission}
+                  className="bg-slate-700 hover:bg-slate-600 text-slate-200 text-[10px] font-black px-2 py-0.5 rounded-lg cursor-pointer"
+                  title="放棄目前任務"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={onReplayMissionVoice}
-                className="bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-black px-2 py-0.5 rounded-lg cursor-pointer"
-              >
-                🔊 重聽
-              </button>
-              <button
-                type="button"
-                onClick={onCancelMission}
-                className="bg-slate-700 hover:bg-slate-600 text-slate-200 text-[10px] font-black px-2 py-0.5 rounded-lg cursor-pointer"
-                title="放棄目前任務"
-              >
-                ✕
-              </button>
+            <p className="text-[11px] sm:text-xs font-bold text-slate-100 mt-1 leading-relaxed">
+              {activeMission.brief}
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {missionProgressText && (
+                <span className="bg-amber-400/20 border border-amber-400/60 text-amber-200 text-[11px] font-black px-2.5 py-0.5 rounded-lg">
+                  {missionProgressText}
+                </span>
+              )}
+              {activeMission.timeLeftSec !== undefined && (state.inventory.hourglass ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={onUseHourglass}
+                  className="bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-lg hover:bg-amber-300 cursor-pointer"
+                >
+                  ⏳ 用沙漏 +30秒 ({state.inventory.hourglass})
+                </button>
+              )}
             </div>
           </div>
-          <p className="text-[11px] sm:text-xs font-bold text-slate-100 mt-1 leading-relaxed">
-            {activeMission.brief}
-          </p>
-          {missionProgressText && (
-            <div className="mt-1.5 inline-block bg-amber-400/20 border border-amber-400/60 text-amber-200 text-[11px] font-black px-2.5 py-0.5 rounded-lg">
-              {missionProgressText}
+        )}
+
+        {activeSideJob && (
+          <div className="pointer-events-auto bg-rose-950/92 text-white border-2 border-rose-400 rounded-2xl px-3 py-2 shadow-xl text-xs font-bold">
+            <div className="font-black text-rose-200">
+              {activeSideJob.kind === 'fire' && `🚒 消防車滅火副業（連勝 ${activeSideJob.streak}）`}
+              {activeSideJob.kind === 'ambulance' && `🚑 救護車急救副業（連勝 ${activeSideJob.streak}）`}
+              {activeSideJob.kind === 'icecream' && `🍦 冰淇淋車餐車副業（連勝 ${activeSideJob.streak}）`}
             </div>
-          )}
-        </div>
-      )}
+            <div className="mt-0.5 text-[11px] text-rose-50">{activeSideJob.prompt}</div>
+          </div>
+        )}
+
+        {streetRace.active && (
+          <div className="pointer-events-auto bg-indigo-950/92 text-white border-2 border-cyan-400 rounded-2xl px-3 py-2 shadow-xl text-xs font-black">
+            🏁 街頭文字加速賽 · 檢查點 {streetRace.checkpointIdx + 1}/{streetRace.checkpoints.length} · ⏱️ {Math.ceil(streetRace.timeLeftSec)}秒
+            <div className="text-[11px] font-bold text-cyan-200">
+              撞向「正確繁體字」車道門可獲渦輪加速！
+            </div>
+          </div>
+        )}
+
+        {lostItem.active && lostItem.pickedUp && (
+          <div className="pointer-events-auto bg-emerald-950/92 text-white border-2 border-emerald-400 rounded-2xl px-3 py-2 shadow-xl text-xs font-black">
+            🎒 護送失物「{lostItem.itemName}」→ {lostItem.returnBuildingId === 'post_office' ? '郵局總站' : '市民警察局'}（⏱️ {Math.ceil(lostItem.timeLeftSec)}秒）
+          </div>
+        )}
+      </div>
 
       {/* Auto-Ride Public Transit Banner */}
       {autoRide.active && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 bg-amber-500 text-white border-2 border-white rounded-2xl px-5 py-2.5 shadow-2xl font-black text-sm animate-pulse">
-          {autoRide.mode === 'bus' ? '🚌 搭乘公車沿路前進中' : '🚕 搭乘計程車前進中'} → 目的地：{autoRide.destinationName}
+          {autoRide.mode === 'bus' ? '🚌 搭乘公車沿路前進中' : '🚕 搭乘的士前進中'} → 目的地：{autoRide.destinationName}
         </div>
       )}
 
@@ -376,14 +462,51 @@ export function HUD({
         )}
 
         <div className="bg-slate-900/85 text-slate-100 border border-slate-600 rounded-xl px-3.5 py-1 text-[11px] font-bold shadow-lg whitespace-nowrap">
-          ⬆️⬇️⬅️➡️ / WASD 移動・開車・開船 ｜ 空白鍵 對話・上下車・登船・ATM・抓捕劫匪 ｜ M 開關箭頭
+          ⬆️⬇️⬅️➡️ / WASD 移動 ｜ 空白鍵 互動・上下車・登船・ATM ｜ J 公務車副業 ｜ H 喇叭 ｜ R 電台換台
         </div>
       </div>
+
+      {/* Bottom-Left Compact Driving / Sailing Dashboard Pill (keeps top bar & radio bar unobstructed!) */}
+      {drivingLabel && (
+        <div
+          id="hud-driving-dock"
+          className="fixed bottom-3 left-3 z-20 flex items-center gap-1.5 bg-slate-900/92 text-white border-2 border-sky-400 rounded-2xl px-3 py-1.5 shadow-xl text-xs font-black"
+        >
+          <span>
+            {drivingCategory === 'boat' ? '🚤' : '🚗'} {drivingLabel}
+          </span>
+          {drivingCategory === 'land' && drivingFuel !== null && drivingHp !== null && (
+            <span className="bg-slate-800 border border-slate-600 px-1.5 py-0.5 rounded-lg text-[10px] text-sky-200">
+              ⛽{Math.round(drivingFuel)}% 🔧{Math.round(drivingHp)}%
+            </span>
+          )}
+          {drivingCategory === 'land' && (
+            <button
+              type="button"
+              onClick={onHonkHorn}
+              className="bg-amber-400 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] hover:bg-amber-300 cursor-pointer"
+              title="按喇叭 (H)"
+            >
+              📣 喇叭(H)
+            </button>
+          )}
+          {drivingCanSideJob && (
+            <button
+              type="button"
+              onClick={onStartSideJob}
+              className="bg-rose-500 text-white px-2 py-0.5 rounded-lg text-[10px] hover:bg-rose-400 cursor-pointer"
+              title="上車即開工公務副業 (J)"
+            >
+              ⚡ 副業(J)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Real-Time 5-Zone Sea & Land Mini-Map (ZERO ROBBERS SHOWN!) */}
       <div className="fixed bottom-3 right-3 z-20 bg-slate-900/92 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
         <div className="flex items-center justify-between gap-2 px-1 pb-1">
-          <span className="text-[10px] font-black text-amber-300">🗺️ 海陸城市小地圖</span>
+          <span className="text-[10px] font-black text-amber-300">🗺️ 香港與青衣島小地圖</span>
           <button
             type="button"
             onClick={() => setMiniMapCollapsed((v) => !v)}
@@ -394,16 +517,16 @@ export function HUD({
         </div>
         <canvas
           ref={miniMapCanvasRef}
-          width={214}
-          height={124}
+          width={220}
+          height={120}
           className={`rounded-xl block border border-slate-700 ${miniMapCollapsed ? 'hidden' : ''}`}
         />
         {!miniMapCollapsed && (
           <div className="flex items-center justify-center gap-2 text-[9px] font-bold text-slate-300 pt-1">
             <span>🔵我</span>
             <span>🟢ATM/銀行</span>
-            <span>🟡我的家</span>
-            <span>🔷警局</span>
+            <span>🟡住宅</span>
+            <span>✈️機場</span>
           </div>
         )}
       </div>
@@ -467,7 +590,7 @@ export function HUD({
 
       {/* Toast Notification Banner */}
       <div
-        className={`pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50 transition-all duration-300 ${
+        className={`pointer-events-none fixed top-28 left-1/2 -translate-x-1/2 z-50 transition-all duration-300 ${
           toastText ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
         }`}
       >

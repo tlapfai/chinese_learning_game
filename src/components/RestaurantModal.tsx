@@ -1,5 +1,5 @@
 import { playSFX, speakCantonese } from '../engine/audioEngine';
-import { canClaimFreeBiscuit } from '../engine/economyEngine';
+import { canClaimFreeBiscuit, getFactionDiscountMultiplier } from '../engine/economyEngine';
 import type { CityBuilding, GameState } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
@@ -23,6 +23,10 @@ export function RestaurantModal({
   const pct = Math.round(state.stamina);
   const needFree = canClaimFreeBiscuit(state);
   const chefExtra = state.career === 'chef' ? 15 : 0;
+  const isFlashSale = state.flashSaleBuildingId === building.id;
+  const factionMult = getFactionDiscountMultiplier(state.factionRep, building.factionId);
+  const totalMult = (isFlashSale ? 0.5 : 1) * factionMult;
+
   const barColor =
     pct >= 55 ? 'bg-emerald-500' : pct >= 25 ? 'bg-amber-500' : 'bg-red-500';
 
@@ -30,7 +34,7 @@ export function RestaurantModal({
     const ok = onEatFood(price, staminaGain);
     if (!ok) {
       playSFX('bonk', state.soundOn);
-      onToast(`🪙 現金唔夠！仲差 ${price - state.coins} 金幣（可以去銀行提款！）`);
+      onToast(`🪙 現金唔夠！仲差 ${price - state.coins} 金幣（可以去香港銀行或 ATM 提款！）`);
       return;
     }
     const nextPct = Math.min(100, Math.round(state.stamina + staminaGain + chefExtra));
@@ -54,6 +58,21 @@ export function RestaurantModal({
         onClose={onClose}
       />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-amber-50/40 space-y-4">
+        {(isFlashSale || factionMult < 1) && (
+          <div className="flex flex-wrap gap-2">
+            {isFlashSale && (
+              <span className="rounded-xl bg-rose-600 px-3 py-1 text-xs font-black text-white shadow">
+                📻 城市廣播快訊：本店現正全面半價！
+              </span>
+            )}
+            {factionMult < 1 && (
+              <span className="rounded-xl bg-amber-500 px-3 py-1 text-xs font-black text-white shadow">
+                🥐 美食聯盟聲望額外 {Math.round((1 - factionMult) * 100)}% 折扣！
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="bg-white border-2 border-amber-300 rounded-2xl p-3.5 flex items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold text-slate-500">
@@ -73,27 +92,33 @@ export function RestaurantModal({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {(building.menu || []).map((item) => (
-            <button
-              key={item.name}
-              type="button"
-              onClick={() => handleBuy(item.name, item.price, item.stamina)}
-              className="btn-3d bg-white hover:bg-orange-50 border-2 border-orange-300 rounded-2xl p-3.5 text-left flex flex-col justify-between cursor-pointer"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-black text-base text-slate-800">{item.name}</span>
-                  <span className="bg-orange-100 text-orange-800 font-black text-xs px-2.5 py-1 rounded-xl shrink-0">
-                    🪙 {item.price}
-                  </span>
+          {(building.menu || []).map((item) => {
+            const finalPrice = Math.max(2, Math.round(item.price * totalMult));
+            return (
+              <button
+                key={item.name}
+                type="button"
+                onClick={() => handleBuy(item.name, finalPrice, item.stamina)}
+                className="btn-3d bg-white hover:bg-orange-50 border-2 border-orange-300 rounded-2xl p-3.5 text-left flex flex-col justify-between cursor-pointer"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-base text-slate-800">{item.name}</span>
+                    <span className="bg-orange-100 text-orange-800 font-black text-xs px-2.5 py-1 rounded-xl shrink-0">
+                      {finalPrice < item.price && (
+                        <span className="line-through text-slate-400 mr-1">{item.price}</span>
+                      )}
+                      🪙 {finalPrice}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-500 mt-1">{item.desc}</div>
                 </div>
-                <div className="text-xs font-bold text-slate-500 mt-1">{item.desc}</div>
-              </div>
-              <div className="mt-2 text-xs font-black text-emerald-700">
-                恢復體力 +{Math.min(100, item.stamina + chefExtra)}%
-              </div>
-            </button>
-          ))}
+                <div className="mt-2 text-xs font-black text-emerald-700">
+                  恢復體力 +{Math.min(100, item.stamina + chefExtra)}%
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {needFree && (

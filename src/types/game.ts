@@ -9,6 +9,7 @@ export type CareerId =
   | 'chef'
   | 'driver'
   | 'firefighter'
+  | 'postman'
   | 'banker'
   | 'police'
   | 'librarian'
@@ -17,8 +18,11 @@ export type CareerId =
 export type WardrobeSlot = 'hat' | 'cape' | 'acc' | 'outfit';
 export type TransitMode = 'bus' | 'taxi';
 export type MissionType = 'delivery' | 'radical_hunt' | 'taxi_clue' | 'typo_patrol';
-
 export type VehicleCategory = 'land' | 'boat';
+export type FactionId = 'book_club' | 'food_guild' | 'ocean_guard';
+export type RadioChannelId = 'news' | 'riddle' | 'deals';
+export type StationeryItemId = 'magnifier' | 'hourglass' | 'skip_pass';
+export type HornSoundId = 'classic' | 'melody' | 'bell';
 
 export type VehicleTypeId =
   | 'bike'
@@ -26,6 +30,7 @@ export type VehicleTypeId =
   | 'delivery_van'
   | 'ice_cream'
   | 'patrol_car'
+  | 'ambulance'
   | 'school_bus'
   | 'taxi_cab'
   | 'ev_sport'
@@ -48,6 +53,13 @@ export interface VehicleCatalogItem {
   roofColor: string;
   accentColor: string;
   desc: string;
+  sideJobKind?: 'fire' | 'ambulance' | 'icecream';
+}
+
+export interface VehicleCustomization {
+  bodyColor?: string;
+  speedLevel: number; // 0 or 1
+  hornSound: HornSoundId;
 }
 
 export interface WorldVehicle {
@@ -58,16 +70,22 @@ export interface WorldVehicle {
   y: number;
   angle: number;
   speed: number;
+  fuel: number; // 0..100 for land vehicles
+  hp: number; // 0..100 condition
+  jumpZ: number; // >0 while airborne off stunt ramp!
+  jumpVelZ: number;
   district: DistrictId;
   spawnX: number;
   spawnY: number;
   savedHouseId?: string;
+  custom?: VehicleCustomization;
 }
 
 export interface SavedHouseVehicle {
   houseId: string;
   typeId: VehicleTypeId;
   slotIndex: number;
+  custom?: VehicleCustomization;
 }
 
 export interface DistrictDef {
@@ -159,6 +177,10 @@ export type LandmarkKind =
   | 'pharmacy'
   | 'fruit'
   | 'clothing'
+  | 'stationery'
+  | 'gas_station'
+  | 'auto_shop'
+  | 'airport'
   | 'zoo'
   | 'botanical'
   | 'flags'
@@ -169,8 +191,7 @@ export type LandmarkKind =
   | 'bus_terminal'
   | 'garage'
   | 'museum'
-  | 'lighthouse'
-  | 'island_post';
+  | 'lighthouse';
 
 export interface CityBuilding {
   id: string;
@@ -191,6 +212,8 @@ export interface CityBuilding {
   quizBankKey?: string;
   menu?: FoodItem[];
   houseId?: string;
+  acquirablePrice?: number;
+  factionId?: FactionId;
 }
 
 export interface TransitStopDef {
@@ -253,12 +276,21 @@ export interface RobberEntity {
   speed: number;
   walkPhase: number;
   cooldown: number;
-  jailedSec: number; // > 0 means locked inside Police Station Prison Cell for 120s!
+  jailedSec: number;
   cellSlot: number;
   patrol: { x: number; y: number }[];
   patrolIdx: number;
   taunt: string | null;
   tauntTimer: number;
+}
+
+export interface InspectorEntity {
+  active: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  evadeTimerSec: number;
 }
 
 export interface JailedRobberStatus {
@@ -322,6 +354,98 @@ export interface ActiveMission {
   scatteredParts?: ScatteredPart[];
   readyToAssemble?: boolean;
   typoTargets?: TypoTarget[];
+}
+
+// ===== STAGE 2 SANDBOX STRUCTURES =====
+export interface OwnedShopState {
+  buildingId: string;
+  level: number; // 1 = acquired, 2 = renovated/upgraded
+  pendingRent: number;
+}
+
+export interface GoldenRadicalDef {
+  id: string;
+  char: string;
+  meaning: string;
+  district: DistrictId;
+  x: number;
+  y: number;
+}
+
+export interface StuntRampDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  dir: 'east' | 'west' | 'north' | 'south';
+  correctWord: string;
+  wrongWord: string;
+  signOffsetX: number;
+  signOffsetY: number;
+}
+
+export interface FactionGraffitiDef {
+  id: string;
+  factionId: FactionId;
+  district: DistrictId;
+  x: number;
+  y: number;
+  corruptedWord: string;
+  correctWord: string;
+  wrongChar: string;
+  correctChar: string;
+  distractors: string[];
+  hint: string;
+}
+
+export interface ActiveSideJob {
+  kind: 'fire' | 'ambulance' | 'icecream';
+  streak: number;
+  targetBuildingId?: string;
+  targetName: string;
+  patientName?: string;
+  symptom?: string;
+  correctClinic?: '牙醫診所' | '眼科診所' | '內科診所';
+  timeLeftSec?: number;
+  prompt?: string;
+}
+
+export interface StreetRaceState {
+  active: boolean;
+  checkpointIdx: number;
+  timeLeftSec: number;
+  boostSec: number;
+  checkpoints: {
+    x: number;
+    y: number;
+    correctSide: 'top' | 'bottom';
+    correctWord: string;
+    wrongWord: string;
+  }[];
+}
+
+export interface LostItemState {
+  active: boolean;
+  pickedUp: boolean;
+  itemName: string;
+  x: number;
+  y: number;
+  returnBuildingId: 'post_office' | 'police_station';
+  timeLeftSec: number;
+}
+
+export interface FlightAnimState {
+  active: boolean;
+  fromName: string;
+  toName: string;
+  destBuildingId: string;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  progress: number; // 0..1
 }
 
 export interface AutoRideState {
@@ -446,22 +570,32 @@ export interface GameState {
   totalClears: number;
   arrestCount: number;
   career: CareerId;
-  policeUniformOwned: boolean;
+  ownedUniforms: CareerId[];
   soundOn: boolean;
   unlockAllCareers: boolean;
   showDpad: boolean;
   equipped: EquippedGear;
   owned: string[];
   unlockedVehicles: VehicleTypeId[];
+  vehicleCustoms: Partial<Record<VehicleTypeId, VehicleCustomization>>;
   ownedHouses: string[];
   savedHouseVehicles: SavedHouseVehicle[];
+  ownedShops: Record<string, OwnedShopState>;
+  inventory: Record<StationeryItemId, number>;
+  factionRep: Record<FactionId, number>;
+  cleanedGraffitiIds: string[];
+  collectedRadicalIds: string[];
+  claimedRadicalMilestones: number[];
+  whistleStars: number; // 0..5 polite inspector stars
+  radioChannel: RadioChannelId;
+  flashSaleBuildingId: string;
   mastery: Record<string, MasteryEntry>;
   completedMissionIds: string[];
 }
 
 export interface MissionCompletionSummary {
   title: string;
-  missionType: MissionType | 'quiz' | 'arrest';
+  missionType: MissionType | 'quiz' | 'arrest' | 'sidejob' | 'event';
   starsEarned: number;
   coinsEarned: number;
   interestEarned: number;
@@ -482,6 +616,7 @@ export interface PlayerState {
   drivingVehicleUid: string | null;
   robberImmunitySec: number;
   safetyTipCooldown: number;
+  recklessCount: number;
 }
 
 export interface NearbyPrompt {
@@ -494,6 +629,9 @@ export interface NearbyPrompt {
     | 'transit'
     | 'phone'
     | 'part'
+    | 'graffiti'
+    | 'lost_item'
+    | 'race_invite'
     | 'robber_arrest'
     | 'exit_car'
     | 'dock_boat';
@@ -512,11 +650,20 @@ export type ActiveModal =
       mode: 'study' | 'fun';
     }
   | { type: 'arrest_quiz'; robberId: string; robberName: string; question: QuizQuestion }
+  | { type: 'inspector_quiz' }
   | { type: 'transit_stop'; stopId: string; mode: TransitMode }
   | { type: 'typo_fix'; buildingId: string; target: TypoTarget }
+  | { type: 'graffiti_clean'; graffiti: FactionGraffitiDef }
   | { type: 'radical_assemble'; mission: ActiveMission }
   | { type: 'mission_complete'; summary: MissionCompletionSummary }
   | { type: 'restaurant'; buildingId: string }
+  | { type: 'shop_manage'; buildingId: string }
+  | { type: 'auto_shop' }
+  | { type: 'stationery_shop' }
+  | { type: 'airport'; fromBuildingId: string }
+  | { type: 'sidejob_fire'; buildingName: string; streak: number }
+  | { type: 'sidejob_ambulance'; patientName: string; symptom: string; correctClinic: '牙醫診所' | '眼科診所' | '內科診所'; streak: number }
+  | { type: 'sidejob_icecream'; streak: number }
   | { type: 'house'; houseId: string }
   | { type: 'clothing_shop' }
   | { type: 'bank'; sourceName: string }

@@ -105,6 +105,25 @@ export function playSFX(kind: SfxKind, soundOn: boolean): void {
   }
 }
 
+export function playHorn(horn: 'classic' | 'melody' | 'bell', soundOn: boolean): void {
+  if (!soundOn) return;
+  if (horn === 'classic') {
+    playTone(370, 0.15, true, 'sawtooth', 0.11, 0);
+    playTone(466, 0.15, true, 'sawtooth', 0.09, 0);
+    playTone(370, 0.2, true, 'sawtooth', 0.11, 0.19);
+    playTone(466, 0.2, true, 'sawtooth', 0.09, 0.19);
+  } else if (horn === 'melody') {
+    const notes = [523, 659, 784, 659, 880];
+    notes.forEach((f, i) => playTone(f, 0.12, true, 'triangle', 0.15, i * 0.09));
+  } else {
+    // bell (car-sized bicycle / ice cream bell!)
+    playTone(1320, 0.1, true, 'sine', 0.16, 0);
+    playTone(1760, 0.16, true, 'sine', 0.14, 0.08);
+    playTone(1320, 0.1, true, 'sine', 0.16, 0.2);
+    playTone(1760, 0.18, true, 'sine', 0.14, 0.28);
+  }
+}
+
 export function clearAudioTimers(): void {
   activeSpeechId++;
   if (activeWaitTimer) {

@@ -210,6 +210,18 @@ export function drawDetective(
       c.arc(0, by, 2.2, 0, Math.PI * 2);
       c.fill();
     });
+  } else if (careerId === 'postman') {
+    c.fillStyle = '#facc15';
+    c.fillRect(-14, 2, 28, 3.6);
+    c.fillStyle = '#0f172a';
+    c.beginPath();
+    c.moveTo(-12, -3);
+    c.lineTo(10, 17);
+    c.lineWidth = 3.2;
+    c.strokeStyle = '#78350f';
+    c.stroke();
+    c.fillStyle = '#ffffff';
+    c.fillRect(4, 6, 7, 5);
   } else {
     c.fillStyle = trimColor;
     c.fillRect(-3, -4, 6, 22);
@@ -422,6 +434,11 @@ export function drawDetective(
       c.beginPath();
       c.arc(0, -37, 2.6, 0, Math.PI * 2);
       c.fill();
+    } else if (careerId === 'postman') {
+      CanvasKit.solidBox(c, -15, -36, 30, 10, 4, '#15803d', '#0f172a', 2.4);
+      CanvasKit.solidBox(c, -13, -27, 26, 4, 2, '#0f172a', '#0f172a', 1.6);
+      c.fillStyle = '#facc15';
+      c.fillRect(-6, -33, 12, 3.2);
     } else {
       c.fillStyle = '#92400e';
       c.beginPath();
@@ -499,6 +516,15 @@ export function drawDetective(
     c.beginPath();
     c.arc(hx, 6, 1.5, 0, Math.PI * 2);
     c.fill();
+  } else if (careerId === 'postman') {
+    CanvasKit.solidBox(c, hx - 7, 4, 14, 10, 2, '#ffffff', '#15803d', 2);
+    c.strokeStyle = '#dc2626';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(hx - 6, 5);
+    c.lineTo(hx, 10);
+    c.lineTo(hx + 6, 5);
+    c.stroke();
   } else if (careerId === 'pilot') {
     CanvasKit.solidBox(c, hx - 7, 4, 14, 11, 2, '#1e1b4b', '#facc15', 2);
     c.fillStyle = '#facc15';

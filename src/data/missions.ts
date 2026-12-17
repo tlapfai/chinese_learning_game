@@ -44,15 +44,15 @@ export interface TypoTemplate {
 export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['low', 'mid'], item: '熱騰騰的包子', targetBuildingId: 'library', districtName: '校園與住宅區', targetName: '市中心圖書館', timeSec: 95 },
   { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '陽光小學', timeSec: 95 },
-  { grade: ['low', 'mid'], item: '香甜牛奶麵包', targetBuildingId: 'zoo', districtName: '自然公園與動物園', targetName: '快樂動物園', timeSec: 105 },
-  { grade: ['low', 'mid', 'high'], item: '燈塔補給電池箱', targetBuildingId: 'lighthouse', districtName: '海濱碼頭與大海區（請到碼頭開船！）', targetName: '海角燈塔', timeSec: 125, seaRoute: true },
-  { grade: ['low', 'mid', 'high'], item: '離島加急包裹', targetBuildingId: 'island_post', districtName: '海濱碼頭與大海區（請到碼頭開船！）', targetName: '寶藏離島驛站', timeSec: 125, seaRoute: true },
+  { grade: ['low', 'mid'], item: '聖安娜牛角包', targetBuildingId: 'zoo', districtName: '自然公園與動物園', targetName: '快樂動物園', timeSec: 105 },
+  { grade: ['low', 'mid', 'high'], item: '燈塔補給電池箱', targetBuildingId: 'lighthouse', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣海角燈塔', timeSec: 125, seaRoute: true },
+  { grade: ['low', 'mid', 'high'], item: '青衣島珍貴文物箱', targetBuildingId: 'culture_museum', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣中華文化館', timeSec: 125, seaRoute: true },
   { grade: ['low', 'mid', 'high'], item: '美麗玫瑰花束', targetBuildingId: 'post_office', districtName: '交通樞紐與市政廣場', targetName: '郵局總站', timeSec: 105 },
   { grade: ['mid', 'high'], item: '急救醫藥箱', targetBuildingId: 'hospital', districtName: '交通樞紐與市政廣場', targetName: '市立醫院', timeSec: 95 },
-  { grade: ['mid', 'high'], item: '珍貴文物圖冊', targetBuildingId: 'culture_museum', districtName: '交通樞紐與市政廣場', targetName: '中華文化館', timeSec: 100 },
   { grade: ['mid', 'high'], item: '植物標本禮盒', targetBuildingId: 'botanical_garden', districtName: '自然公園與動物園', targetName: '自然植物園', timeSec: 100 },
   { grade: ['low', 'mid', 'high'], item: '冰涼港式奶茶', targetBuildingId: 'police_station', districtName: '交通樞紐與市政廣場', targetName: '市民警察局', timeSec: 100 },
   { grade: ['low', 'mid', 'high'], item: '新款帥氣外套', targetBuildingId: 'clothing_shop', districtName: '熱鬧商店街', targetName: '城市服裝店', timeSec: 95 },
+  { grade: ['mid', 'high'], item: '飛行員航海日誌', targetBuildingId: 'airport_island', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣島機場', timeSec: 125, seaRoute: true },
 ];
 
 export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
@@ -84,7 +84,7 @@ export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
     explain: '一個人「亻」靠在大樹「木」旁邊乘涼，就是休息的「休」字！',
     district: 'campus',
     returnBuildingId: 'community_park',
-    signContext: '公園休息區招牌',
+    signContext: '櫻桃街公園休息牌',
   },
   {
     grade: ['low', 'mid'],
@@ -94,7 +94,7 @@ export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
     explain: '媽媽「女」抱著小寶寶「子」，就是美好溫馨的「好」字！',
     district: 'market',
     returnBuildingId: 'bakery',
-    signContext: '好味道麵包招牌',
+    signContext: '聖安娜好味道招牌',
   },
   {
     grade: ['mid', 'high'],
@@ -123,7 +123,7 @@ export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
     decoys: ['氵', '忄'],
     explain: '太陽「日」掛在「青」藍色的天空上，就是晴天的「晴」字！',
     district: 'civic',
-    returnBuildingId: 'culture_museum',
+    returnBuildingId: 'post_office',
     signContext: '晴朗廣場招牌',
   },
   {
@@ -174,10 +174,10 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
   {
     grade: ['low', 'mid'],
     passengerName: '王阿姨',
-    clue: '我想買一件帥氣的新衣服和警察制服給小朋友！',
+    clue: '我想買一件帥氣的警察或消防員制服給小朋友！',
     targetBuildingId: 'clothing_shop',
     targetName: '城市服裝店',
-    hint: '買衣服要去「熱鬧商店街」的「城市服裝店」！',
+    hint: '買制服要去「熱鬧商店街」的「城市服裝店」！',
   },
   {
     grade: ['low', 'mid', 'high'],
@@ -200,16 +200,16 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
     passengerName: '林先生',
     clue: '我想把身上辛苦賺來的金幣存起來，安全保管兼賺利息！',
     targetBuildingId: 'bank',
-    targetName: '城市銀行總行',
-    hint: '存錢生息要去「市政廣場」的「城市銀行總行」！',
+    targetName: '香港銀行',
+    hint: '存錢生息要去「市政廣場」的「香港銀行」！',
   },
   {
     grade: ['high'],
     passengerName: '周同學',
-    clue: '我想去參觀「中華文化薈萃」、展示傳統詩詞與古物的地方。',
-    targetBuildingId: 'culture_museum',
-    targetName: '中華文化館',
-    hint: '去「市政廣場」尋找「中華文化館」！',
+    clue: '我想搭飛機飛去青衣島看風景，請載我去主城機場！',
+    targetBuildingId: 'airport_main',
+    targetName: '啟德城市機場',
+    hint: '搭飛機要去「市政廣場」的「啟德城市機場」！',
   },
   {
     grade: ['mid', 'high'],
@@ -245,12 +245,12 @@ export const TYPO_TEMPLATES: TypoTemplate[] = [
   {
     grade: ['low', 'mid'],
     buildingId: 'bakery',
-    originalSign: '麵包店',
-    corruptedSign: '面飽店',
-    wrongChar: '飽',
-    correctChar: '包',
-    distractors: ['飽', '跑'],
-    hint: '麵包的「包」沒有食字旁喔！',
+    originalSign: '聖安娜',
+    corruptedSign: '聖安那',
+    wrongChar: '那',
+    correctChar: '娜',
+    distractors: ['那', '哪'],
+    hint: '聖安娜的「娜」左邊是女字旁！',
   },
   {
     grade: ['low', 'mid', 'high'],

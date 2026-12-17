@@ -12,33 +12,35 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
     >
       <div className="bg-white rounded-3xl border-4 border-amber-400 shadow-2xl max-w-2xl w-full overflow-hidden max-h-[92vh] flex flex-col">
         <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-5 text-center">
-          <div className="text-5xl mb-1 animate-float">🏙️🚤👮</div>
+          <div className="text-5xl mb-1 animate-float">🏙️✈️🚤</div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-wide">
-            城市文字大冒險：海陸開放世界
+            城市文字大冒險：香港海陸深度沙盒
           </h1>
           <p className="text-xs sm:text-sm font-bold text-amber-100 mt-1">
-            經典 2D 正俯視角・四大陸地分區＋蔚藍海域與離島探險
+            彌敦道・大角咀道・櫻桃街公園・青衣島雙機場・GTA 風格零暴力中文開放世界
           </p>
         </div>
 
         <div className="p-5 overflow-y-auto nice-scroll space-y-4">
           <div className="bg-amber-50 rounded-2xl p-3.5 text-left text-xs sm:text-sm font-bold text-amber-950 space-y-2 border-2 border-amber-300">
             <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">🚤</span>
+              <span className="text-lg leading-none">✈️</span>
               <span>
-                四種移動自由切換：步行探索並留意體力、騎大尺寸自行車或開各式車輛、付費搭公車計程車，還能到木造碼頭**開船航向燈塔小島與寶藏離島**！
+                海陸空自由穿梭：開大尺寸自行車或改裝愛車、坐公車的士、從碼頭開船，或到
+                <strong>啟德城市機場／青衣島機場</strong>花 100 金幣搭飛機直飛<strong>青衣島</strong>！
               </span>
             </div>
             <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">🏦</span>
+              <span className="text-lg leading-none">🏪</span>
               <span>
-                親自前往「銀行總行」或街口「ATM 提款機」安全存提款賺利息，存夠金幣就能買下帶**私人停車場**的公寓、透天厝或豪華海景別墅！
+                深度城市沙盒：收購聖安娜／書局／花店／茶餐廳定期收租、到<strong>香港銀行與 ATM</strong>
+                安全存錢買房、開消防車／救護車／冰淇淋車按 <strong>J 鍵</strong>挑戰連勝副業！
               </span>
             </div>
             <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">👮</span>
+              <span className="text-lg leading-none">📻</span>
               <span>
-                城市街道潛伏著 2 名小地圖上看不見的調皮劫匪！去服裝店換上「警察制服」巡邏抓捕，答對中文挑戰題即可把劫匪關進警察局監獄 2 分鐘領獎金！
+                尋寶與電台：收集 20 個發光黃金部首、衝上特技跳台撞正確字牌、聽車載廣播搶半價優惠與條紋衣神秘人情報，還能換警察制服抓人關進監獄 2 分鐘！
               </span>
             </div>
           </div>
@@ -56,7 +58,7 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
               >
                 <div className="text-xl mb-0.5">🌱 低年級</div>
                 <div className="text-[11px] font-bold text-emerald-50 leading-snug">
-                  常用基礎字、附動態指引箭頭、輕鬆探索海陸城市
+                  常用基礎字、附動態指引箭頭、輕鬆暢遊香港與青衣島
                 </div>
               </button>
 
@@ -80,14 +82,14 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
               >
                 <div className="text-xl mb-0.5">🎓 高年級</div>
                 <div className="text-[11px] font-bold text-violet-100 leading-snug">
-                  形近字、成語線索，預設關閉箭頭純靠讀路名與招牌找路
+                  形近字、成語線索，預設關閉箭頭純靠香港路名與招牌找路
                 </div>
               </button>
             </div>
           </div>
 
           <div className="text-[11px] font-bold text-slate-500 text-center">
-            操作方式：方向鍵／WASD 移動・開車・開船 ｜ 空白鍵 對話・上下車・登船・ATM・抓捕劫匪
+            操作：方向鍵／WASD 移動 ｜ 空白鍵 互動／上下車／登船 ｜ J 載具副業 ｜ H 喇叭 ｜ R 電台換台
           </div>
         </div>
       </div>
