@@ -62,6 +62,9 @@ export interface VehicleCustomization {
   hornSound: HornSoundId;
 }
 
+export type PlayerRole = 'host' | 'guest';
+export type MultiplayerMode = 'solo' | 'host' | 'guest';
+
 export interface WorldVehicle {
   uid: string;
   typeId: VehicleTypeId;
@@ -79,6 +82,31 @@ export interface WorldVehicle {
   spawnY: number;
   savedHouseId?: string;
   custom?: VehicleCustomization;
+  driverId?: PlayerRole | null;
+  passengerId?: PlayerRole | null;
+  dirtyUntil?: number;
+}
+
+export interface RemotePlayerState {
+  connected: boolean;
+  role: PlayerRole;
+  name: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: 1 | -1;
+  angle: number;
+  walkPhase: number;
+  career: CareerId;
+  equipped: EquippedGear;
+  drivingVehicleUid: string | null;
+  passengerVehicleUid: string | null;
+  shieldActive: boolean;
+  bubbleText: string | null;
+  bubbleExpiresAt: number;
+  ownedHouses: string[];
+  savedHouseVehicles: SavedHouseVehicle[];
 }
 
 export interface SavedHouseVehicle {
@@ -614,6 +642,10 @@ export interface PlayerState {
   targetX: number | null;
   targetY: number | null;
   drivingVehicleUid: string | null;
+  passengerVehicleUid: string | null;
+  shieldActive: boolean;
+  bubbleText: string | null;
+  bubbleExpiresAt: number;
   robberImmunitySec: number;
   safetyTipCooldown: number;
   recklessCount: number;
@@ -626,6 +658,8 @@ export interface NearbyPrompt {
     | 'atm'
     | 'vehicle'
     | 'boat'
+    | 'ride_passenger'
+    | 'exit_passenger'
     | 'transit'
     | 'phone'
     | 'part'

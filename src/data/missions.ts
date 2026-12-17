@@ -43,7 +43,7 @@ export interface TypoTemplate {
 
 export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['low', 'mid'], item: '熱騰騰的包子', targetBuildingId: 'library', districtName: '校園與住宅區', targetName: '市中心圖書館', timeSec: 95 },
-  { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '陽光小學', timeSec: 95 },
+  { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '油蔴地天主教小學（海泓道）', timeSec: 95 },
   { grade: ['low', 'mid'], item: '聖安娜牛角包', targetBuildingId: 'zoo', districtName: '自然公園與動物園', targetName: '快樂動物園', timeSec: 105 },
   { grade: ['low', 'mid', 'high'], item: '燈塔補給電池箱', targetBuildingId: 'lighthouse', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣海角燈塔', timeSec: 125, seaRoute: true },
   { grade: ['low', 'mid', 'high'], item: '青衣島珍貴文物箱', targetBuildingId: 'culture_museum', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣中華文化館', timeSec: 125, seaRoute: true },
@@ -52,7 +52,7 @@ export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['mid', 'high'], item: '植物標本禮盒', targetBuildingId: 'botanical_garden', districtName: '自然公園與動物園', targetName: '自然植物園', timeSec: 100 },
   { grade: ['low', 'mid', 'high'], item: '冰涼港式奶茶', targetBuildingId: 'police_station', districtName: '交通樞紐與市政廣場', targetName: '市民警察局', timeSec: 100 },
   { grade: ['low', 'mid', 'high'], item: '新款帥氣外套', targetBuildingId: 'clothing_shop', districtName: '熱鬧商店街', targetName: '城市服裝店', timeSec: 95 },
-  { grade: ['mid', 'high'], item: '飛行員航海日誌', targetBuildingId: 'airport_island', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣島機場', timeSec: 125, seaRoute: true },
+  { grade: ['mid', 'high'], item: '飛行員航海日誌', targetBuildingId: 'airport_island', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '赤臘角機場', timeSec: 125, seaRoute: true },
 ];
 
 export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [
@@ -206,10 +206,10 @@ export const TAXI_CLUE_TEMPLATES: TaxiClueTemplate[] = [
   {
     grade: ['high'],
     passengerName: '周同學',
-    clue: '我想搭飛機飛去青衣島看風景，請載我去主城機場！',
+    clue: '我想搭飛機從啟德出發飛去赤臘角看風景，請載我去機場！',
     targetBuildingId: 'airport_main',
-    targetName: '啟德城市機場',
-    hint: '搭飛機要去「市政廣場」的「啟德城市機場」！',
+    targetName: '啟德機場',
+    hint: '搭飛機要去「市政廣場」的「啟德機場」！',
   },
   {
     grade: ['mid', 'high'],

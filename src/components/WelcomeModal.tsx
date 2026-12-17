@@ -1,62 +1,215 @@
-import type { GradeLevel } from '../types/game';
+import { useState } from 'react';
+import type { PeerConnStatus } from '../engine/multiplayerEngine';
+import type { GradeLevel, MultiplayerMode } from '../types/game';
 
 interface WelcomeModalProps {
+  mpMode: MultiplayerMode;
+  peerStatus: PeerConnStatus;
+  peerDetail: string;
+  roomCode: string;
+  onSelectSolo: () => void;
+  onCreateHostRoom: () => void;
+  onJoinRoom: (code: string) => void;
   onStart: (grade: GradeLevel) => void;
 }
 
-export function WelcomeModal({ onStart }: WelcomeModalProps) {
+export function WelcomeModal({
+  mpMode,
+  peerStatus,
+  peerDetail,
+  roomCode,
+  onSelectSolo,
+  onCreateHostRoom,
+  onJoinRoom,
+  onStart,
+}: WelcomeModalProps) {
+  const [selectedTab, setSelectedTab] = useState<MultiplayerMode>(mpMode);
+  const [joinInput, setJoinInput] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!roomCode) return;
+    navigator.clipboard?.writeText(roomCode).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const canEnterGame =
+    selectedTab === 'solo' ||
+    (selectedTab === 'host' && (peerStatus === 'waiting' || peerStatus === 'connected')) ||
+    (selectedTab === 'guest' && peerStatus === 'connected');
+
   return (
     <div
       id="welcomeModal"
       className="fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3"
     >
-      <div className="bg-white rounded-3xl border-4 border-amber-400 shadow-2xl max-w-2xl w-full overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-5 text-center">
-          <div className="text-5xl mb-1 animate-float">🏙️✈️🚤</div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-wide">
-            城市文字大冒險：香港海陸深度沙盒
+      <div className="bg-white rounded-3xl border-4 border-amber-400 shadow-2xl max-w-2xl w-full overflow-hidden max-h-[94vh] flex flex-col">
+        <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-4 sm:p-5 text-center">
+          <div className="text-4xl sm:text-5xl mb-1 animate-float">🏙️✈️🤝</div>
+          <h1 className="text-xl sm:text-3xl font-black tracking-wide">
+            城市文字大冒險：香港海陸雙人沙盒
           </h1>
           <p className="text-xs sm:text-sm font-bold text-amber-100 mt-1">
-            彌敦道・大角咀道・櫻桃街公園・青衣島雙機場・GTA 風格零暴力中文開放世界
+            油蔴地天主教小學（海泓道）・啟德⇄赤臘角機場・支援雙人同世界即時連線
           </p>
         </div>
 
-        <div className="p-5 overflow-y-auto nice-scroll space-y-4">
-          <div className="bg-amber-50 rounded-2xl p-3.5 text-left text-xs sm:text-sm font-bold text-amber-950 space-y-2 border-2 border-amber-300">
+        <div className="p-4 sm:p-5 overflow-y-auto nice-scroll space-y-4">
+          {/* 3-Mode Multiplayer Selector */}
+          <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-3.5 space-y-3">
+            <div className="text-xs sm:text-sm font-black text-sky-950">
+              🌐 步驟一：選擇遊玩模式（支援免伺服器 PeerJS 雙人連線）
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                id="mode-btn-solo"
+                type="button"
+                onClick={() => {
+                  setSelectedTab('solo');
+                  onSelectSolo();
+                }}
+                className={`rounded-xl border-2 py-2.5 px-2 text-xs sm:text-sm font-black transition cursor-pointer ${
+                  selectedTab === 'solo'
+                    ? 'bg-sky-600 border-sky-400 text-white shadow'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-sky-100'
+                }`}
+              >
+                🧑 單人遊玩
+              </button>
+              <button
+                id="mode-btn-host"
+                type="button"
+                onClick={() => {
+                  setSelectedTab('host');
+                  onCreateHostRoom();
+                }}
+                className={`rounded-xl border-2 py-2.5 px-2 text-xs sm:text-sm font-black transition cursor-pointer ${
+                  selectedTab === 'host'
+                    ? 'bg-emerald-600 border-emerald-400 text-white shadow'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-emerald-50'
+                }`}
+              >
+                🏠 建立雙人房間（房主）
+              </button>
+              <button
+                id="mode-btn-guest"
+                type="button"
+                onClick={() => setSelectedTab('guest')}
+                className={`rounded-xl border-2 py-2.5 px-2 text-xs sm:text-sm font-black transition cursor-pointer ${
+                  selectedTab === 'guest'
+                    ? 'bg-violet-600 border-violet-400 text-white shadow'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-violet-50'
+                }`}
+              >
+                🔗 加入雙人房間
+              </button>
+            </div>
+
+            {selectedTab === 'host' && (
+              <div className="bg-white border-2 border-emerald-300 rounded-xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-500">請把房號告訴另一台電腦的夥伴：</div>
+                    <div
+                      id="host-room-code"
+                      className="text-2xl font-black tracking-widest text-emerald-700"
+                    >
+                      {roomCode || '產生中...'}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className="rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-black px-3 py-1.5 text-xs cursor-pointer"
+                    >
+                      {copied ? '✅ 已複製' : '📋 複製房號'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCreateHostRoom}
+                      className="rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black px-3 py-1.5 text-xs cursor-pointer"
+                    >
+                      🔄 重建
+                    </button>
+                  </div>
+                </div>
+                <div className="text-xs font-black text-emerald-800">
+                  狀態：{peerDetail || '準備就緒'}（房主可立即先進入遊戲，夥伴隨時都能加入！）
+                </div>
+              </div>
+            )}
+
+            {selectedTab === 'guest' && (
+              <div className="bg-white border-2 border-violet-300 rounded-xl p-3 space-y-2">
+                <div className="text-xs font-bold text-slate-600">
+                  輸入房主畫面上的 4～6 碼房號，連入同一個開放世界（你仍可自行選擇專屬年級難度！）：
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    id="guest-room-input"
+                    type="text"
+                    maxLength={6}
+                    value={joinInput}
+                    onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                    placeholder="輸入 4～6 碼房號 (例: HK842)"
+                    className="flex-1 rounded-xl border-2 border-violet-300 px-3 py-2 text-sm font-black tracking-widest uppercase text-slate-900 focus:border-violet-600 focus:outline-none"
+                  />
+                  <button
+                    id="guest-connect-btn"
+                    type="button"
+                    onClick={() => onJoinRoom(joinInput)}
+                    className="btn-3d bg-violet-600 hover:bg-violet-500 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm cursor-pointer"
+                  >
+                    {peerStatus === 'connecting' ? '連線中...' : '連線加入'}
+                  </button>
+                </div>
+                {peerDetail && (
+                  <div
+                    className={`text-xs font-black ${
+                      peerStatus === 'connected'
+                        ? 'text-emerald-700'
+                        : peerStatus === 'error'
+                          ? 'text-rose-600'
+                          : 'text-violet-700'
+                    }`}
+                  >
+                    狀態：{peerDetail}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-amber-50 rounded-2xl p-3 text-left text-xs font-bold text-amber-950 space-y-1.5 border-2 border-amber-300">
             <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">✈️</span>
+              <span className="text-base leading-none">✈️</span>
               <span>
-                海陸空自由穿梭：開大尺寸自行車或改裝愛車、坐公車的士、從碼頭開船，或到
-                <strong>啟德城市機場／青衣島機場</strong>花 100 金幣搭飛機直飛<strong>青衣島</strong>！
+                香港海陸空探索：造訪<strong>油蔴地天主教小學（海泓道）</strong>、入住<strong>劏房／柏景灣／青怡花園</strong>、由<strong>啟德機場</strong>飛往青衣島<strong>赤臘角機場</strong>！
               </span>
             </div>
             <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">🏪</span>
+              <span className="text-base leading-none">🚨</span>
               <span>
-                深度城市沙盒：收購聖安娜／書局／花店／茶餐廳定期收租、到<strong>香港銀行與 ATM</strong>
-                安全存錢買房、開消防車／救護車／冰淇淋車按 <strong>J 鍵</strong>挑戰連勝副業！
-              </span>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-lg leading-none">📻</span>
-              <span>
-                尋寶與電台：收集 20 個發光黃金部首、衝上特技跳台撞正確字牌、聽車載廣播搶半價優惠與條紋衣神秘人情報，還能換警察制服抓人關進監獄 2 分鐘！
+                真實駕駛與防盜規則：所有車輛與船隻具備<strong>實體碰撞無法穿透</strong>；非警察玩家即使開車或騎大單車撞到小偷也<strong>照樣會被偷錢</strong>，快去<strong>香港銀行或 ATM</strong> 存錢或轉帳給夥伴！
               </span>
             </div>
           </div>
 
           <div>
-            <div className="text-xs sm:text-sm font-black text-slate-700 mb-2.5 text-center">
-              請選擇適合你的年級難度開始冒險：
+            <div className="text-xs sm:text-sm font-black text-slate-700 mb-2 text-center">
+              📚 步驟二：選擇你自己的年級難度進入遊戲{selectedTab === 'guest' && !canEnterGame ? '（請先輸入房號並連線成功）' : ''}：
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 id="btn-grade-low"
                 type="button"
+                disabled={!canEnterGame}
                 onClick={() => onStart('low')}
-                className="btn-3d bg-emerald-500 hover:bg-emerald-400 text-white font-black py-3.5 px-3 rounded-2xl border-2 border-emerald-300 text-left cursor-pointer"
+                className="btn-3d bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-300 disabled:border-slate-200 text-white font-black py-3 px-3 rounded-2xl border-2 border-emerald-300 text-left cursor-pointer disabled:cursor-not-allowed"
               >
-                <div className="text-xl mb-0.5">🌱 低年級</div>
+                <div className="text-lg mb-0.5">🌱 低年級</div>
                 <div className="text-[11px] font-bold text-emerald-50 leading-snug">
                   常用基礎字、附動態指引箭頭、輕鬆暢遊香港與青衣島
                 </div>
@@ -65,10 +218,11 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
               <button
                 id="btn-grade-mid"
                 type="button"
+                disabled={!canEnterGame}
                 onClick={() => onStart('mid')}
-                className="btn-3d bg-sky-500 hover:bg-sky-400 text-white font-black py-3.5 px-3 rounded-2xl border-2 border-sky-300 text-left cursor-pointer"
+                className="btn-3d bg-sky-500 hover:bg-sky-400 disabled:bg-slate-300 disabled:border-slate-200 text-white font-black py-3 px-3 rounded-2xl border-2 border-sky-300 text-left cursor-pointer disabled:cursor-not-allowed"
               >
-                <div className="text-xl mb-0.5">📘 中年級</div>
+                <div className="text-lg mb-0.5">📘 中年級</div>
                 <div className="text-[11px] font-bold text-sky-50 leading-snug">
                   生活詞彙、部首拆解與形近字巡邏，附可切換指引箭頭
                 </div>
@@ -77,10 +231,11 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
               <button
                 id="btn-grade-high"
                 type="button"
+                disabled={!canEnterGame}
                 onClick={() => onStart('high')}
-                className="btn-3d bg-violet-600 hover:bg-violet-500 text-white font-black py-3.5 px-3 rounded-2xl border-2 border-violet-300 text-left cursor-pointer"
+                className="btn-3d bg-violet-600 hover:bg-violet-500 disabled:bg-slate-300 disabled:border-slate-200 text-white font-black py-3 px-3 rounded-2xl border-2 border-violet-300 text-left cursor-pointer disabled:cursor-not-allowed"
               >
-                <div className="text-xl mb-0.5">🎓 高年級</div>
+                <div className="text-lg mb-0.5">🎓 高年級</div>
                 <div className="text-[11px] font-bold text-violet-100 leading-snug">
                   形近字、成語線索，預設關閉箭頭純靠香港路名與招牌找路
                 </div>
@@ -89,7 +244,7 @@ export function WelcomeModal({ onStart }: WelcomeModalProps) {
           </div>
 
           <div className="text-[11px] font-bold text-slate-500 text-center">
-            操作：方向鍵／WASD 移動 ｜ 空白鍵 互動／上下車／登船 ｜ J 載具副業 ｜ H 喇叭 ｜ R 電台換台
+            操作：方向鍵／WASD 移動 ｜ 空白鍵 互動／上下車／同乘夥伴車輛 ｜ J 副業 ｜ H 喇叭 ｜ R 電台
           </div>
         </div>
       </div>

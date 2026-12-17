@@ -29,6 +29,14 @@ import {
 } from './engine/audioEngine';
 import { buildArrestQuestion, createSpatialMission } from './engine/missionEngine';
 import {
+  createInitialRemotePlayer,
+  PeerMultiplayerClient,
+  serializeRobbers,
+  serializeVehicles,
+  type NetMessage,
+  type PeerConnStatus,
+} from './engine/multiplayerEngine';
+import {
   buildRoadRoute,
   collidesWithWorldObstacle,
   createInspector,
@@ -51,8 +59,11 @@ import type {
   JailedRobberStatus,
   LostItemState,
   MissionType,
+  MultiplayerMode,
   NearbyPrompt,
+  PlayerRole,
   PlayerState,
+  RemotePlayerState,
   RobberEntity,
   SavedHouseVehicle,
   StreetRaceState,
@@ -112,6 +123,8 @@ function buildInitialVehiclesWithHouseSaves(saved: SavedHouseVehicle[]): WorldVe
       spawnY: slot.y,
       savedHouseId: sv.houseId,
       custom: sv.custom,
+      driverId: null,
+      passengerId: null,
     });
   }
   return list;
@@ -171,8 +184,22 @@ export default function App() {
   const [drivingFuel, setDrivingFuel] = useState<number | null>(null);
   const [drivingHp, setDrivingHp] = useState<number | null>(null);
   const [drivingCanSideJob, setDrivingCanSideJob] = useState(false);
+  const [isPassengerUi, setIsPassengerUi] = useState(false);
   const [jailedRobbers, setJailedRobbers] = useState<JailedRobberStatus[]>([]);
   const [toastText, setToastText] = useState<string | null>(null);
+
+  // ===== STAGE 3: PEERJS 2-PLAYER MULTIPLAYER STATE =====
+  const [mpMode, setMpMode] = useState<MultiplayerMode>('solo');
+  const [peerStatus, setPeerStatus] = useState<PeerConnStatus>('idle');
+  const [peerDetail, setPeerDetail] = useState<string>('');
+  const [roomCode, setRoomCode] = useState<string>('');
+  const [partnerConnected, setPartnerConnected] = useState(false);
+
+  const mpModeRef = useRef<MultiplayerMode>('solo');
+  mpModeRef.current = mpMode;
+  const remotePlayerRef = useRef<RemotePlayerState>(createInitialRemotePlayer());
+  const peerClientRef = useRef<PeerMultiplayerClient | null>(null);
+  const syncTickRef = useRef(0);
 
   const [streetRaceUi, setStreetRaceUi] = useState<StreetRaceState>({
     active: false,
@@ -239,10 +266,29 @@ export default function App() {
     targetX: null,
     targetY: null,
     drivingVehicleUid: null,
+    passengerVehicleUid: null,
+    shieldActive: false,
+    bubbleText: null,
+    bubbleExpiresAt: 0,
     robberImmunitySec: 4,
     safetyTipCooldown: 0,
     recklessCount: 0,
   });
+
+  // Activate Quiz Shield automatically whenever player is answering a Chinese quiz / modal!
+  useEffect(() => {
+    const isQuizShieldModal =
+      modal.type === 'quiz' ||
+      modal.type === 'arrest_quiz' ||
+      modal.type === 'inspector_quiz' ||
+      modal.type === 'typo_fix' ||
+      modal.type === 'graffiti_clean' ||
+      modal.type === 'radical_assemble' ||
+      modal.type === 'sidejob_fire' ||
+      modal.type === 'sidejob_ambulance' ||
+      modal.type === 'sidejob_icecream';
+    playerRef.current.shieldActive = isQuizShieldModal;
+  }, [modal.type]);
 
   const setActiveMission = useCallback((m: ActiveMission | null) => {
     missionRef.current = m;
@@ -264,6 +310,500 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToastText(null), 3800);
   }, []);
 
+  const applyLocalRobbery = useCallback(
+    (robberName: string, whileDriving: boolean) => {
+      if (playerRef.current.shieldActive) return;
+      playerRef.current.robberImmunitySec = 4.5;
+      const res = applyRobberSnatch();
+      playSFX('alarm', stateRef.current.soundOn);
+      if (res.lost > 0) {
+        const msg = whileDriving
+          ? `💰 小心！開車也被小偷順手摸走 🪙 ${res.lost}，快去香港銀行或 ATM 存錢！`
+          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}！快去香港銀行或 ATM 存錢，或換警察制服抓捕他！`;
+        showToast(msg);
+        speakCantonese(
+          whileDriving
+            ? `小心！開車都被小偷摸走咗${res.lost}個金幣！快去香港銀行或者ATM存錢！`
+            : `哎呀！被小偷搶走咗${res.lost}個金幣！快去香港銀行或者ATM存錢！`,
+          stateRef.current.soundOn
+        );
+      } else {
+        showToast(`😄 小偷翻了翻口袋發現你身上沒有現金，只好空手溜走了！`);
+      }
+    },
+    [applyRobberSnatch, showToast, stateRef]
+  );
+
+  // ===== PEERJS MESSAGE HANDLER (HOST-AUTHORITATIVE) =====
+  const handleNetMessage = useCallback(
+    (msg: NetMessage) => {
+      const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
+      const now = performance.now();
+
+      if (msg.type === 'player_state') {
+        const rp = remotePlayerRef.current;
+        rp.connected = true;
+        rp.role = msg.role;
+        rp.name = msg.name;
+        rp.targetX = msg.x;
+        rp.targetY = msg.y;
+        if (Math.hypot(rp.x - msg.x, rp.y - msg.y) > 420) {
+          rp.x = msg.x;
+          rp.y = msg.y;
+        }
+        rp.facing = msg.facing;
+        rp.angle = msg.angle;
+        rp.walkPhase = msg.walkPhase;
+        rp.career = msg.career;
+        rp.equipped = msg.equipped;
+        rp.drivingVehicleUid = msg.drivingVehicleUid;
+        rp.passengerVehicleUid = msg.passengerVehicleUid;
+        rp.shieldActive = msg.shieldActive;
+        rp.ownedHouses = msg.ownedHouses;
+        rp.savedHouseVehicles = msg.savedHouseVehicles;
+
+        // If Host receives Guest's driven vehicle telemetry, apply to authoritative vehicles list
+        if (role === 'host' && msg.drivenVehicle) {
+          const dv = vehiclesRef.current.find((v) => v.uid === msg.drivenVehicle!.uid);
+          if (dv && dv.driverId === 'guest') {
+            dv.x = msg.drivenVehicle.x;
+            dv.y = msg.drivenVehicle.y;
+            dv.angle = msg.drivenVehicle.angle;
+            dv.speed = msg.drivenVehicle.speed;
+            dv.fuel = msg.drivenVehicle.fuel;
+            dv.hp = msg.drivenVehicle.hp;
+            dv.jumpZ = msg.drivenVehicle.jumpZ;
+            dv.dirtyUntil = now + 700;
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'world_sync' && role === 'guest') {
+        // Guest applies Host-Authoritative Robbers (including exact 2-min prison countdown!)
+        for (const sr of msg.robbers) {
+          const localR = robbersRef.current.find((r) => r.id === sr.id);
+          if (localR) {
+            localR.x = sr.x;
+            localR.y = sr.y;
+            localR.walkPhase = sr.walkPhase;
+            localR.jailedSec = sr.jailedSec;
+            localR.taunt = sr.taunt;
+            localR.tauntTimer = sr.tauntTimer;
+          }
+        }
+        // Guest applies Host-Authoritative Vehicles (skip overwriting the exact vehicle Guest is actively steering unless Host bumped/revoked it)
+        for (const sv of msg.vehicles) {
+          let lv = vehiclesRef.current.find((v) => v.uid === sv.uid);
+          if (!lv) {
+            lv = {
+              uid: sv.uid,
+              typeId: sv.typeId,
+              category: sv.category,
+              x: sv.x,
+              y: sv.y,
+              angle: sv.angle,
+              speed: sv.speed,
+              fuel: sv.fuel,
+              hp: sv.hp,
+              jumpZ: sv.jumpZ,
+              jumpVelZ: 0,
+              district: 'campus',
+              spawnX: sv.x,
+              spawnY: sv.y,
+              savedHouseId: sv.savedHouseId,
+              custom: sv.custom,
+              driverId: sv.driverId,
+              passengerId: sv.passengerId,
+            };
+            vehiclesRef.current.push(lv);
+          } else {
+            lv.driverId = sv.driverId;
+            lv.passengerId = sv.passengerId;
+            lv.custom = sv.custom;
+            lv.savedHouseId = sv.savedHouseId;
+            const iAmDrivingThis =
+              playerRef.current.drivingVehicleUid === lv.uid && sv.driverId === 'guest';
+            if (!iAmDrivingThis) {
+              // Smooth blend for remote vehicles so movement is buttery smooth!
+              const dist = Math.hypot(sv.x - lv.x, sv.y - lv.y);
+              if (dist > 140) {
+                lv.x = sv.x;
+                lv.y = sv.y;
+              } else {
+                lv.x += (sv.x - lv.x) * 0.45;
+                lv.y += (sv.y - lv.y) * 0.45;
+              }
+              lv.angle = sv.angle;
+              lv.speed = sv.speed;
+              lv.fuel = sv.fuel;
+              lv.hp = sv.hp;
+              lv.jumpZ = sv.jumpZ;
+            } else {
+              // If Host resolved a major collision (>26px drift), gently reconcile
+              if (Math.hypot(sv.x - lv.x, sv.y - lv.y) > 26) {
+                lv.x += (sv.x - lv.x) * 0.4;
+                lv.y += (sv.y - lv.y) * 0.4;
+              }
+            }
+          }
+        }
+        // If Host kicked passenger because driver exited, clear local passenger state
+        if (playerRef.current.passengerVehicleUid) {
+          const pv = vehiclesRef.current.find((v) => v.uid === playerRef.current.passengerVehicleUid);
+          if (!pv || pv.passengerId !== 'guest') {
+            playerRef.current.passengerVehicleUid = null;
+            setIsPassengerUi(false);
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'vehicle_req' && role === 'host') {
+        const v = vehiclesRef.current.find((x) => x.uid === msg.uid);
+        if (msg.action === 'board') {
+          if (!v) {
+            peerClientRef.current?.send({
+              type: 'vehicle_res',
+              ok: false,
+              uid: msg.uid,
+              reason: '找不到該載具！',
+            });
+            return;
+          }
+          if (!v.driverId) {
+            v.driverId = 'guest';
+            v.dirtyUntil = now + 1500;
+            peerClientRef.current?.send({
+              type: 'vehicle_res',
+              ok: true,
+              uid: v.uid,
+              seat: 'driver',
+            });
+          } else if (v.driverId === 'host' && !v.passengerId && v.typeId !== 'bike') {
+            v.passengerId = 'guest';
+            v.dirtyUntil = now + 1500;
+            peerClientRef.current?.send({
+              type: 'vehicle_res',
+              ok: true,
+              uid: v.uid,
+              seat: 'passenger',
+            });
+            showToast('🤝 夥伴已坐上你的載具，一起出發吧！');
+          } else {
+            peerClientRef.current?.send({
+              type: 'vehicle_res',
+              ok: false,
+              uid: v.uid,
+              reason: v.typeId === 'bike' ? '🚲 單人自行車已被佔用！' : '🚗 該載具座位已滿！',
+            });
+          }
+        } else if (msg.action === 'exit' || msg.action === 'dock') {
+          if (v) {
+            if (v.driverId === 'guest') {
+              v.driverId = null;
+              v.speed = 0;
+              if (msg.x !== undefined) v.x = msg.x;
+              if (msg.y !== undefined) v.y = msg.y;
+              if (msg.angle !== undefined) v.angle = msg.angle;
+              // If Host was riding as passenger when Guest exited, keep vehicle in place
+              if (v.passengerId === 'host') {
+                v.passengerId = null;
+                playerRef.current.passengerVehicleUid = null;
+                setIsPassengerUi(false);
+                showToast('🚶 夥伴已停車下車，你也跟著下車囉！');
+              }
+            } else if (v.passengerId === 'guest') {
+              v.passengerId = null;
+              showToast('🚶 夥伴已下車步行！');
+            }
+            v.dirtyUntil = now + 1500;
+          }
+        } else if (msg.action === 'customize' && msg.custom) {
+          for (const veh of vehiclesRef.current) {
+            if (veh.typeId === msg.typeId) {
+              veh.custom = msg.custom;
+              veh.dirtyUntil = now + 1500;
+            }
+          }
+        } else if (msg.action === 'summon' && msg.typeId && msg.x !== undefined && msg.y !== undefined) {
+          const idx = vehiclesRef.current.findIndex((x) => x.uid === msg.uid);
+          const spawned: WorldVehicle = {
+            uid: msg.uid,
+            typeId: msg.typeId,
+            category: 'land',
+            x: msg.x,
+            y: msg.y,
+            angle: 0,
+            speed: 0,
+            fuel: 100,
+            hp: 100,
+            jumpZ: 0,
+            jumpVelZ: 0,
+            district: 'campus',
+            spawnX: msg.x,
+            spawnY: msg.y,
+            custom: msg.custom,
+            driverId: null,
+            passengerId: null,
+            dirtyUntil: now + 1500,
+          };
+          if (idx >= 0) vehiclesRef.current[idx] = spawned;
+          else vehiclesRef.current.push(spawned);
+        }
+        return;
+      }
+
+      if (msg.type === 'vehicle_res' && role === 'guest') {
+        if (!msg.ok) {
+          playSFX('bonk', stateRef.current.soundOn);
+          showToast(msg.reason || '🚗 該載具目前無法上車！');
+          return;
+        }
+        const veh = vehiclesRef.current.find((v) => v.uid === msg.uid);
+        if (!veh) return;
+        const spec = getVehicleSpec(veh.typeId);
+        if (msg.seat === 'driver') {
+          veh.driverId = 'guest';
+          playerRef.current.drivingVehicleUid = veh.uid;
+          playerRef.current.passengerVehicleUid = null;
+          setIsPassengerUi(false);
+          setDrivingLabel(spec.name);
+          setDrivingCategory(veh.category);
+          setDrivingFuel(veh.fuel);
+          setDrivingHp(veh.hp);
+          setDrivingCanSideJob(Boolean(spec.sideJobKind));
+          playSFX('magic', stateRef.current.soundOn);
+          showToast(`🚗 已上車駕駛「${spec.name}」！`);
+        } else if (msg.seat === 'passenger') {
+          veh.passengerId = 'guest';
+          playerRef.current.passengerVehicleUid = veh.uid;
+          playerRef.current.drivingVehicleUid = null;
+          setIsPassengerUi(true);
+          playSFX('magic', stateRef.current.soundOn);
+          showToast(`🤝 已坐上夥伴的「${spec.name}」一起出發！按空白鍵可隨時下車`);
+        }
+        return;
+      }
+
+      if (msg.type === 'robber_event') {
+        if (msg.event === 'robbed_you') {
+          applyLocalRobbery(msg.robberName || '條紋衣神秘人', Boolean(msg.whileDriving));
+        } else if (msg.event === 'trigger_arrest_quiz' && msg.robberId) {
+          const question = buildArrestQuestion(stateRef.current.gradeLevel);
+          playSFX('magic', stateRef.current.soundOn);
+          setModal({
+            type: 'arrest_quiz',
+            robberId: msg.robberId,
+            robberName: msg.robberName || '條紋衣神秘人',
+            question,
+          });
+        } else if (msg.event === 'arrest_result' && role === 'host' && msg.robberId) {
+          const robber = robbersRef.current.find((r) => r.id === msg.robberId);
+          if (msg.success && robber) {
+            robber.jailedSec = 120;
+            const slot = PRISON_CELL.slots[robber.cellSlot] ?? PRISON_CELL.slots[0];
+            robber.x = slot.x;
+            robber.y = slot.y;
+            robber.taunt = null;
+            setJailedRobbers(
+              robbersRef.current
+                .filter((r) => r.jailedSec > 0)
+                .map((r) => ({ id: r.id, name: r.name, jailedSec: r.jailedSec }))
+            );
+            // Shared Co-op Arrest Bonus for Host too!
+            addCoins(30);
+            playSFX('win', stateRef.current.soundOn);
+            showToast(`🚔 夥伴成功逮捕「${robber.name}」送進監獄 2 分鐘！你獲得雙人合作獎金 +30 🪙！`);
+          } else if (robber) {
+            robber.cooldown = 4.5;
+            robber.patrolIdx = (robber.patrolIdx + 2) % robber.patrol.length;
+          }
+        } else if (msg.event === 'coop_arrest_bonus') {
+          const bonus = msg.coins ?? 30;
+          addCoins(bonus);
+          playSFX('win', stateRef.current.soundOn);
+          showToast(`🤝 夥伴成功將「${msg.robberName ?? '小偷'}」關進監獄 2 分鐘！共享破案合作獎金 +${bonus} 🪙！`);
+        }
+        return;
+      }
+
+      if (msg.type === 'chat_bubble') {
+        remotePlayerRef.current.bubbleText = msg.text;
+        remotePlayerRef.current.bubbleExpiresAt = performance.now() + 5500;
+        playSFX('coin', stateRef.current.soundOn);
+        showToast(`💬 夥伴說：「${msg.text}」`);
+        return;
+      }
+
+      if (msg.type === 'bank_transfer' && msg.amount > 0) {
+        addCoins(msg.amount);
+        playSFX('win', stateRef.current.soundOn);
+        showToast(`💸 收到來自夥伴「${msg.fromName}」的銀行轉帳 +🪙 ${msg.amount}！`);
+        speakCantonese(`收到夥伴轉帳${msg.amount}個金幣！`, stateRef.current.soundOn);
+      }
+    },
+    [addCoins, applyLocalRobbery, showToast, stateRef]
+  );
+
+  const handleNetMessageRef = useRef(handleNetMessage);
+  handleNetMessageRef.current = handleNetMessage;
+
+  const ensurePeerClient = useCallback(() => {
+    if (!peerClientRef.current) {
+      peerClientRef.current = new PeerMultiplayerClient({
+        onStatusChange: (status, code, detail) => {
+          setPeerStatus(status);
+          setRoomCode(code);
+          if (detail) setPeerDetail(detail);
+        },
+        onMessage: (msg) => handleNetMessageRef.current(msg),
+        onPeerConnected: () => {
+          remotePlayerRef.current.connected = true;
+          setPartnerConnected(true);
+          showToast('🤝 雙人連線成功！現在兩人在同一個香港海陸世界一起冒險囉！');
+          // Host immediately sends a full world snapshot on join!
+          if (mpModeRef.current === 'host') {
+            peerClientRef.current?.send({
+              type: 'world_sync',
+              full: true,
+              robbers: serializeRobbers(robbersRef.current),
+              vehicles: serializeVehicles(vehiclesRef.current, performance.now(), true),
+            });
+          }
+        },
+        onPeerDisconnected: () => {
+          remotePlayerRef.current.connected = false;
+          setPartnerConnected(false);
+          // Release any vehicles held by disconnected partner
+          for (const v of vehiclesRef.current) {
+            if (mpModeRef.current === 'host') {
+              if (v.driverId === 'guest') v.driverId = null;
+              if (v.passengerId === 'guest') v.passengerId = null;
+            }
+          }
+          showToast('⚠️ 夥伴已離線，仍可繼續在城市自由冒險！');
+        },
+      });
+    }
+    return peerClientRef.current;
+  }, [showToast]);
+
+  useEffect(() => {
+    return () => {
+      peerClientRef.current?.destroy();
+    };
+  }, []);
+
+  // Periodic ~20Hz PeerJS Sync Loop (optimized: stationary vehicles only sync every ~2s!)
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      const client = peerClientRef.current;
+      if (!client || !client.isConnected()) return;
+      const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
+      const p = playerRef.current;
+      const st = stateRef.current;
+      const now = performance.now();
+
+      const driven = p.drivingVehicleUid
+        ? vehiclesRef.current.find((v) => v.uid === p.drivingVehicleUid)
+        : undefined;
+
+      client.send({
+        type: 'player_state',
+        role,
+        name: role === 'host' ? '房主夥伴' : '來訪夥伴',
+        x: Math.round(p.x * 10) / 10,
+        y: Math.round(p.y * 10) / 10,
+        facing: p.facing,
+        angle: Math.round(p.angle * 1000) / 1000,
+        walkPhase: Math.round(p.walkPhase * 100) / 100,
+        career: st.career,
+        equipped: st.equipped,
+        drivingVehicleUid: p.drivingVehicleUid,
+        passengerVehicleUid: p.passengerVehicleUid,
+        shieldActive: p.shieldActive,
+        ownedHouses: st.ownedHouses,
+        savedHouseVehicles: st.savedHouseVehicles,
+        drivenVehicle: driven
+          ? {
+              uid: driven.uid,
+              x: Math.round(driven.x * 10) / 10,
+              y: Math.round(driven.y * 10) / 10,
+              angle: Math.round(driven.angle * 1000) / 1000,
+              speed: Math.round(driven.speed * 10) / 10,
+              fuel: Math.round(driven.fuel),
+              hp: Math.round(driven.hp),
+              jumpZ: Math.round(driven.jumpZ * 10) / 10,
+            }
+          : undefined,
+      });
+
+      if (role === 'host') {
+        syncTickRef.current += 1;
+        const full = syncTickRef.current % 36 === 0;
+        client.send({
+          type: 'world_sync',
+          full,
+          robbers: serializeRobbers(robbersRef.current),
+          vehicles: serializeVehicles(vehiclesRef.current, now, full),
+        });
+      }
+    }, 55);
+    return () => window.clearInterval(iv);
+  }, [stateRef]);
+
+  const handleSelectSolo = useCallback(() => {
+    peerClientRef.current?.destroy();
+    remotePlayerRef.current.connected = false;
+    setPartnerConnected(false);
+    setMpMode('solo');
+    setPeerStatus('idle');
+    setPeerDetail('');
+    setRoomCode('');
+  }, []);
+
+  const handleCreateHostRoom = useCallback(() => {
+    setMpMode('host');
+    const client = ensurePeerClient();
+    client.createHostRoom();
+  }, [ensurePeerClient]);
+
+  const handleJoinRoom = useCallback(
+    (code: string) => {
+      setMpMode('guest');
+      const client = ensurePeerClient();
+      client.joinRoom(code);
+    },
+    [ensurePeerClient]
+  );
+
+  const handleSendQuickChat = useCallback(
+    (text: string) => {
+      playerRef.current.bubbleText = text;
+      playerRef.current.bubbleExpiresAt = performance.now() + 5500;
+      peerClientRef.current?.send({ type: 'chat_bubble', text });
+      playSFX('coin', stateRef.current.soundOn);
+      speakCantonese(text, stateRef.current.soundOn);
+    },
+    [stateRef]
+  );
+
+  const handleTransferToPartner = useCallback(
+    (amount: number, fromBank: boolean): boolean => {
+      if (!partnerConnected || amount <= 0) return false;
+      const ok = fromBank ? withdrawBank(amount) && spendCoins(amount) : spendCoins(amount);
+      if (!ok) return false;
+      peerClientRef.current?.send({
+        type: 'bank_transfer',
+        amount,
+        fromName: mpModeRef.current === 'host' ? '房主夥伴' : '來訪夥伴',
+      });
+      return true;
+    },
+    [partnerConnected, withdrawBank, spendCoins]
+  );
+
   useEffect(() => {
     const unlock = () => unlockAudioForMobile();
     window.addEventListener('pointerdown', unlock, { once: true });
@@ -274,7 +814,6 @@ export default function App() {
     };
   }, []);
 
-  // Periodic GTA Phone Booth ringing + Shop passive dividends + Flash sale rotation + Street random encounters
   useEffect(() => {
     const phoneIv = setInterval(() => {
       if (showWelcome || missionRef.current || ringingPhoneRef.current) return;
@@ -351,8 +890,8 @@ export default function App() {
       playSFX('magic', stateRef.current.soundOn);
       showToast(
         grade === 'high'
-          ? '🎓 高年級挑戰模式！看彌敦道、櫻桃街、青衣島招牌展開冒險吧！'
-          : '🏙️ 歡迎來到香港海陸沙盒世界！收購店鋪、開公務車副業、飛往青衣島吧！'
+          ? '🎓 高年級挑戰模式！看彌敦道、油蔴地天主教小學（海泓道）與啟德機場招牌展開冒險吧！'
+          : '🏙️ 歡迎來到香港海陸雙人沙盒！注意開車也可能被小偷偷錢，快去香港銀行或 ATM 存錢！'
       );
       speakCantonese('歡迎嚟到城市文字大冒險！香港街區同青衣島任你自由探索！', stateRef.current.soundOn);
     },
@@ -392,7 +931,7 @@ export default function App() {
             uid: `v_mission_taxi_${Date.now()}`,
             typeId: 'taxi_cab',
             category: 'land',
-            x: playerRef.current.x + 52,
+            x: playerRef.current.x + 56,
             y: playerRef.current.y,
             angle: 0,
             speed: 0,
@@ -401,8 +940,11 @@ export default function App() {
             jumpZ: 0,
             jumpVelZ: 0,
             district: currentDistrict,
-            spawnX: playerRef.current.x + 52,
+            spawnX: playerRef.current.x + 56,
             spawnY: playerRef.current.y,
+            driverId: null,
+            passengerId: null,
+            dirtyUntil: performance.now() + 1200,
           });
         }
       }
@@ -433,7 +975,6 @@ export default function App() {
     [completeReward, setActiveMission, stateRef]
   );
 
-  // ===== STAGE 2: VEHICLE SIDE-JOBS (FIRE / AMBULANCE / ICE CREAM) =====
   const assignNextSideJob = useCallback(
     (kind: 'fire' | 'ambulance' | 'icecream', streak: number) => {
       if (kind === 'fire') {
@@ -469,11 +1010,11 @@ export default function App() {
           kind: 'icecream',
           streak,
           targetBuildingId: 'community_park',
-          targetName: '櫻桃街公園／陽光小學',
-          prompt: '開到櫻桃街公園或陽光小學附近，按 H 鍵鳴喇叭吸引路人排隊點單！',
+          targetName: '櫻桃街公園／油蔴地天主教小學（海泓道）',
+          prompt: '開到櫻桃街公園或油蔴地天主教小學（海泓道）附近，按 H 鍵鳴喇叭吸引路人排隊點單！',
         });
-        showToast('🍦 冰淇淋車開工！開到櫻桃街公園或陽光小學旁按 H 鍵（或點喇叭）就能出餐！');
-        speakCantonese('冰淇淋車開工喇！去櫻桃街公園或者陽光小學撳喇叭吸引客人啦！', stateRef.current.soundOn);
+        showToast('🍦 冰淇淋車開工！開到櫻桃街公園或油蔴地天主教小學（海泓道）旁按 H 鍵就能出餐！');
+        speakCantonese('冰淇淋車開工喇！去櫻桃街公園或者海泓道小學撳喇叭吸引客人啦！', stateRef.current.soundOn);
       }
     },
     [setActiveSideJob, showToast, stateRef]
@@ -492,12 +1033,14 @@ export default function App() {
       return;
     }
     if (spec.sideJobKind === 'icecream') {
-      // Allow opening ice cream customer queue immediately!
       const streak = activeSideJobRef.current?.kind === 'icecream' ? activeSideJobRef.current.streak : 0;
       setModal({ type: 'sidejob_icecream', streak });
       return;
     }
-    assignNextSideJob(spec.sideJobKind, activeSideJobRef.current?.kind === spec.sideJobKind ? activeSideJobRef.current.streak : 0);
+    assignNextSideJob(
+      spec.sideJobKind,
+      activeSideJobRef.current?.kind === spec.sideJobKind ? activeSideJobRef.current.streak : 0
+    );
   }, [assignNextSideJob, showToast]);
 
   const handleHonkHorn = useCallback(() => {
@@ -518,7 +1061,7 @@ export default function App() {
         setModal({ type: 'sidejob_icecream', streak });
         return;
       }
-      showToast('🍦 叮噹！開近「櫻桃街公園」或「陽光小學」按喇叭就能吸引小朋友排隊買雪糕！');
+      showToast('🍦 叮噹！開近「櫻桃街公園」或「油蔴地天主教小學（海泓道）」按喇叭就能吸引小朋友排隊買雪糕！');
       return;
     }
     showToast('📣 叭叭！禮貌鳴笛提醒前方注意安全！');
@@ -567,7 +1110,6 @@ export default function App() {
     [modal, completeReward, closeModal, showToast, assignNextSideJob, setActiveSideJob]
   );
 
-  // ===== STAGE 2: GOLDEN RADICALS, STUNTS, INSPECTOR, STREET RACE, FLIGHT =====
   const handleGoldenRadicalCollect = useCallback(
     (radicalId: string) => {
       const gr = GOLDEN_RADICALS.find((g) => g.id === radicalId);
@@ -702,6 +1244,8 @@ export default function App() {
 
       closeModal();
       playerRef.current.drivingVehicleUid = null;
+      playerRef.current.passengerVehicleUid = null;
+      setIsPassengerUi(false);
       setDrivingLabel(null);
       setDrivingCategory(null);
       setDrivingFuel(null);
@@ -770,28 +1314,33 @@ export default function App() {
   );
 
   const handleRobberHit = useCallback(
-    (robber: RobberEntity) => {
-      playerRef.current.robberImmunitySec = 6.5;
-      const res = applyRobberSnatch();
-      playSFX('alarm', stateRef.current.soundOn);
-      if (res.lost > 0) {
-        showToast(
-          `💰 哎呀！被${robber.name}搶走了 🪙 ${res.lost}！記得去「香港銀行」或街口「ATM」存錢，或換警察制服抓捕他！`
-        );
-        speakCantonese(
-          `哎呀！被條紋衣小偷搶走咗${res.lost}個金幣！快去香港銀行或者ATM存錢！`,
-          stateRef.current.soundOn
-        );
-      } else {
-        showToast(`😄 ${robber.name}翻了翻口袋發現你身上沒有現金，只好空手溜走了！`);
+    (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => {
+      if (actorId === 'remote') {
+        peerClientRef.current?.send({
+          type: 'robber_event',
+          event: 'robbed_you',
+          robberName: robber.name,
+          whileDriving,
+        });
+        return;
       }
+      applyLocalRobbery(robber.name, whileDriving);
     },
-    [applyRobberSnatch, stateRef, showToast]
+    [applyLocalRobbery]
   );
 
   const handlePoliceCatchRobber = useCallback(
-    (robber: RobberEntity) => {
+    (robber: RobberEntity, actorId: 'local' | 'remote') => {
       if (robber.jailedSec > 0) return;
+      if (actorId === 'remote') {
+        peerClientRef.current?.send({
+          type: 'robber_event',
+          event: 'trigger_arrest_quiz',
+          robberId: robber.id,
+          robberName: robber.name,
+        });
+        return;
+      }
       const question = buildArrestQuestion(stateRef.current.gradeLevel);
       playSFX('magic', stateRef.current.soundOn);
       setModal({
@@ -806,18 +1355,37 @@ export default function App() {
 
   const handleArrestSuccess = useCallback(
     (robberId: string, robberName: string) => {
-      const robber = robbersRef.current.find((r) => r.id === robberId);
-      if (robber) {
-        robber.jailedSec = 120; // EXACTLY 2 MINUTES in Police Station Prison Cell!
-        const slot = PRISON_CELL.slots[robber.cellSlot] ?? PRISON_CELL.slots[0];
-        robber.x = slot.x;
-        robber.y = slot.y;
-        robber.taunt = null;
-        setJailedRobbers(
-          robbersRef.current
-            .filter((r) => r.jailedSec > 0)
-            .map((r) => ({ id: r.id, name: r.name, jailedSec: r.jailedSec }))
-        );
+      if (mpModeRef.current === 'guest') {
+        // Tell Host to authoritatively lock the robber into Prison Cell for 120 seconds!
+        peerClientRef.current?.send({
+          type: 'robber_event',
+          event: 'arrest_result',
+          robberId,
+          robberName,
+          success: true,
+        });
+      } else {
+        const robber = robbersRef.current.find((r) => r.id === robberId);
+        if (robber) {
+          robber.jailedSec = 120;
+          const slot = PRISON_CELL.slots[robber.cellSlot] ?? PRISON_CELL.slots[0];
+          robber.x = slot.x;
+          robber.y = slot.y;
+          robber.taunt = null;
+          setJailedRobbers(
+            robbersRef.current
+              .filter((r) => r.jailedSec > 0)
+              .map((r) => ({ id: r.id, name: r.name, jailedSec: r.jailedSec }))
+          );
+        }
+        if (partnerConnected) {
+          peerClientRef.current?.send({
+            type: 'robber_event',
+            event: 'coop_arrest_bonus',
+            robberName,
+            coins: 30,
+          });
+        }
       }
       const summary = completeReward(
         `🚔 成功逮捕「${robberName}」！`,
@@ -825,23 +1393,35 @@ export default function App() {
         45,
         1,
         undefined,
-        '🔒 已押入警察局監獄關押整整 2 分鐘！走去警察局就能看見他在牢房裡喔！'
+        partnerConnected
+          ? '🔒 已押入警察局監獄關押 2 分鐘！夥伴亦同步獲得 +30 🪙 合作獎金！'
+          : '🔒 已押入警察局監獄關押整整 2 分鐘！走去警察局就能看見他在牢房裡喔！'
       );
       setModal({ type: 'mission_complete', summary });
     },
-    [completeReward]
+    [completeReward, partnerConnected]
   );
 
   const handleArrestFailed = useCallback(
     (robberId: string, robberName: string) => {
       closeModal();
-      const robber = robbersRef.current.find((r) => r.id === robberId);
-      if (robber) {
-        robber.cooldown = 4.5;
-        robber.patrolIdx = (robber.patrolIdx + 2) % robber.patrol.length;
-        robber.x = Math.min(2620, Math.max(180, robber.x + 110));
-        robber.taunt = '哈哈答錯了，我先溜囉！';
-        robber.tauntTimer = 3.2;
+      if (mpModeRef.current === 'guest') {
+        peerClientRef.current?.send({
+          type: 'robber_event',
+          event: 'arrest_result',
+          robberId,
+          robberName,
+          success: false,
+        });
+      } else {
+        const robber = robbersRef.current.find((r) => r.id === robberId);
+        if (robber) {
+          robber.cooldown = 4.5;
+          robber.patrolIdx = (robber.patrolIdx + 2) % robber.patrol.length;
+          robber.x = Math.min(2620, Math.max(180, robber.x + 110));
+          robber.taunt = '哈哈答錯了，我先溜囉！';
+          robber.tauntTimer = 3.2;
+        }
       }
       showToast(`💨 哎呀！「${robberName}」趁亂逃跑了，快重新追捕他！`);
     },
@@ -882,6 +1462,9 @@ export default function App() {
         spawnY: slot.y,
         savedHouseId: houseId,
         custom,
+        driverId: null,
+        passengerId: null,
+        dirtyUntil: performance.now() + 1200,
       };
       if (existingIdx >= 0) vehiclesRef.current[existingIdx] = parked;
       else vehiclesRef.current.push(parked);
@@ -910,7 +1493,6 @@ export default function App() {
       const b = getBuildingById(buildingId);
       if (!b) return;
 
-      // 0a. Active Side-Job building triggers (Fire Truck / Ambulance)
       const sj = activeSideJobRef.current;
       if (sj?.kind === 'fire' && sj.targetBuildingId === b.id) {
         setModal({ type: 'sidejob_fire', buildingName: b.name, streak: sj.streak });
@@ -927,7 +1509,6 @@ export default function App() {
         return;
       }
 
-      // 0b. Lost Item Return
       if (
         lostItemRef.current.active &&
         lostItemRef.current.pickedUp &&
@@ -950,7 +1531,6 @@ export default function App() {
         return;
       }
 
-      // 0c. Gas Station & Auto Shop
       if (b.kind === 'gas_station') {
         const activeVeh = playerRef.current.drivingVehicleUid
           ? vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid)
@@ -987,7 +1567,6 @@ export default function App() {
         return;
       }
 
-      // 1. Active Main Missions
       const m = missionRef.current;
       if (m?.type === 'delivery') {
         if (m.targetBuildingId === b.id) {
@@ -1019,7 +1598,6 @@ export default function App() {
         }
       }
 
-      // 2. Standard & Acquirable Buildings
       if (b.kind === 'bank') {
         setModal({ type: 'bank', sourceName: b.name });
         return;
@@ -1059,9 +1637,11 @@ export default function App() {
     const prompt = nearbyPromptRef.current;
     if (!prompt || autoRideRef.current.active || flightAnimRef.current.active) return;
 
+    const localRole: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
+
     if (prompt.kind === 'robber_arrest') {
       const r = robbersRef.current.find((x) => x.id === prompt.targetId);
-      if (r) handlePoliceCatchRobber(r);
+      if (r) handlePoliceCatchRobber(r, 'local');
       return;
     }
 
@@ -1086,6 +1666,69 @@ export default function App() {
       return;
     }
 
+    // Exit passenger seat (from Partner's Car or Boat!)
+    if (prompt.kind === 'exit_passenger') {
+      const uid = playerRef.current.passengerVehicleUid;
+      const veh = vehiclesRef.current.find((v) => v.uid === uid);
+      playerRef.current.passengerVehicleUid = null;
+      setIsPassengerUi(false);
+      if (veh) {
+        if (veh.category === 'boat') {
+          const pier = WOODEN_PIERS.find((p) => p.id === prompt.targetId);
+          if (pier) {
+            playerRef.current.x = pier.disembarkX;
+            playerRef.current.y = pier.disembarkY;
+          }
+        } else {
+          const offsets = [
+            [0, 32],
+            [0, -32],
+            [-34, 0],
+            [34, 0],
+          ];
+          const safe = offsets.find(
+            ([ox, oy]) => !collidesWithWorldObstacle(veh.x + ox, veh.y + oy, 13, false)
+          );
+          playerRef.current.x = safe ? veh.x + safe[0] : veh.x;
+          playerRef.current.y = safe ? veh.y + safe[1] : veh.y;
+        }
+        if (localRole === 'guest') {
+          peerClientRef.current?.send({ type: 'vehicle_req', action: 'exit', uid: veh.uid });
+        } else if (veh.passengerId === 'host') {
+          veh.passengerId = null;
+          veh.dirtyUntil = performance.now() + 1200;
+        }
+      }
+      playSFX('coin', stateRef.current.soundOn);
+      showToast('🚶 已離開夥伴的載具，恢復步行！');
+      return;
+    }
+
+    // Board partner's car or boat as passenger!
+    if (prompt.kind === 'ride_passenger') {
+      const veh = vehiclesRef.current.find((v) => v.uid === prompt.targetId);
+      if (!veh) return;
+      if (veh.typeId === 'bike') {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast('🚲 單人自行車已被夥伴騎乘，請選擇雙人汽車或船隻共乘！');
+        return;
+      }
+      if (localRole === 'guest') {
+        peerClientRef.current?.send({ type: 'vehicle_req', action: 'board', uid: veh.uid });
+        return;
+      }
+      // Host boarding Guest's driven vehicle as passenger
+      if (!veh.passengerId) {
+        veh.passengerId = 'host';
+        veh.dirtyUntil = performance.now() + 1200;
+        playerRef.current.passengerVehicleUid = veh.uid;
+        setIsPassengerUi(true);
+        playSFX('magic', stateRef.current.soundOn);
+        showToast(`🤝 已坐上夥伴的「${getVehicleSpec(veh.typeId).name}」一起同乘出發！`);
+      }
+      return;
+    }
+
     if (prompt.kind === 'dock_boat') {
       const pier = WOODEN_PIERS.find((p) => p.id === prompt.targetId);
       const boat = vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid);
@@ -1093,6 +1736,9 @@ export default function App() {
         boat.x = pier.boatSpotX;
         boat.y = pier.boatSpotY;
         boat.speed = 0;
+        boat.driverId = null;
+        boat.passengerId = null;
+        boat.dirtyUntil = performance.now() + 1400;
         playerRef.current.drivingVehicleUid = null;
         playerRef.current.x = pier.disembarkX;
         playerRef.current.y = pier.disembarkY;
@@ -1101,8 +1747,18 @@ export default function App() {
         setDrivingFuel(null);
         setDrivingHp(null);
         setDrivingCanSideJob(false);
+        if (localRole === 'guest') {
+          peerClientRef.current?.send({
+            type: 'vehicle_req',
+            action: 'dock',
+            uid: boat.uid,
+            x: boat.x,
+            y: boat.y,
+            angle: boat.angle,
+          });
+        }
         playSFX('coin', stateRef.current.soundOn);
-        showToast(`⚓ 已靠岸「${pier.name}」並下船步行！`);
+        showToast(`⚓ 已靠岸「${pier.name}」並下船步行！船隻停留在原地供隨時再出發！`);
       }
       return;
     }
@@ -1117,6 +1773,9 @@ export default function App() {
       setDrivingCanSideJob(false);
       if (veh) {
         veh.speed = 0;
+        veh.driverId = null;
+        veh.passengerId = null;
+        veh.dirtyUntil = performance.now() + 1400;
         const parkingMatch = findOwnedHouseParkingAt(veh.x, veh.y, stateRef.current.ownedHouses);
         if (parkingMatch) {
           const slot = parkingMatch.house.parkingZone!.slots[parkingMatch.slotIndex];
@@ -1128,6 +1787,16 @@ export default function App() {
           saveVehicleToHouse(parkingMatch.house.id, parkingMatch.slotIndex, veh.typeId, custom);
           playerRef.current.x = slot.x;
           playerRef.current.y = slot.y - 34;
+          if (localRole === 'guest') {
+            peerClientRef.current?.send({
+              type: 'vehicle_req',
+              action: 'exit',
+              uid: veh.uid,
+              x: veh.x,
+              y: veh.y,
+              angle: 0,
+            });
+          }
           playSFX('win', stateRef.current.soundOn);
           showToast(
             `🅿️ 已將改裝愛車「${getVehicleSpec(veh.typeId).name}」永久停入「${parkingMatch.house.name}」私人停車場保存！`
@@ -1149,9 +1818,19 @@ export default function App() {
         );
         playerRef.current.x = safe ? veh.x + safe[0] : veh.x;
         playerRef.current.y = safe ? veh.y + safe[1] : veh.y;
+        if (localRole === 'guest') {
+          peerClientRef.current?.send({
+            type: 'vehicle_req',
+            action: 'exit',
+            uid: veh.uid,
+            x: veh.x,
+            y: veh.y,
+            angle: veh.angle,
+          });
+        }
       }
       playSFX('coin', stateRef.current.soundOn);
-      showToast('🚶 已停車下車，切換為步行模式！');
+      showToast('🚶 已停車下車，載具停在原地保留！');
       return;
     }
 
@@ -1165,6 +1844,18 @@ export default function App() {
         setModal({ type: 'garage' });
         return;
       }
+      // In 2P Guest mode, ask Host to authoritatively grant Driver / Passenger seat (Anti-Hijack!)
+      if (localRole === 'guest' && partnerConnected) {
+        peerClientRef.current?.send({ type: 'vehicle_req', action: 'board', uid: veh.uid });
+        return;
+      }
+      if (veh.driverId && veh.driverId !== localRole) {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast('🚗 夥伴正在駕駛這台載具喔！');
+        return;
+      }
+      veh.driverId = localRole;
+      veh.dirtyUntil = performance.now() + 1400;
       playerRef.current.drivingVehicleUid = veh.uid;
       playerRef.current.targetX = null;
       playerRef.current.targetY = null;
@@ -1179,7 +1870,7 @@ export default function App() {
           ? `🚤 已登上「${spec.name}」！車船廣播已開啟（按 R 換台），開往青衣島吧！`
           : spec.sideJobKind
             ? `🚨 已坐上「${spec.name}」！按 J 鍵立即開啟連勝公務副業，按 R 切換城市廣播！`
-            : `🚗 已坐上「${spec.name}」！城市廣播已啟動（按 R 換台 · H 喇叭）！`
+            : `🚗 已坐上「${spec.name}」！注意：開車撞到小偷也照樣會被偷錢喔！`
       );
       return;
     }
@@ -1225,6 +1916,7 @@ export default function App() {
     handleOpenBuilding,
     handlePoliceCatchRobber,
     handleStartStreetRace,
+    partnerConnected,
     saveVehicleToHouse,
     showToast,
     stateRef,
@@ -1255,7 +1947,7 @@ export default function App() {
       setAutoRideUi({ ...ride });
       playSFX('magic', stateRef.current.soundOn);
       speakCantonese(
-        `出發喇！搭乘${fromStop.mode === 'bus' ? '公車' : '的士'}前往${toStop.name}！`,
+        `出發喇！搭乘${fromStop.mode === 'bus' ? '巴士' : '的士'}前往${toStop.name}！`,
         stateRef.current.soundOn
       );
     },
@@ -1312,9 +2004,22 @@ export default function App() {
       const p = playerRef.current;
       const spawnX = Math.min(2660, Math.max(120, p.x + 56));
       const spawnY = p.y;
-      const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === 'v_summoned_custom');
+      const uid = mpModeRef.current === 'guest' ? 'v_summoned_guest' : 'v_summoned_custom';
+      const custom = stateRef.current.vehicleCustoms[vehicleTypeId];
+      if (mpModeRef.current === 'guest' && partnerConnected) {
+        peerClientRef.current?.send({
+          type: 'vehicle_req',
+          action: 'summon',
+          uid,
+          typeId: vehicleTypeId,
+          x: spawnX,
+          y: spawnY,
+          custom,
+        });
+      }
+      const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === uid);
       const newVeh: WorldVehicle = {
-        uid: 'v_summoned_custom',
+        uid,
         typeId: vehicleTypeId,
         category: 'land',
         x: spawnX,
@@ -1328,12 +2033,15 @@ export default function App() {
         district: currentDistrict,
         spawnX,
         spawnY,
-        custom: stateRef.current.vehicleCustoms[vehicleTypeId],
+        custom,
+        driverId: null,
+        passengerId: null,
+        dirtyUntil: performance.now() + 1400,
       };
       if (existingIdx >= 0) vehiclesRef.current[existingIdx] = newVeh;
       else vehiclesRef.current.push(newVeh);
     },
-    [currentDistrict, stateRef]
+    [currentDistrict, partnerConnected, stateRef]
   );
 
   const handleStartReview = useCallback(() => {
@@ -1401,6 +2109,8 @@ export default function App() {
       <GameCanvas
         stateRef={stateRef}
         playerRef={playerRef}
+        remotePlayerRef={remotePlayerRef}
+        mpModeRef={mpModeRef}
         vehiclesRef={vehiclesRef}
         robbersRef={robbersRef}
         missionRef={missionRef}
@@ -1448,16 +2158,15 @@ export default function App() {
         onHonkKey={handleHonkHorn}
         onSideJobKey={handleStartSideJob}
         onRadioCycleKey={() => {
-          if (playerRef.current.drivingVehicleUid) {
+          if (playerRef.current.drivingVehicleUid || playerRef.current.passengerVehicleUid) {
             cycleRadioChannel();
             playSFX('coin', stateRef.current.soundOn);
           }
         }}
       />
 
-      {/* GTA-style Car/Boat 3-Channel City Radio Ticker */}
       <CityRadioBar
-        visible={Boolean(drivingLabel) && !showWelcome && modal.type === 'none'}
+        visible={(Boolean(drivingLabel) || isPassengerUi) && !showWelcome && modal.type === 'none'}
         state={state}
         robbers={robbersRef.current}
         onSetChannel={(ch) => {
@@ -1479,15 +2188,21 @@ export default function App() {
         drivingFuel={drivingFuel}
         drivingHp={drivingHp}
         drivingCanSideJob={drivingCanSideJob}
+        isPassenger={isPassengerUi}
         jailedRobbers={jailedRobbers}
         autoRide={autoRideUi}
         reviewCount={reviewChars.length}
         toastText={toastText}
+        mpMode={mpMode}
+        peerStatus={peerStatus}
+        roomCode={roomCode}
+        partnerConnected={partnerConnected}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
         onActionPress={handleSpaceAction}
         onStartSideJob={handleStartSideJob}
         onHonkHorn={handleHonkHorn}
+        onSendQuickChat={handleSendQuickChat}
         onUseHourglass={handleUseHourglass}
         onOpenInspectorQuiz={() => setModal({ type: 'inspector_quiz' })}
         onReplayMissionVoice={() => {
@@ -1500,7 +2215,7 @@ export default function App() {
         onToggleArrow={handleToggleArrow}
         onBankHint={() => {
           playSFX('coin', state.soundOn);
-          showToast('🏦 存提款請親自前往「市政廣場・香港銀行」或各區街口「ATM 提款機」（看小地圖綠點）！');
+          showToast('🏦 存提款與夥伴轉帳請親自前往「市政廣場・香港銀行」或各區街口「ATM 提款機」（看小地圖綠點）！');
         }}
         onOpenGarage={() => setModal({ type: 'garage' })}
         onOpenCareer={() => setModal({ type: 'career' })}
@@ -1515,7 +2230,18 @@ export default function App() {
         onOpenParent={() => setModal({ type: 'parent' })}
       />
 
-      {showWelcome && <WelcomeModal onStart={handleStartGame} />}
+      {showWelcome && (
+        <WelcomeModal
+          mpMode={mpMode}
+          peerStatus={peerStatus}
+          peerDetail={peerDetail}
+          roomCode={roomCode}
+          onSelectSolo={handleSelectSolo}
+          onCreateHostRoom={handleCreateHostRoom}
+          onJoinRoom={handleJoinRoom}
+          onStart={handleStartGame}
+        />
+      )}
 
       {modal.type === 'airport' && (
         <AirportModal
@@ -1541,10 +2267,24 @@ export default function App() {
           onRepaint={(typeId, hex, cost) => {
             if (!spendCoins(cost)) return;
             applyVehicleCustom(typeId, { bodyColor: hex });
+            const nextCustom = {
+              ...(stateRef.current.vehicleCustoms[typeId] ?? { speedLevel: 0, hornSound: 'classic' as const }),
+              bodyColor: hex,
+            };
             for (const v of vehiclesRef.current) {
               if (v.typeId === typeId) {
-                v.custom = { ...(v.custom ?? { speedLevel: 0, hornSound: 'classic' }), bodyColor: hex };
+                v.custom = nextCustom;
+                v.dirtyUntil = performance.now() + 1500;
               }
+            }
+            if (mpModeRef.current === 'guest' && partnerConnected) {
+              peerClientRef.current?.send({
+                type: 'vehicle_req',
+                action: 'customize',
+                uid: activeVehicleObj?.uid ?? '',
+                typeId,
+                custom: nextCustom,
+              });
             }
             if (stateRef.current.whistleStars > 0) {
               clearWhistleStars();
@@ -1558,6 +2298,7 @@ export default function App() {
             for (const v of vehiclesRef.current) {
               if (v.typeId === typeId) {
                 v.custom = { ...(v.custom ?? { speedLevel: 0, hornSound: 'classic' }), speedLevel: 1 };
+                v.dirtyUntil = performance.now() + 1500;
               }
             }
             playSFX('win', state.soundOn);
@@ -1568,6 +2309,7 @@ export default function App() {
             for (const v of vehiclesRef.current) {
               if (v.typeId === typeId) {
                 v.custom = { ...(v.custom ?? { speedLevel: 0, hornSound: 'classic' }), hornSound: horn };
+                v.dirtyUntil = performance.now() + 1500;
               }
             }
           }}
@@ -1665,6 +2407,7 @@ export default function App() {
         <HouseModal
           house={activeHouseDef}
           state={state}
+          remotePlayer={remotePlayerRef.current}
           onBuyHouse={buyHouse}
           onRestAtHome={restAtHome}
           onSaveVehicleToSlot={handleSaveVehicleToHouseSlot}
@@ -1770,8 +2513,11 @@ export default function App() {
         <BankModal
           sourceName={modal.sourceName}
           state={state}
+          partnerConnected={partnerConnected}
+          partnerName={remotePlayerRef.current.name}
           onDeposit={depositBank}
           onWithdraw={withdrawBank}
+          onTransferToPartner={handleTransferToPartner}
           onToast={showToast}
           onClose={closeModal}
         />
@@ -1834,6 +2580,8 @@ export default function App() {
             playerRef.current.x = 420;
             playerRef.current.y = 440;
             playerRef.current.drivingVehicleUid = null;
+            playerRef.current.passengerVehicleUid = null;
+            setIsPassengerUi(false);
             setDrivingLabel(null);
             setDrivingCategory(null);
             setDrivingFuel(null);

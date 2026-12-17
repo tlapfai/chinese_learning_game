@@ -2,12 +2,13 @@ import { DISTRICTS } from '../data/cityMap';
 import { FACTION_INFO, GOLDEN_RADICALS, RADICAL_MILESTONES } from '../data/sandboxData';
 import { getVehicleSpec, VEHICLE_CATALOG } from '../data/vehicles';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
-import type { FactionId, GameState, HouseDef, VehicleTypeId } from '../types/game';
+import type { FactionId, GameState, HouseDef, RemotePlayerState, VehicleTypeId } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface HouseModalProps {
   house: HouseDef;
   state: GameState;
+  remotePlayer: RemotePlayerState;
   onBuyHouse: (houseId: string, price: number) => 'owned' | 'bought' | 'insufficient';
   onRestAtHome: () => void;
   onSaveVehicleToSlot: (houseId: string, slotIndex: number, typeId: VehicleTypeId) => void;
@@ -18,6 +19,7 @@ interface HouseModalProps {
 export function HouseModal({
   house,
   state,
+  remotePlayer,
   onBuyHouse,
   onRestAtHome,
   onSaveVehicleToSlot,
@@ -25,6 +27,8 @@ export function HouseModal({
   onClose,
 }: HouseModalProps) {
   const isOwned = state.ownedHouses.includes(house.id);
+  const partnerOwns = remotePlayer.connected && remotePlayer.ownedHouses.includes(house.id);
+  const partnerCarsHere = remotePlayer.savedHouseVehicles.filter((sv) => sv.houseId === house.id);
   const district = DISTRICTS[house.district];
   const learnedChars = Object.values(state.mastery).filter((m) => m.seen > 0).length;
   const unlockedLandVehicles = VEHICLE_CATALOG.filter(
@@ -48,14 +52,14 @@ export function HouseModal({
     onRestAtHome();
     playSFX('magic', state.soundOn);
     speakCantonese('喺自己屋企瞓咗個好覺，體力即時回復百分之百！', state.soundOn);
-    onToast('🛏️ 在家免費休息完畢，體力已補滿 100%！');
+    onToast('🛏️ 免費休息完畢，體力已補滿 100%！');
   };
 
   return (
     <ModalFrame>
       <ModalHeader
-        bgClass={isOwned ? 'bg-amber-600' : 'bg-emerald-700'}
-        title={`${isOwned ? '🏠 我的家' : '🏷️ 待售住宅'}・${house.name}`}
+        bgClass={isOwned ? 'bg-amber-600' : partnerOwns ? 'bg-sky-700' : 'bg-emerald-700'}
+        title={`${isOwned ? '🏠 我的家' : partnerOwns ? `🤝 參觀${remotePlayer.name}的家` : '🏷️ 待售住宅'}・${house.name}`}
         onClose={onClose}
       />
 
@@ -80,6 +84,53 @@ export function HouseModal({
             </div>
           )}
         </div>
+
+        {/* Partner House Visit Showcase */}
+        {!isOwned && partnerOwns && (
+          <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-black text-base text-sky-950">
+                  🤝 歡迎作客！這是夥伴「{remotePlayer.name}」的「{house.name}」
+                </div>
+                <div className="text-xs font-bold text-sky-800">
+                  夥伴熱情招待你免費小憩補滿體力，還可以在這裡欣賞夥伴車庫裡珍藏的座駕！
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleRest}
+                className="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black px-4 py-2 rounded-xl text-xs shrink-0 cursor-pointer"
+              >
+                🛋️ 作客休息 100%
+              </button>
+            </div>
+            {house.hasParking && (
+              <div className="bg-white border border-sky-200 rounded-xl p-3">
+                <div className="text-xs font-black text-sky-900 mb-1.5">
+                  🅿️ 夥伴私人停車場展車：
+                </div>
+                {partnerCarsHere.length === 0 ? (
+                  <div className="text-xs font-bold text-slate-500">夥伴目前還沒有在這個車庫停放愛車喔！</div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {partnerCarsHere.map((sv) => {
+                      const sp = getVehicleSpec(sv.typeId);
+                      return (
+                        <span
+                          key={`${sv.houseId}-${sv.slotIndex}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-100 px-3 py-1 text-xs font-black text-sky-900"
+                        >
+                          {sp.icon} {sp.name}（車位 #{sv.slotIndex + 1}）
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {!isOwned ? (
           <div className="bg-white border-2 border-emerald-200 rounded-2xl p-4 text-center space-y-3">
@@ -114,7 +165,6 @@ export function HouseModal({
               </button>
             </div>
 
-            {/* Golden Radicals & Milestones Showcase */}
             <div className="bg-white border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-black text-sm text-amber-900">
@@ -159,7 +209,6 @@ export function HouseModal({
               </div>
             </div>
 
-            {/* Personal Trophy + Factions */}
             <div className="bg-white border-2 border-amber-200 rounded-2xl p-4 space-y-3">
               <div className="font-black text-sm text-amber-900">🏆 個人成就與三大友善陣營聲望</div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">

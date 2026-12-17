@@ -2,6 +2,7 @@ import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
+import { QUICK_CHAT_BUBBLES, type PeerConnStatus } from '../engine/multiplayerEngine';
 import { formatCountdown } from '../engine/openWorldRenderer';
 import type {
   ActiveMission,
@@ -11,6 +12,7 @@ import type {
   GameState,
   JailedRobberStatus,
   LostItemState,
+  MultiplayerMode,
   NearbyPrompt,
   StreetRaceState,
 } from '../types/game';
@@ -35,15 +37,21 @@ interface HUDProps {
   drivingFuel: number | null;
   drivingHp: number | null;
   drivingCanSideJob: boolean;
+  isPassenger: boolean;
   jailedRobbers: JailedRobberStatus[];
   autoRide: AutoRideState;
   reviewCount: number;
   toastText: string | null;
+  mpMode: MultiplayerMode;
+  peerStatus: PeerConnStatus;
+  roomCode: string;
+  partnerConnected: boolean;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
   onActionPress: () => void;
   onStartSideJob: () => void;
   onHonkHorn: () => void;
+  onSendQuickChat: (text: string) => void;
   onUseHourglass: () => void;
   onOpenInspectorQuiz: () => void;
   onReplayMissionVoice: () => void;
@@ -78,15 +86,21 @@ export function HUD({
   drivingFuel,
   drivingHp,
   drivingCanSideJob,
+  isPassenger,
   jailedRobbers,
   autoRide,
   reviewCount,
   toastText,
+  mpMode,
+  peerStatus,
+  roomCode,
+  partnerConnected,
   miniMapCanvasRef,
   dpadRef,
   onActionPress,
   onStartSideJob,
   onHonkHorn,
+  onSendQuickChat,
   onUseHourglass,
   onOpenInspectorQuiz,
   onReplayMissionVoice,
@@ -102,6 +116,7 @@ export function HUD({
   onOpenParent,
 }: HUDProps) {
   const [miniMapCollapsed, setMiniMapCollapsed] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   const career = getCareerById(state.career);
   const district = DISTRICTS[currentDistrict];
@@ -133,7 +148,7 @@ export function HUD({
 
   return (
     <>
-      {/* Top Responsive HUD */}
+      {/* Top Responsive Single-Row HUD */}
       <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 p-2 sm:p-2.5 flex flex-wrap items-start justify-between gap-2">
         {/* Left Status Bar */}
         <div className="pointer-events-auto flex items-center flex-wrap gap-1.5 bg-white/95 backdrop-blur border-2 border-amber-400 rounded-2xl px-2.5 py-1.5 shadow-lg max-w-full">
@@ -162,7 +177,6 @@ export function HUD({
             </div>
           </button>
 
-          {/* 1-5 Honor Stars */}
           <div
             className="flex items-center gap-1 bg-yellow-100 border border-yellow-400 rounded-xl px-2 py-1"
             title={`小幫手榮譽星 ${state.honorLevel} 級（累計 ${state.stars} 顆星）`}
@@ -176,10 +190,9 @@ export function HUD({
             </span>
           </div>
 
-          {/* Carried Cash */}
           <div
             className="flex items-center gap-1 bg-orange-100 border border-orange-400 rounded-xl px-2 py-1"
-            title="身上現金（請存入香港銀行或 ATM 防條紋衣神秘人！）"
+            title="身上現金（請存入香港銀行或 ATM 防小偷！）"
           >
             <span className="text-sm">🪙</span>
             <span id="hudCoins" className="font-black text-orange-800 text-sm">
@@ -187,13 +200,12 @@ export function HUD({
             </span>
           </div>
 
-          {/* Safe Bank Balance (Display-only: must physically visit 香港銀行 or ATM!) */}
           <button
             id="hud-bank-info"
             type="button"
             onClick={onBankHint}
             className="flex items-center gap-1 bg-emerald-100 border border-emerald-400 rounded-xl px-2 py-1 cursor-pointer"
-            title="香港銀行安全存款（請親自前往香港銀行或街口 ATM 辦理存提款）"
+            title="香港銀行安全存款（請親自前往香港銀行或街口 ATM 辦理存提款與夥伴轉帳）"
           >
             <span className="text-sm">🏦</span>
             <span id="hudBank" className="font-black text-emerald-800 text-sm">
@@ -201,7 +213,6 @@ export function HUD({
             </span>
           </button>
 
-          {/* Stamina Bar */}
           <div
             className="flex items-center gap-1.5 bg-lime-100 border border-lime-500 rounded-xl px-2 py-1"
             title="體力／飽食度"
@@ -218,7 +229,6 @@ export function HUD({
             </span>
           </div>
 
-          {/* Golden Radicals Counter */}
           <div
             className="flex items-center gap-1 bg-amber-100 border border-amber-400 rounded-xl px-2 py-1 text-[11px] font-black text-amber-900"
             title="已收集的黃金部首（每集滿 5 個自動解鎖大獎！）"
@@ -229,7 +239,6 @@ export function HUD({
             </span>
           </div>
 
-          {/* Live 2-Minute Prison Countdown Status */}
           {jailedRobbers.length > 0 && (
             <div
               id="hud-prison-status"
@@ -245,7 +254,7 @@ export function HUD({
           )}
         </div>
 
-        {/* Right Quick Action Bar + Polite Inspector Whistle Stars */}
+        {/* Right Quick Action Bar */}
         <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end">
           {state.whistleStars > 0 && (
             <button
@@ -356,8 +365,31 @@ export function HUD({
         </div>
       </header>
 
-      {/* Left Stack: Active Mission / Side-Job / Street Race / Lost Item Cards */}
-      <div className="pointer-events-none fixed top-28 sm:top-24 left-2.5 z-20 flex flex-col gap-2 max-w-sm">
+      {/* Left Stack: 2P Room Badge + Active Mission / Side-Job / Race / Lost Item */}
+      <div className="pointer-events-none fixed top-24 sm:top-20 left-2.5 z-20 flex flex-col gap-2 max-w-sm">
+        {mpMode !== 'solo' && (
+          <div
+            id="hud-mp-badge"
+            className={`pointer-events-auto inline-flex items-center gap-2 rounded-2xl border-2 px-3 py-1.5 text-xs font-black shadow-lg backdrop-blur w-fit ${
+              partnerConnected
+                ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100'
+                : 'bg-slate-900/90 border-sky-400 text-sky-100'
+            }`}
+          >
+            <span>{mpMode === 'host' ? '🏠 房主' : '🔗 夥伴'}</span>
+            <span className="rounded-lg bg-white/15 px-2 py-0.5 tracking-widest text-amber-300">
+              房號 {roomCode}
+            </span>
+            <span>
+              {partnerConnected
+                ? '🟢 雙人同遊中'
+                : peerStatus === 'waiting'
+                  ? '⏳ 等待加入'
+                  : '🔄 連線中'}
+            </span>
+          </div>
+        )}
+
         {activeMission && (
           <div
             id="activeMissionCard"
@@ -437,7 +469,7 @@ export function HUD({
       {/* Auto-Ride Public Transit Banner */}
       {autoRide.active && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 bg-amber-500 text-white border-2 border-white rounded-2xl px-5 py-2.5 shadow-2xl font-black text-sm animate-pulse">
-          {autoRide.mode === 'bus' ? '🚌 搭乘公車沿路前進中' : '🚕 搭乘的士前進中'} → 目的地：{autoRide.destinationName}
+          {autoRide.mode === 'bus' ? '🚌 搭乘巴士沿路前進中' : '🚕 搭乘的士前進中'} → 目的地：{autoRide.destinationName}
         </div>
       )}
 
@@ -462,46 +494,80 @@ export function HUD({
         )}
 
         <div className="bg-slate-900/85 text-slate-100 border border-slate-600 rounded-xl px-3.5 py-1 text-[11px] font-bold shadow-lg whitespace-nowrap">
-          ⬆️⬇️⬅️➡️ / WASD 移動 ｜ 空白鍵 互動・上下車・登船・ATM ｜ J 公務車副業 ｜ H 喇叭 ｜ R 電台換台
+          ⬆️⬇️⬅️➡️ / WASD 移動 ｜ 空白鍵 互動・上下車・同乘夥伴載具 ｜ J 公務車副業 ｜ H 喇叭 ｜ R 電台
         </div>
       </div>
 
-      {/* Bottom-Left Compact Driving / Sailing Dashboard Pill (keeps top bar & radio bar unobstructed!) */}
-      {drivingLabel && (
-        <div
-          id="hud-driving-dock"
-          className="fixed bottom-3 left-3 z-20 flex items-center gap-1.5 bg-slate-900/92 text-white border-2 border-sky-400 rounded-2xl px-3 py-1.5 shadow-xl text-xs font-black"
-        >
-          <span>
-            {drivingCategory === 'boat' ? '🚤' : '🚗'} {drivingLabel}
-          </span>
-          {drivingCategory === 'land' && drivingFuel !== null && drivingHp !== null && (
-            <span className="bg-slate-800 border border-slate-600 px-1.5 py-0.5 rounded-lg text-[10px] text-sky-200">
-              ⛽{Math.round(drivingFuel)}% 🔧{Math.round(drivingHp)}%
+      {/* Bottom-Left Stack: Quick Traditional Chinese Chat Bubbles (2P) + Compact Driving Dock */}
+      <div className="fixed bottom-3 left-3 z-20 flex flex-col items-start gap-2">
+        {mpMode !== 'solo' && (
+          <div className="flex flex-col items-start gap-1.5">
+            {chatOpen && (
+              <div className="bg-slate-900/95 border-2 border-sky-400 rounded-2xl p-2 shadow-2xl flex flex-wrap gap-1.5 max-w-[275px]">
+                {QUICK_CHAT_BUBBLES.map((txt) => (
+                  <button
+                    key={txt}
+                    type="button"
+                    onClick={() => {
+                      onSendQuickChat(txt);
+                      setChatOpen(false);
+                    }}
+                    className="rounded-xl bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1 text-xs font-black cursor-pointer"
+                  >
+                    💬 {txt}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              id="hud-quick-chat-btn"
+              type="button"
+              onClick={() => setChatOpen((v) => !v)}
+              className="btn-3d bg-sky-600 hover:bg-sky-500 text-white border-2 border-sky-300 rounded-2xl px-3 py-1.5 text-xs font-black shadow-lg cursor-pointer"
+            >
+              💬 快捷中文氣泡 {chatOpen ? '▾' : '▴'}
+            </button>
+          </div>
+        )}
+
+        {(drivingLabel || isPassenger) && (
+          <div
+            id="hud-driving-dock"
+            className="flex items-center gap-1.5 bg-slate-900/92 text-white border-2 border-sky-400 rounded-2xl px-3 py-1.5 shadow-xl text-xs font-black"
+          >
+            <span>
+              {isPassenger
+                ? '🤝 乘客同乘中'
+                : `${drivingCategory === 'boat' ? '🚤' : '🚗'} ${drivingLabel}`}
             </span>
-          )}
-          {drivingCategory === 'land' && (
-            <button
-              type="button"
-              onClick={onHonkHorn}
-              className="bg-amber-400 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] hover:bg-amber-300 cursor-pointer"
-              title="按喇叭 (H)"
-            >
-              📣 喇叭(H)
-            </button>
-          )}
-          {drivingCanSideJob && (
-            <button
-              type="button"
-              onClick={onStartSideJob}
-              className="bg-rose-500 text-white px-2 py-0.5 rounded-lg text-[10px] hover:bg-rose-400 cursor-pointer"
-              title="上車即開工公務副業 (J)"
-            >
-              ⚡ 副業(J)
-            </button>
-          )}
-        </div>
-      )}
+            {!isPassenger && drivingCategory === 'land' && drivingFuel !== null && drivingHp !== null && (
+              <span className="bg-slate-800 border border-slate-600 px-1.5 py-0.5 rounded-lg text-[10px] text-sky-200">
+                ⛽{Math.round(drivingFuel)}% 🔧{Math.round(drivingHp)}%
+              </span>
+            )}
+            {!isPassenger && drivingCategory === 'land' && (
+              <button
+                type="button"
+                onClick={onHonkHorn}
+                className="bg-amber-400 text-slate-950 px-2 py-0.5 rounded-lg text-[10px] hover:bg-amber-300 cursor-pointer"
+                title="按喇叭 (H)"
+              >
+                📣 喇叭(H)
+              </button>
+            )}
+            {!isPassenger && drivingCanSideJob && (
+              <button
+                type="button"
+                onClick={onStartSideJob}
+                className="bg-rose-500 text-white px-2 py-0.5 rounded-lg text-[10px] hover:bg-rose-400 cursor-pointer"
+                title="上車即開工公務副業 (J)"
+              >
+                ⚡ 副業(J)
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Collapsible Real-Time 5-Zone Sea & Land Mini-Map (ZERO ROBBERS SHOWN!) */}
       <div className="fixed bottom-3 right-3 z-20 bg-slate-900/92 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
@@ -524,6 +590,7 @@ export function HUD({
         {!miniMapCollapsed && (
           <div className="flex items-center justify-center gap-2 text-[9px] font-bold text-slate-300 pt-1">
             <span>🔵我</span>
+            {partnerConnected && <span>🩷夥伴</span>}
             <span>🟢ATM/銀行</span>
             <span>🟡住宅</span>
             <span>✈️機場</span>
@@ -533,7 +600,7 @@ export function HUD({
 
       {/* Optional On-Screen Virtual D-Pad */}
       {state.showDpad && (
-        <div className="fixed bottom-12 left-4 z-20 grid grid-cols-3 gap-1.5 w-36 h-36">
+        <div className="fixed bottom-16 left-4 z-20 grid grid-cols-3 gap-1.5 w-36 h-36">
           <div />
           <button
             type="button"

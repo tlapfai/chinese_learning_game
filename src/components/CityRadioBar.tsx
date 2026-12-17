@@ -47,7 +47,7 @@ export const CityRadioBar: React.FC<CityRadioBarProps> = ({
       robberDistrictName
         ? `市民目擊通報：剛才有人在「${robberDistrictName}」附近看見穿著條紋衣的神秘人出沒，請大家把現金存進香港銀行或 ATM！`
         : '平安快訊：目前兩名條紋衣小偷都在警察局監獄服刑中，全城治安滿分！',
-      '交通快訊：啟德城市機場與青衣島機場直達航班準時起降，機票僅需 100 金幣！',
+      '交通快訊：啟德機場與赤臘角機場直達航班準時起降，機票僅需 100 金幣！',
       '公務表揚：開上消防車、救護車或冰淇淋車按 J 鍵即可挑戰連勝副業賺獎金！',
     ];
     headline = newsItems[tick % newsItems.length];

@@ -2,7 +2,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import { getDistrictAt, WORLD_H, WORLD_W } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
-import { unlockAudioForMobile } from '../engine/audioEngine';
+import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
 import {
   clamp,
   createAmbientTraffic,
@@ -11,6 +11,8 @@ import {
   isOnAsphaltRoad,
   moveBoatWithSlide,
   moveWithWallSlide,
+  resolveGlobalVehiclePairs,
+  resolveVehicleCollisions,
   updateAmbientTraffic,
   updateAutoRide,
   updateFlightAnim,
@@ -19,6 +21,7 @@ import {
   updateRobbers,
   updateStreetRace,
   updateVehicleJumpAndRamps,
+  type RobberTargetActor,
 } from '../engine/openWorldEngine';
 import { drawOpenWorld, drawOpenWorldMiniMap } from '../engine/openWorldRenderer';
 import type {
@@ -31,8 +34,11 @@ import type {
   InspectorEntity,
   JailedRobberStatus,
   LostItemState,
+  MultiplayerMode,
   NearbyPrompt,
+  PlayerRole,
   PlayerState,
+  RemotePlayerState,
   RobberEntity,
   StreetRaceState,
   WorldVehicle,
@@ -42,6 +48,8 @@ import type { DpadState } from './HUD';
 interface GameCanvasProps {
   stateRef: MutableRefObject<GameState>;
   playerRef: MutableRefObject<PlayerState>;
+  remotePlayerRef: MutableRefObject<RemotePlayerState>;
+  mpModeRef: MutableRefObject<MultiplayerMode>;
   vehiclesRef: MutableRefObject<WorldVehicle[]>;
   robbersRef: MutableRefObject<RobberEntity[]>;
   missionRef: MutableRefObject<ActiveMission | null>;
@@ -63,8 +71,8 @@ interface GameCanvasProps {
   onPrisonStatusChange: (jailed: JailedRobberStatus[]) => void;
   onAutoCollectPart: (partId: string) => void;
   onGoldenRadicalCollect: (radicalId: string) => void;
-  onRobberHit: (robber: RobberEntity) => void;
-  onPoliceCatchRobber: (robber: RobberEntity) => void;
+  onRobberHit: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void;
+  onPoliceCatchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void;
   onRobberReleased: (robber: RobberEntity) => void;
   onRecklessBump: () => void;
   onInspectorCatch: () => void;
@@ -94,6 +102,12 @@ const SAFETY_TIPS = [
   '🛑 小心障礙物！連續擦撞會引起禮貌督察注意喔！',
 ];
 
+const BUMPER_TIPS = [
+  '🚗 碰碰車時間！小心保持安全車距喔！',
+  '📣 叭叭！前面有車，請禮讓通行！',
+  '⚓ 輕輕碰到了旁邊的船，保持航道距離最安全！',
+];
+
 function lerpAngle(a: number, b: number, t: number): number {
   const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
   return a + diff * Math.min(1, t);
@@ -102,6 +116,8 @@ function lerpAngle(a: number, b: number, t: number): number {
 export function GameCanvas({
   stateRef,
   playerRef,
+  remotePlayerRef,
+  mpModeRef,
   vehiclesRef,
   robbersRef,
   missionRef,
@@ -156,6 +172,8 @@ export function GameCanvas({
   const trafficRef = useRef(createAmbientTraffic());
   const pedestriansRef = useRef(createPedestrians());
   const rampCooldownRef = useRef<Record<string, number>>({});
+  const bumpSoundCooldownRef = useRef(0);
+  const remoteRobberImmunityRef = useRef(0);
 
   const lastDistrictRef = useRef<DistrictId>('campus');
   const lastPromptKeyRef = useRef('');
@@ -248,6 +266,9 @@ export function GameCanvas({
 
       const st = stateRef.current;
       const player = playerRef.current;
+      const remote = remotePlayerRef.current;
+      const mpMode = mpModeRef.current;
+      const localRole: PlayerRole = mpMode === 'guest' ? 'guest' : 'host';
       const vehicles = vehiclesRef.current;
       const robbers = robbersRef.current;
       const mission = missionRef.current;
@@ -260,14 +281,23 @@ export function GameCanvas({
       const vw = canvas.clientWidth || window.innerWidth;
       const vh = canvas.clientHeight || window.innerHeight;
 
-      updateAmbientTraffic(trafficRef.current, dt);
+      bumpSoundCooldownRef.current = Math.max(0, bumpSoundCooldownRef.current - dt);
+      remoteRobberImmunityRef.current = Math.max(0, remoteRobberImmunityRef.current - dt);
+
+      // Smooth interpolation for remote partner avatar (avoids network jitter!)
+      if (remote.connected) {
+        const lerp = Math.min(1, dt * 14);
+        remote.x += (remote.targetX - remote.x) * lerp;
+        remote.y += (remote.targetY - remote.y) * lerp;
+      }
+
+      updateAmbientTraffic(trafficRef.current, dt, vehicles);
 
       if (!pausedRef.current) {
         player.robberImmunitySec = Math.max(0, player.robberImmunitySec - dt);
         player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
 
         if (flight.active) {
-          // ===== ANIMATED AIRPLANE FLIGHT =====
           updateFlightAnim(flight, dt, onFlightArrive);
           const p = flight.progress;
           player.x = flight.startX + (flight.endX - flight.startX) * p;
@@ -280,6 +310,16 @@ export function GameCanvas({
           player.y = autoRide.y;
           player.targetX = null;
           player.targetY = null;
+        } else if (player.passengerVehicleUid) {
+          // ===== PASSENGER CO-RIDING MODE (Car or Boat with Partner!) =====
+          const rideVeh = vehicles.find((v) => v.uid === player.passengerVehicleUid);
+          if (rideVeh) {
+            player.x = rideVeh.x;
+            player.y = rideVeh.y;
+            player.angle = rideVeh.angle;
+          } else {
+            player.passengerVehicleUid = null;
+          }
         } else {
           const keys = keysRef.current;
           const dpad = dpadRef.current;
@@ -293,9 +333,11 @@ export function GameCanvas({
           const activeVeh = player.drivingVehicleUid
             ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
             : null;
+          const shieldedVehUid =
+            remote.connected && remote.shieldActive ? remote.drivingVehicleUid : null;
 
           if (activeVeh && activeVeh.category === 'boat') {
-            // ===== OCEAN BOATING MODE =====
+            // ===== OCEAN BOATING MODE (with solid Boat-vs-Boat Collision!) =====
             const spec = getVehicleSpec(activeVeh.typeId);
             let moveX = ix;
             let moveY = iy;
@@ -329,13 +371,31 @@ export function GameCanvas({
               activeVeh.x = res.x;
               activeVeh.y = res.y;
               if (res.hitShore) activeVeh.speed *= 0.45;
+              activeVeh.dirtyUntil = nowMs + 600;
+            }
+
+            // Solid Boat-vs-Boat physical collision check!
+            const col = resolveVehicleCollisions(
+              activeVeh,
+              vehicles,
+              trafficRef.current,
+              nowMs,
+              shieldedVehUid
+            );
+            if (col.hitVehicle && bumpSoundCooldownRef.current <= 0) {
+              bumpSoundCooldownRef.current = 1.6;
+              playSFX('bonk', st.soundOn);
+              if (player.safetyTipCooldown <= 0) {
+                player.safetyTipCooldown = 3.2;
+                onSafetyTip(BUMPER_TIPS[2]);
+              }
             }
 
             player.x = activeVeh.x;
             player.y = activeVeh.y;
             player.angle = activeVeh.angle;
           } else if (activeVeh) {
-            // ===== LAND DRIVING MODE (Fuel, HP, Turbo, Race Boost, Stunt Ramps!) =====
+            // ===== LAND DRIVING MODE (with Solid Vehicle-vs-Vehicle & Traffic Collisions!) =====
             const spec = getVehicleSpec(activeVeh.typeId);
             const custom = activeVeh.custom ?? st.vehicleCustoms[activeVeh.typeId];
             const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y);
@@ -384,6 +444,7 @@ export function GameCanvas({
               const res = moveWithWallSlide(activeVeh.x, activeVeh.y, vx, vy, 16, true);
               activeVeh.x = res.x;
               activeVeh.y = res.y;
+              activeVeh.dirtyUntil = nowMs + 600;
 
               if (res.hitWall) {
                 activeVeh.speed *= 0.38;
@@ -404,7 +465,30 @@ export function GameCanvas({
               }
             }
 
-            // Stunt Ramp Launch & Floating Sky Word Sign Check!
+            // Solid Vehicle-vs-Vehicle & Vehicle-vs-NPC Traffic Collision!
+            const col = resolveVehicleCollisions(
+              activeVeh,
+              vehicles,
+              trafficRef.current,
+              nowMs,
+              shieldedVehUid
+            );
+            if (col.hitVehicle || col.hitTraffic) {
+              activeVeh.hp = Math.max(10, activeVeh.hp - 2);
+              if (bumpSoundCooldownRef.current <= 0) {
+                bumpSoundCooldownRef.current = 1.4;
+                playSFX('bonk', st.soundOn);
+                if (player.safetyTipCooldown <= 0) {
+                  player.safetyTipCooldown = 3.4;
+                  onSafetyTip(
+                    col.hitPartnerVehicle
+                      ? '🤝 碰碰車！差點撞到夥伴的座駕囉，小心駕駛！'
+                      : BUMPER_TIPS[Math.floor(Math.random() * 2)]
+                  );
+                }
+              }
+            }
+
             updateVehicleJumpAndRamps(
               activeVeh,
               dt,
@@ -493,7 +577,6 @@ export function GameCanvas({
               }
             }
 
-            // Auto-collect mission radical parts
             if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
               for (const part of mission.scatteredParts) {
                 if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 30) {
@@ -504,7 +587,7 @@ export function GameCanvas({
             }
           }
 
-          // Auto-collect any of the 20 glowing Golden Radicals (walking or driving!)
+          // Auto-collect any of the 20 glowing Golden Radicals
           for (const gr of GOLDEN_RADICALS) {
             if (st.collectedRadicalIds.includes(gr.id)) continue;
             if (Math.hypot(player.x - gr.x, player.y - gr.y) <= 34) {
@@ -513,17 +596,53 @@ export function GameCanvas({
             }
           }
 
-          // Pedestrians + Exactly 2 Robbers + Polite Inspector
-          updatePedestrians(pedestriansRef.current, dt, player, activeVeh);
-          updateRobbers(
-            robbers,
-            dt,
-            player,
-            st.career === 'police',
-            onRobberHit,
-            onPoliceCatchRobber,
-            onRobberReleased
-          );
+          // Pedestrians
+          const curVeh = player.drivingVehicleUid
+            ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
+            : null;
+          updatePedestrians(pedestriansRef.current, dt, player, curVeh);
+
+          // Host-Authoritative Global Vehicle Separation & Robber Simulation!
+          // (Guest receives exact robber & prison countdown snapshots from Host!)
+          if (mpMode !== 'guest') {
+            if (mpMode === 'host' && remote.connected) {
+              resolveGlobalVehiclePairs(vehicles, nowMs);
+            }
+            const actors: RobberTargetActor[] = [
+              {
+                actorId: 'local',
+                x: player.x,
+                y: player.y,
+                isPolice: st.career === 'police',
+                shieldActive: player.shieldActive,
+                isDriving: Boolean(player.drivingVehicleUid || player.passengerVehicleUid),
+                robberImmunitySec: player.robberImmunitySec,
+              },
+            ];
+            if (remote.connected) {
+              actors.push({
+                actorId: 'remote',
+                x: remote.x,
+                y: remote.y,
+                isPolice: remote.career === 'police',
+                shieldActive: remote.shieldActive,
+                isDriving: Boolean(remote.drivingVehicleUid || remote.passengerVehicleUid),
+                robberImmunitySec: remoteRobberImmunityRef.current,
+              });
+            }
+            updateRobbers(
+              robbers,
+              dt,
+              actors,
+              (robber, actorId, whileDriving) => {
+                if (actorId === 'remote') remoteRobberImmunityRef.current = 4.5;
+                onRobberHit(robber, actorId, whileDriving);
+              },
+              onPoliceCatchRobber,
+              onRobberReleased
+            );
+          }
+
           updateInspector(
             inspector,
             dt,
@@ -533,7 +652,6 @@ export function GameCanvas({
             onInspectorEvaded
           );
 
-          // Street Race Checkpoint Updates
           if (race.active) {
             updateStreetRace(
               race,
@@ -541,14 +659,13 @@ export function GameCanvas({
               player.x,
               player.y,
               (correct, word) => {
-                if (!correct && activeVeh) activeVeh.speed *= 0.45;
+                if (!correct && curVeh) curVeh.speed *= 0.45;
                 onRaceGateResult(correct, word);
               },
               onRaceFinish
             );
           }
 
-          // Lost Item Escort Timer
           if (lostItem.active && lostItem.pickedUp) {
             lostItem.timeLeftSec = Math.max(0, lostItem.timeLeftSec - dt);
             if (lostItem.timeLeftSec <= 0) {
@@ -558,7 +675,7 @@ export function GameCanvas({
             }
           }
 
-          // Push jailed robber 2-minute countdown to HUD every 0.5s
+          // Push jailed robber 2-minute countdown to HUD every 0.5s (for BOTH Host & Guest!)
           prisonUiAccumRef.current += dt;
           if (prisonUiAccumRef.current >= 0.5) {
             prisonUiAccumRef.current = 0;
@@ -574,7 +691,6 @@ export function GameCanvas({
             if (lostItem.active && lostItem.pickedUp) onLostItemTimerTick(lostItem.timeLeftSec);
           }
 
-          // Delivery Mission Countdown Timer
           if (mission?.type === 'delivery' && mission.timeLeftSec !== undefined) {
             mission.timeLeftSec = Math.max(0, mission.timeLeftSec - dt);
             timerUiAccumRef.current += dt;
@@ -587,9 +703,10 @@ export function GameCanvas({
             }
           }
 
-          // Contextual Spacebar Action Detector
           const prompt = detectNearbyPrompt(
             player,
+            localRole,
+            remote,
             vehicles,
             robbers,
             mission,
@@ -608,6 +725,39 @@ export function GameCanvas({
             onNearbyChange(prompt);
           }
         }
+      } else if (mpMode === 'host' && remote.connected) {
+        // Even while Host is inside a quiz modal (with Quiz Shield active!), keep the world alive for Guest!
+        const actors: RobberTargetActor[] = [
+          {
+            actorId: 'local',
+            x: player.x,
+            y: player.y,
+            isPolice: st.career === 'police',
+            shieldActive: true,
+            isDriving: Boolean(player.drivingVehicleUid || player.passengerVehicleUid),
+            robberImmunitySec: 99,
+          },
+          {
+            actorId: 'remote',
+            x: remote.x,
+            y: remote.y,
+            isPolice: remote.career === 'police',
+            shieldActive: remote.shieldActive,
+            isDriving: Boolean(remote.drivingVehicleUid || remote.passengerVehicleUid),
+            robberImmunitySec: remoteRobberImmunityRef.current,
+          },
+        ];
+        updateRobbers(
+          robbers,
+          dt,
+          actors,
+          (robber, actorId, whileDriving) => {
+            if (actorId === 'remote') remoteRobberImmunityRef.current = 4.5;
+            onRobberHit(robber, actorId, whileDriving);
+          },
+          onPoliceCatchRobber,
+          onRobberReleased
+        );
       }
 
       // Smooth Camera Centering
@@ -622,7 +772,6 @@ export function GameCanvas({
         onDistrictChange(curDist);
       }
 
-      // Render 5-Zone Hong Kong & Tsing Yi Open World
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -649,13 +798,13 @@ export function GameCanvas({
             lostItem,
             raceInvitePos: raceInvitePosRef.current,
             flightAnim: flight,
+            remotePlayer: remote,
           },
           nowMs
         );
         ctx.restore();
       }
 
-      // Render Mini-Map (STRICTLY ZERO ROBBER MARKERS!)
       if (miniMapCanvasRef.current) {
         drawOpenWorldMiniMap(
           miniMapCanvasRef.current,
@@ -664,6 +813,7 @@ export function GameCanvas({
           mission,
           ringingPhoneRef.current,
           sideJob,
+          remote,
           nowMs
         );
       }
@@ -679,6 +829,8 @@ export function GameCanvas({
   }, [
     stateRef,
     playerRef,
+    remotePlayerRef,
+    mpModeRef,
     vehiclesRef,
     robbersRef,
     missionRef,
@@ -721,7 +873,14 @@ export function GameCanvas({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudioForMobile();
-    if (pausedRef.current || autoRideRef.current.active || flightAnimRef.current.active) return;
+    if (
+      pausedRef.current ||
+      autoRideRef.current.active ||
+      flightAnimRef.current.active ||
+      playerRef.current.passengerVehicleUid
+    ) {
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();

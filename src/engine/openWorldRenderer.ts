@@ -34,6 +34,7 @@ import type {
   LostItemState,
   PedestrianEntity,
   PlayerState,
+  RemotePlayerState,
   RobberEntity,
   StreetRaceState,
   TrafficCarEntity,
@@ -68,7 +69,6 @@ export function drawTopDownVehicle(
   ctx.translate(x, y);
   ctx.rotate(angle);
 
-  // ================= BOATS (Speedboat / Fishing Boat / Tour Boat) =================
   if (kind === 'speedboat' || kind === 'fishing_boat' || kind === 'tour_boat') {
     if (movingSpeed > 15) {
       const wave = Math.sin(nowMs / 100) * 3;
@@ -112,7 +112,6 @@ export function drawTopDownVehicle(
     return;
   }
 
-  // Ground drop shadow (stays down on road during stunt jump!)
   CanvasKit.solidBox(
     ctx,
     -w / 2 + 3 + jumpZ * 0.14,
@@ -124,13 +123,12 @@ export function drawTopDownVehicle(
     null
   );
 
-  // Lift & scale slightly when airborne off Stunt Ramp
   if (jumpZ > 0) {
     const airScale = 1 + Math.min(0.42, jumpZ * 0.0045);
     ctx.scale(airScale, airScale);
   }
 
-  // ================= ENLARGED CAR-SIZED BICYCLE (44x24 — Same footprint as Sedan!) =================
+  // ENLARGED CAR-SIZED BICYCLE (44x24 — Same footprint as Sedan!)
   if (kind === 'bike') {
     CanvasKit.solidBox(ctx, -w / 2, -h / 2, w, h, 10, 'rgba(16,185,129,0.22)', bodyColor, 2.2);
     CanvasKit.solidBox(ctx, -w / 2 + 2, -5.5, 16, 11, 4, '#1e293b', '#0f172a', 2);
@@ -167,7 +165,6 @@ export function drawTopDownVehicle(
     return;
   }
 
-  // ================= CARS / TRUCKS / AMBULANCE / BUSES =================
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(-w * 0.34, -h / 2 - 2, 10, 3);
   ctx.fillRect(w * 0.16, -h / 2 - 2, 10, 3);
@@ -190,7 +187,6 @@ export function drawTopDownVehicle(
     ctx.fillStyle = flash ? '#2563eb' : '#ef4444';
     ctx.fillRect(-2, 1, 5, h * 0.28);
   } else if (kind === 'ambulance') {
-    // Crisp Red Cross + Flashing siren
     ctx.fillStyle = '#ef4444';
     ctx.fillRect(-10, -2.5, 11, 5);
     ctx.fillRect(-7, -5.5, 5, 11);
@@ -227,9 +223,48 @@ export function drawTopDownVehicle(
   ctx.restore();
 }
 
+function drawQuizShield(ctx: CanvasRenderingContext2D, x: number, y: number, t: number): void {
+  const pulse = 31 + Math.sin(t * 5) * 3;
+  ctx.save();
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y - 4, pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  ctx.arc(x, y - 4, pulse + 5, t * 1.6, t * 1.6 + Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  CanvasKit.solidBox(ctx, x - 44, y - 54, 88, 19, 7, '#0c4a6e', '#7dd3fc', 1.6);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = '900 10px "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🛡️ 思考保護罩', x, y - 44);
+  ctx.restore();
+}
+
+function drawChatBubble(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, accent = '#0284c7'): void {
+  ctx.save();
+  ctx.font = '900 12px "Noto Sans TC", sans-serif';
+  const tw = Math.min(210, Math.max(82, ctx.measureText(text).width + 22));
+  CanvasKit.solidBox(ctx, x - tw / 2, y - 66, tw, 25, 10, '#ffffff', accent, 2.2);
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y - 53);
+  ctx.restore();
+}
+
 /**
- * STRICT STAGE 2 RULE: Do NOT display "劫匪" text label under robbers!
- * Players recognize them visually by their black-and-white striped shirt, eye mask & beanie.
+ * STRICT RULE: Do NOT display "劫匪" text label under robbers!
  */
 function drawCartoonRobber(ctx: CanvasRenderingContext2D, r: RobberEntity, isJailed: boolean): void {
   const bob = isJailed ? 0 : Math.abs(Math.sin(r.walkPhase)) * 2.6;
@@ -270,7 +305,7 @@ function drawCartoonRobber(ctx: CanvasRenderingContext2D, r: RobberEntity, isJai
     ctx.textBaseline = 'middle';
     ctx.fillText(`🔒 ${formatCountdown(r.jailedSec)}`, r.x, r.y + 24);
   } else if (r.taunt) {
-    CanvasKit.solidBox(ctx, r.x - 74, r.y - 46 - bob, 148, 21, 7, '#fff1f2', '#e11d48', 1.8);
+    CanvasKit.solidBox(ctx, r.x - 76, r.y - 46 - bob, 152, 21, 7, '#fff1f2', '#e11d48', 1.8);
     ctx.fillStyle = '#9f1239';
     ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
@@ -286,6 +321,7 @@ export interface Stage2WorldExtras {
   lostItem: LostItemState;
   raceInvitePos: { x: number; y: number } | null;
   flightAnim: FlightAnimState;
+  remotePlayer: RemotePlayerState;
 }
 
 export function drawOpenWorld(
@@ -306,6 +342,7 @@ export function drawOpenWorld(
   nowMs: number
 ): void {
   const t = nowMs / 1000;
+  const remote = extras.remotePlayer;
 
   ctx.fillStyle = '#0369a1';
   ctx.fillRect(0, 0, vw, vh);
@@ -376,8 +413,6 @@ export function drawOpenWorld(
     );
     CanvasKit.solidBox(ctx, isl.x, isl.y, isl.w, isl.h, 38, '#fde68a', '#d97706', 3.5);
     CanvasKit.solidBox(ctx, isl.x + 18, isl.y + 18, isl.w - 36, isl.h - 36, 28, '#bbf7d0', null);
-
-    // Scenic footpath spine along 青衣島
     CanvasKit.solidBox(ctx, isl.x + 160, isl.y + 80, 72, isl.h - 160, 14, '#e2e8f0', '#94a3b8', 2);
 
     ctx.fillStyle = '#065f46';
@@ -385,7 +420,7 @@ export function drawOpenWorld(
     ctx.textAlign = 'center';
     ctx.fillText(`🏝️ ${isl.name}`, isl.x + isl.w / 2, isl.y + 62);
     ctx.font = 'bold 14px "Noto Sans TC", sans-serif';
-    ctx.fillText('海角燈塔 · 青衣機場 · 中華文化館', isl.x + isl.w / 2, isl.y + isl.h - 26);
+    ctx.fillText('海角燈塔 · 赤臘角機場 · 中華文化館', isl.x + isl.w / 2, isl.y + isl.h - 26);
   }
 
   // 4. 3 Well-Spaced Wooden Piers
@@ -400,17 +435,7 @@ export function drawOpenWorld(
       ctx.lineTo(px, pier.y + pier.h - 2);
       ctx.stroke();
     }
-    CanvasKit.solidBox(
-      ctx,
-      pier.x + pier.w / 2 - 48,
-      pier.y - 20,
-      96,
-      19,
-      6,
-      '#0f172a',
-      '#fde047',
-      1.5
-    );
+    CanvasKit.solidBox(ctx, pier.x + pier.w / 2 - 48, pier.y - 20, 96, 19, 6, '#0f172a', '#fde047', 1.5);
     ctx.fillStyle = '#fde047';
     ctx.font = '900 10.5px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
@@ -418,7 +443,7 @@ export function drawOpenWorld(
     ctx.fillText(`⚓ ${pier.name}`, pier.x + pier.w / 2, pier.y - 10);
   }
 
-  // 5. Mainland Sidewalks around City Blocks
+  // 5. Mainland Sidewalks
   for (let c = 0; c < V_ROADS.length - 1; c++) {
     for (let r = 0; r < H_ROADS.length - 1; r++) {
       const x1 =
@@ -455,7 +480,7 @@ export function drawOpenWorld(
     }
   }
 
-  // 6. Scenic Lake in Nature Park + Footbridge
+  // 6. Scenic Lake & Decorative Trees
   CanvasKit.solidBox(ctx, PARK_LAKE.x, PARK_LAKE.y, PARK_LAKE.w, PARK_LAKE.h, 36, '#38bdf8', '#0284c7', 4);
   CanvasKit.solidBox(ctx, PARK_LAKE.x - 6, 1208, PARK_LAKE.w + 12, 40, 6, '#d97706', '#78350f', 2.5);
   ctx.fillStyle = '#0c4a6e';
@@ -463,7 +488,6 @@ export function drawOpenWorld(
   ctx.textAlign = 'center';
   ctx.fillText('翠綠湖', PARK_LAKE.x + PARK_LAKE.w / 2, PARK_LAKE.y + 52);
 
-  // Decorative Trees (including 青衣島 palms!)
   const treeSpots = [
     [255, 845],
     [520, 1580],
@@ -513,6 +537,7 @@ export function drawOpenWorld(
     if (!house.hasParking || !house.parkingZone) continue;
     const pz = house.parkingZone;
     const owned = state.ownedHouses.includes(house.id);
+    const partnerOwned = remote.connected && remote.ownedHouses.includes(house.id);
     CanvasKit.solidBox(
       ctx,
       pz.x,
@@ -520,22 +545,26 @@ export function drawOpenWorld(
       pz.w,
       pz.h,
       9,
-      owned ? '#0f766e' : '#64748b',
-      owned ? '#fde047' : '#cbd5e1',
+      owned ? '#0f766e' : partnerOwned ? '#0369a1' : '#64748b',
+      owned || partnerOwned ? '#fde047' : '#cbd5e1',
       2.5
     );
-    ctx.strokeStyle = owned ? '#fde047' : '#e2e8f0';
+    ctx.strokeStyle = owned || partnerOwned ? '#fde047' : '#e2e8f0';
     ctx.lineWidth = 1.8;
     ctx.setLineDash([6, 4]);
     pz.slots.forEach((s) => {
       ctx.strokeRect(s.x - 32, s.y - 22, 64, 44);
     });
     ctx.setLineDash([]);
-    ctx.fillStyle = owned ? '#fef08a' : '#f1f5f9';
+    ctx.fillStyle = owned || partnerOwned ? '#fef08a' : '#f1f5f9';
     ctx.font = '900 11px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      owned ? '🅿️ 私人車庫（保留改裝）' : `🔒 ${house.name}車位`,
+      owned
+        ? '🅿️ 私人車庫（保留改裝）'
+        : partnerOwned
+          ? `🤝 夥伴的${house.name}車位`
+          : `🔒 ${house.name}車位`,
       pz.x + pz.w / 2,
       pz.y + pz.h - 8
     );
@@ -569,7 +598,6 @@ export function drawOpenWorld(
   }
   ctx.setLineDash([]);
 
-  // Zebra Crossings & Traffic Lights
   const greenPhase = Math.floor(t / 4) % 2 === 0;
   for (const rx of V_ROADS) {
     for (const ry of H_ROADS) {
@@ -597,7 +625,7 @@ export function drawOpenWorld(
     }
   }
 
-  // 8b. STAGE 2: STUNT RAMPS + FLOATING SKY WORD SIGNS
+  // 8b. STUNT RAMPS + FLOATING SKY WORD SIGNS
   for (const ramp of STUNT_RAMPS) {
     CanvasKit.solidBox(ctx, ramp.x, ramp.y, ramp.w, ramp.h, 6, '#f59e0b', '#0f172a', 2.4);
     ctx.fillStyle = '#0f172a';
@@ -617,7 +645,6 @@ export function drawOpenWorld(
     ctx.textBaseline = 'middle';
     ctx.fillText('⚡跳台', ramp.x + ramp.w / 2, ramp.y + ramp.h / 2);
 
-    // Floating sky word signs ahead of the ramp!
     const bob = Math.sin(t * 4.5 + ramp.x) * 4;
     const cx = ramp.x + ramp.w / 2 + ramp.signOffsetX;
     const cy = ramp.y + ramp.h / 2 + ramp.signOffsetY;
@@ -636,7 +663,7 @@ export function drawOpenWorld(
     ctx.fillText(ramp.wrongWord, wrongX, wrongY - 1 - bob);
   }
 
-  // 8c. STAGE 2: STREET RACE DUAL WORD GATES
+  // 8c. STREET RACE DUAL WORD GATES
   if (extras.streetRace.active) {
     const cp = extras.streetRace.checkpoints[extras.streetRace.checkpointIdx];
     if (cp) {
@@ -730,7 +757,7 @@ export function drawOpenWorld(
   ctx.textBaseline = 'middle';
   ctx.fillText(`🚔 警察局監獄 (${jailedRobbers.length}/2)`, PRISON_CELL.x + PRISON_CELL.w / 2, PRISON_CELL.y + 15);
 
-  // 12. Landmark Buildings (Owned Houses, Owned Shops + Rent, Flash Sale, Fire Side-Job Smoke!)
+  // 12. Landmark Buildings (Smart Multi-Line Wrapping for long signs like 油蔴地天主教小學（海泓道）!)
   for (const b of CITY_BUILDINGS) {
     const typoTarget =
       mission?.type === 'typo_patrol'
@@ -755,6 +782,9 @@ export function drawOpenWorld(
 
     const houseDef = b.houseId ? CITY_HOUSES.find((h) => h.id === b.houseId) : undefined;
     const isOwnedHouse = Boolean(houseDef && state.ownedHouses.includes(houseDef.id));
+    const isPartnerHouse = Boolean(
+      houseDef && !isOwnedHouse && remote.connected && remote.ownedHouses.includes(houseDef.id)
+    );
     const ownedShop = state.ownedShops[b.id];
     const isFlashSale = state.flashSaleBuildingId === b.id;
 
@@ -779,7 +809,7 @@ export function drawOpenWorld(
       b.w,
       b.h,
       12,
-      isOwnedHouse ? '#f59e0b' : b.roofColor,
+      isOwnedHouse ? '#f59e0b' : isPartnerHouse ? '#0284c7' : b.roofColor,
       '#0f172a',
       3
     );
@@ -787,32 +817,51 @@ export function drawOpenWorld(
 
     const displaySign = typoTarget ? typoTarget.corruptedSign : b.shortSign;
     const signBg = typoTarget ? '#701a75' : b.signBg;
-    CanvasKit.solidBox(ctx, b.x + 14, b.y + 18, b.w - 28, 42, 10, signBg, '#ffffff', 2.4);
+    const isLongSign = displaySign.length > 8;
+    const signH = isLongSign ? 52 : 42;
+    const signY = isLongSign ? b.y + 14 : b.y + 18;
+    CanvasKit.solidBox(ctx, b.x + 12, signY, b.w - 24, signH, 10, signBg, '#ffffff', 2.4);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = typoTarget ? '#f0abfc' : '#ffffff';
-    ctx.font = '900 18px "Noto Sans TC", sans-serif';
-    ctx.fillText(`${b.icon} ${displaySign}`, b.x + b.w / 2, b.y + 39);
+
+    if (isLongSign) {
+      // Auto-wrap cleanly at （ or midpoint so 油蔴地天主教小學（海泓道） is razor-sharp!
+      const parenIdx = displaySign.indexOf('（');
+      const line1 = parenIdx > 0 ? displaySign.slice(0, parenIdx) : displaySign.slice(0, Math.ceil(displaySign.length / 2));
+      const line2 = parenIdx > 0 ? displaySign.slice(parenIdx) : displaySign.slice(Math.ceil(displaySign.length / 2));
+      ctx.font = '900 14.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(`${b.icon} ${line1}`, b.x + b.w / 2, signY + 17);
+      ctx.font = '900 13px "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(line2, b.x + b.w / 2, signY + 37);
+    } else {
+      ctx.font = displaySign.length > 5 ? '900 16px "Noto Sans TC", sans-serif' : '900 18px "Noto Sans TC", sans-serif';
+      ctx.fillText(`${b.icon} ${displaySign}`, b.x + b.w / 2, signY + 21);
+    }
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 11.5px "Noto Sans TC", sans-serif';
-    let subText = b.name;
+    ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
+    let subText = isLongSign ? '香港小學・校園識字挑戰' : b.name;
     if (typoTarget) subText = '⚡ 招牌好像寫錯字了！';
     else if (isFireTarget) subText = '🔥 冒煙警報！快開消防車滅火！';
     else if (houseDef) {
-      subText = isOwnedHouse ? '⭐ 我的家（免費休息）' : `🏷️ 待售 🪙 ${houseDef.price}`;
+      subText = isOwnedHouse
+        ? '⭐ 我的家（免費休息）'
+        : isPartnerHouse
+          ? '🤝 夥伴的家（歡迎參觀！）'
+          : `🏷️ 待售 🪙 ${houseDef.price}`;
     } else if (ownedShop) {
       subText =
         ownedShop.pendingRent > 0
           ? `💰 我的店 Lv.${ownedShop.level} · 可收租 +${ownedShop.pendingRent}`
           : `⭐ 我的店 Lv.${ownedShop.level}（營業分紅中）`;
     } else if (b.kind === 'airport') {
-      subText = '✈️ 飛往對岸機場 · 機票 🪙 100';
+      subText = '✈️ 啟德 ⇄ 赤臘角 · 機票 🪙 100';
     }
-    ctx.fillText(subText, b.x + b.w / 2, b.y + 78);
+    ctx.fillText(subText, b.x + b.w / 2, isLongSign ? b.y + 84 : b.y + 78);
 
-    // Flash sale pill above building!
     if (isFlashSale) {
       CanvasKit.solidBox(ctx, b.x + b.w - 86, b.y - 12, 82, 20, 7, '#dc2626', '#fef08a', 1.8);
       ctx.fillStyle = '#fef08a';
@@ -820,7 +869,6 @@ export function drawOpenWorld(
       ctx.fillText('🔥 廣播半價！', b.x + b.w - 45, b.y - 2);
     }
 
-    // Owned shop rent ready floating badge
     if (ownedShop && ownedShop.pendingRent > 0) {
       const rbob = Math.sin(t * 5) * 3;
       CanvasKit.solidBox(ctx, b.x + 8, b.y - 14 + rbob, 96, 21, 7, '#059669', '#fde047', 1.8);
@@ -829,10 +877,9 @@ export function drawOpenWorld(
       ctx.fillText(`💰 收租 +${ownedShop.pendingRent}`, b.x + 56, b.y - 3 + rbob);
     }
 
-    // Animated cartoon smoke & fire emoji during Fire Truck Side Job!
     if (isFireTarget) {
       for (let i = 0; i < 3; i++) {
-        const lift = ((t * 45 + i * 22) % 55);
+        const lift = (t * 45 + i * 22) % 55;
         ctx.font = '24px sans-serif';
         ctx.fillText(i === 1 ? '🔥' : '💨', b.x + 55 + i * 55, b.y + 20 - lift);
       }
@@ -842,13 +889,21 @@ export function drawOpenWorld(
     ctx.fillStyle = '#78350f';
     ctx.font = '900 11px "Noto Sans TC", sans-serif';
     ctx.fillText(
-      typoTarget ? '🔍 修復' : isOwnedHouse ? '🏠 回家' : isFireTarget ? '🚒 滅火' : '🚪 門口',
+      typoTarget
+        ? '🔍 修復'
+        : isOwnedHouse
+          ? '🏠 回家'
+          : isPartnerHouse
+            ? '🤝 參觀'
+            : isFireTarget
+              ? '🚒 滅火'
+              : '🚪 門口',
       b.doorX,
       b.y + b.h - 5
     );
   }
 
-  // 13. 4 Street-Corner ATM Kiosks
+  // 13. Street-Corner ATM Kiosks
   for (const atm of CITY_ATMS) {
     CanvasKit.solidBox(ctx, atm.x - 24, atm.y - 20, 48, 40, 8, '#0f766e', '#fde047', 2.4);
     CanvasKit.solidBox(ctx, atm.x - 16, atm.y - 13, 32, 15, 3, '#99f6e4', '#134e4a', 1.2);
@@ -870,7 +925,7 @@ export function drawOpenWorld(
     ctx.font = '900 11px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isBus ? '🚌 公車站' : '🚕 的士站', stop.x, stop.y - 3);
+    ctx.fillText(isBus ? '🚌 巴士站' : '🚕 的士站', stop.x, stop.y - 3);
     ctx.font = 'bold 9px "Noto Sans TC", sans-serif';
     ctx.fillStyle = '#fef08a';
     ctx.fillText(stop.name.slice(0, 6), stop.x, stop.y + 9);
@@ -902,7 +957,7 @@ export function drawOpenWorld(
     }
   }
 
-  // 15b. STAGE 2: 20 GLOWING GOLDEN RADICALS
+  // 15b. 20 GLOWING GOLDEN RADICALS
   for (const gr of GOLDEN_RADICALS) {
     if (state.collectedRadicalIds.includes(gr.id)) continue;
     const bob = Math.sin(t * 4 + gr.x) * 4;
@@ -920,7 +975,7 @@ export function drawOpenWorld(
     ctx.fillText(gr.char, gr.x, gr.y + 1 + bob);
   }
 
-  // 15c. STAGE 2: 9 FACTION TYPO GRAFFITI SPOTS
+  // 15c. 9 FACTION TYPO GRAFFITI SPOTS
   for (const g of FACTION_GRAFFITI) {
     if (state.cleanedGraffitiIds.includes(g.id)) continue;
     const f = FACTION_INFO[g.factionId];
@@ -933,7 +988,7 @@ export function drawOpenWorld(
     ctx.fillText(`🎨 ${g.corruptedWord}`, g.x, g.y - 1 + pulse);
   }
 
-  // 15d. STAGE 2: STREET ENCOUNTERS (LOST ITEM & RACE INVITE)
+  // 15d. STREET ENCOUNTERS
   if (extras.lostItem.active && !extras.lostItem.pickedUp) {
     const bob = Math.sin(t * 6) * 4;
     ctx.fillStyle = 'rgba(16, 185, 129, 0.3)';
@@ -959,7 +1014,7 @@ export function drawOpenWorld(
     ctx.fillText('🏁 街頭賽車邀請', rp.x, rp.y - 5 + bob);
   }
 
-  // 16. Scattered Collectible Radical Parts (Mission)
+  // 16. Mission Scattered Radical Parts
   if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
     for (const part of mission.scatteredParts) {
       if (part.collected) continue;
@@ -997,7 +1052,7 @@ export function drawOpenWorld(
     );
   }
 
-  // 17b. STAGE 2: POLITE TRAFFIC INSPECTOR CAR
+  // 17b. POLITE TRAFFIC INSPECTOR CAR
   if (extras.inspector.active) {
     const ins = extras.inspector;
     const ringR = 26 + ((t * 55) % 24);
@@ -1029,7 +1084,7 @@ export function drawOpenWorld(
     ctx.fillText('🔔 禮貌督察車', ins.x, ins.y - 25);
   }
 
-  // 18. Parked & Player-Driven Land Vehicles + Ocean Boats (with Custom Paint & Stunt JumpZ!)
+  // 18. Parked & Player/Partner-Driven Vehicles + Ocean Boats
   for (const v of vehicles) {
     const spec = getVehicleSpec(v.typeId);
     const customColor = v.custom?.bodyColor ?? state.vehicleCustoms[v.typeId]?.bodyColor;
@@ -1048,13 +1103,40 @@ export function drawOpenWorld(
       v.speed,
       v.jumpZ
     );
-    if (v.uid !== player.drivingVehicleUid) {
+
+    const isLocalDriving = v.uid === player.drivingVehicleUid;
+    const isPartnerDriving = remote.connected && v.uid === remote.drivingVehicleUid;
+    const isCoRiding = Boolean(
+      (isLocalDriving && remote.connected && remote.passengerVehicleUid === v.uid) ||
+        (isPartnerDriving && player.passengerVehicleUid === v.uid)
+    );
+
+    if (isCoRiding) {
+      CanvasKit.solidBox(ctx, v.x - 46, v.y - spec.height / 2 - 24, 92, 18, 6, '#065f46', '#6ee7b7', 1.6);
+      ctx.fillStyle = '#ecfdf5';
+      ctx.font = '900 10px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🤝 雙人同乘中', v.x, v.y - spec.height / 2 - 15);
+    } else if (isPartnerDriving) {
+      CanvasKit.solidBox(ctx, v.x - 46, v.y - spec.height / 2 - 24, 92, 18, 6, '#0369a1', '#7dd3fc', 1.6);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '900 10px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`🤝 ${remote.name}`, v.x, v.y - spec.height / 2 - 15);
+    } else if (!isLocalDriving) {
       CanvasKit.solidBox(ctx, v.x - 38, v.y - spec.height / 2 - 22, 76, 16, 6, 'rgba(15,23,42,0.82)', null);
       ctx.fillStyle = v.savedHouseId ? '#6ee7b7' : spec.sideJobKind ? '#fda4af' : '#fde047';
       ctx.font = 'bold 9.5px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(v.savedHouseId ? `⭐${spec.name}` : spec.name, v.x, v.y - spec.height / 2 - 14);
+    }
+
+    // Shield halo if occupant is currently answering a quiz!
+    if ((isLocalDriving && player.shieldActive) || (isPartnerDriving && remote.shieldActive)) {
+      drawQuizShield(ctx, v.x, v.y, t);
     }
   }
 
@@ -1082,7 +1164,7 @@ export function drawOpenWorld(
     ctx.fillText(`前往：${autoRide.destinationName.slice(0, 6)}`, autoRide.x, autoRide.y - 28);
   }
 
-  // 20. Pedestrians with Traditional Chinese Bubbles
+  // 20. Pedestrians
   for (const p of pedestrians) {
     const bob = Math.abs(Math.sin(p.walkPhase)) * 2;
     ctx.fillStyle = 'rgba(15,23,42,0.22)';
@@ -1152,14 +1234,48 @@ export function drawOpenWorld(
     ctx.font = '900 13px "Noto Sans TC", sans-serif';
     ctx.fillText('!', npc.x + 16, npc.y - 15 + bounce);
 
-    CanvasKit.solidBox(ctx, npc.x - 36, npc.y + 22, 72, 17, 6, 'rgba(15,23,42,0.88)', null);
+    CanvasKit.solidBox(ctx, npc.x - 42, npc.y + 22, 84, 17, 6, 'rgba(15,23,42,0.88)', null);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
     ctx.fillText(npc.role, npc.x, npc.y + 31);
   }
 
-  // 23. Player Character
-  if (!player.drivingVehicleUid && !autoRide.active && !extras.flightAnim.active) {
+  // 22b. STAGE 3: REMOTE CO-OP PARTNER CHARACTER!
+  if (remote.connected) {
+    if (!remote.drivingVehicleUid && !remote.passengerVehicleUid) {
+      drawDetective(
+        ctx,
+        remote.x,
+        remote.y,
+        1.05,
+        remote.facing,
+        remote.walkPhase,
+        remote.equipped,
+        remote.career
+      );
+      CanvasKit.solidBox(ctx, remote.x - 36, remote.y + 24, 72, 17, 6, '#0369a1', '#7dd3fc', 1.4);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 10px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`🤝 ${remote.name}`, remote.x, remote.y + 33);
+
+      if (remote.shieldActive) {
+        drawQuizShield(ctx, remote.x, remote.y, t);
+      }
+    }
+    if (remote.bubbleText && nowMs < remote.bubbleExpiresAt) {
+      drawChatBubble(ctx, remote.x, remote.y, remote.bubbleText, '#0284c7');
+    }
+  }
+
+  // 23. Local Player Character
+  if (
+    !player.drivingVehicleUid &&
+    !player.passengerVehicleUid &&
+    !autoRide.active &&
+    !extras.flightAnim.active
+  ) {
     if (player.robberImmunitySec > 0 && Math.floor(t * 10) % 2 === 0) {
       ctx.save();
       ctx.globalAlpha = 0.65;
@@ -1169,7 +1285,11 @@ export function drawOpenWorld(
       drawDetective(ctx, player.x, player.y, 1.05, player.facing, player.walkPhase, state.equipped, state.career);
     }
 
-    if (state.stamina < 25) {
+    if (player.shieldActive) {
+      drawQuizShield(ctx, player.x, player.y, t);
+    }
+
+    if (state.stamina < 25 && !player.shieldActive) {
       const fy = Math.sin(t * 5) * 3;
       CanvasKit.solidBox(ctx, player.x - 42, player.y - 68 + fy, 84, 22, 8, '#fef2f2', '#dc2626', 2);
       ctx.fillStyle = '#b91c1c';
@@ -1180,7 +1300,11 @@ export function drawOpenWorld(
     }
   }
 
-  // 23b. STAGE 2: ANIMATED AIRPLANE FLIGHT BETWEEN MAINLAND & 青衣島!
+  if (player.bubbleText && nowMs < player.bubbleExpiresAt) {
+    drawChatBubble(ctx, player.x, player.y, player.bubbleText, '#f59e0b');
+  }
+
+  // 23b. ANIMATED AIRPLANE FLIGHT BETWEEN 啟德機場 & 赤臘角機場
   if (extras.flightAnim.active) {
     const fl = extras.flightAnim;
     const p = fl.progress;
@@ -1189,7 +1313,6 @@ export function drawOpenWorld(
     const alt = Math.sin(p * Math.PI) * 65;
     const ang = Math.atan2(fl.endY - fl.startY, fl.endX - fl.startX);
 
-    // Shadow on ground/ocean
     ctx.save();
     ctx.translate(px + 28, py + 34);
     ctx.rotate(ang);
@@ -1199,13 +1322,11 @@ export function drawOpenWorld(
     ctx.fill();
     ctx.restore();
 
-    // Sleek Vector Airplane
     ctx.save();
     ctx.translate(px, py - alt);
     ctx.rotate(ang);
     const sc = 1 + Math.sin(p * Math.PI) * 0.45;
     ctx.scale(sc, sc);
-    // Wings
     ctx.fillStyle = '#e0f2fe';
     ctx.strokeStyle = '#0369a1';
     ctx.lineWidth = 2.4;
@@ -1219,7 +1340,6 @@ export function drawOpenWorld(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // Tail fin
     ctx.fillStyle = '#0284c7';
     ctx.beginPath();
     ctx.moveTo(-24, -14);
@@ -1228,7 +1348,6 @@ export function drawOpenWorld(
     ctx.lineTo(-24, 14);
     ctx.closePath();
     ctx.fill();
-    // Fuselage
     CanvasKit.solidBox(ctx, -28, -8, 58, 16, 8, '#ffffff', '#0f172a', 2.4);
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(14, -5, 10, 10);
@@ -1242,7 +1361,7 @@ export function drawOpenWorld(
     ctx.fillText(`✈️ 飛往 ${fl.toName}`, px, py - alt - 37);
   }
 
-  // 24. Dynamic Directional Guide Arrow (Mission OR Side-Job OR Street Race OR Lost Item)
+  // 24. Dynamic Directional Guide Arrow
   let guide: { x: number; y: number; label: string } | null = null;
   if (extras.streetRace.active) {
     const cp = extras.streetRace.checkpoints[extras.streetRace.checkpointIdx];
@@ -1297,6 +1416,7 @@ export function drawOpenWorld(
 /**
  * Real-time 5-zone Sea & Land Mini-Map.
  * STRICT RULE: NEVER receives or renders robbers (ZERO robber dots, icons, or hints!).
+ * Shows Co-op Partner dot when connected in 2P mode!
  */
 export function drawOpenWorldMiniMap(
   canvas: HTMLCanvasElement,
@@ -1305,6 +1425,7 @@ export function drawOpenWorldMiniMap(
   mission: ActiveMission | null,
   ringingPhoneId: string | null,
   activeSideJob: ActiveSideJob | null,
+  remotePlayer: RemotePlayerState | null,
   nowMs: number
 ): void {
   const ctx = canvas.getContext('2d');
@@ -1315,7 +1436,6 @@ export function drawOpenWorldMiniMap(
   ctx.fillStyle = '#0284c7';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // 4 Mainland Districts + Beach Strip
   for (const d of DISTRICT_LIST) {
     if (d.id === 'ocean') continue;
     ctx.fillStyle = d.groundColor;
@@ -1324,7 +1444,6 @@ export function drawOpenWorldMiniMap(
   ctx.fillStyle = '#fef3c7';
   ctx.fillRect(COASTLINE_X * sx, 0, (SEA_START_X - COASTLINE_X) * sx, canvas.height);
 
-  // 青衣島 & 3 Well-Spaced Wooden Piers
   for (const isl of OCEAN_ISLANDS) {
     ctx.fillStyle = '#fde68a';
     ctx.fillRect(isl.x * sx, isl.y * sy, isl.w * sx, isl.h * sy);
@@ -1334,7 +1453,6 @@ export function drawOpenWorldMiniMap(
     ctx.fillRect(pier.x * sx, pier.y * sy, Math.max(3, pier.w * sx), Math.max(2.5, pier.h * sy));
   }
 
-  // Road grid
   ctx.strokeStyle = '#475569';
   ctx.lineWidth = 1.8;
   for (const ry of H_ROADS) {
@@ -1350,11 +1468,9 @@ export function drawOpenWorldMiniMap(
     ctx.stroke();
   }
 
-  // Lake
   ctx.fillStyle = '#38bdf8';
   ctx.fillRect(PARK_LAKE.x * sx, PARK_LAKE.y * sy, PARK_LAKE.w * sx, PARK_LAKE.h * sy);
 
-  // Buildings (highlight Bank HQ, Police Station, Airports, Owned Houses & Owned Shops!)
   for (const b of CITY_BUILDINGS) {
     const isOwnedHouse = Boolean(b.houseId && state.ownedHouses.includes(b.houseId));
     const isOwnedShop = Boolean(state.ownedShops[b.id]);
@@ -1378,7 +1494,6 @@ export function drawOpenWorldMiniMap(
     }
   }
 
-  // Street-Corner ATM markers (teal dots)
   for (const atm of CITY_ATMS) {
     ctx.fillStyle = '#14b8a6';
     ctx.strokeStyle = '#ffffff';
@@ -1389,7 +1504,6 @@ export function drawOpenWorldMiniMap(
     ctx.stroke();
   }
 
-  // Bank HQ & Police Station distinct badges
   const bankBld = CITY_BUILDINGS.find((b) => b.id === 'bank');
   if (bankBld) {
     ctx.fillStyle = '#0f766e';
@@ -1417,7 +1531,6 @@ export function drawOpenWorldMiniMap(
     );
   }
 
-  // 5 Zone short labels
   ctx.font = '900 7.5px "Noto Sans TC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1430,7 +1543,6 @@ export function drawOpenWorldMiniMap(
     );
   }
 
-  // Ringing Phone Booth beacon
   if (ringingPhoneId) {
     const pb = PHONE_BOOTHS.find((p) => p.id === ringingPhoneId);
     if (pb && Math.floor(nowMs / 350) % 2 === 0) {
@@ -1441,7 +1553,6 @@ export function drawOpenWorldMiniMap(
     }
   }
 
-  // Active mission / side-job target pulsing beacon
   let target = getMissionGuideTarget(mission, player.x, player.y);
   if (!target && activeSideJob?.targetBuildingId) {
     const b = CITY_BUILDINGS.find((bb) => bb.id === activeSideJob.targetBuildingId);
@@ -1458,7 +1569,18 @@ export function drawOpenWorldMiniMap(
     ctx.stroke();
   }
 
-  // Player position dot
+  // Co-op Partner dot (purple/pink dot with white ring)
+  if (remotePlayer && remotePlayer.connected) {
+    ctx.fillStyle = '#ec4899';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(remotePlayer.x * sx, remotePlayer.y * sy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Local player position dot
   ctx.fillStyle = '#2563eb';
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;

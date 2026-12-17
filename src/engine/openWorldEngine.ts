@@ -34,7 +34,9 @@ import type {
   OwnedShopState,
   PedestrianEntity,
   PierDef,
+  PlayerRole,
   PlayerState,
+  RemotePlayerState,
   RobberEntity,
   StreetRaceState,
   TrafficCarEntity,
@@ -207,6 +209,241 @@ export function moveBoatWithSlide(
   return { x: nx, y: ny, hitShore };
 }
 
+// =========================================================================
+// STAGE 3: SOLID VEHICLE-TO-VEHICLE & BOAT-TO-BOAT PHYSICAL COLLISIONS
+// Uses oriented 2-circle capsules so NO two vehicles/boats can ever overlap
+// or pass through each other, while preventing wall-wedging or sticking!
+// =========================================================================
+interface CollisionCircle {
+  x: number;
+  y: number;
+  r: number;
+}
+
+function getVehicleCircles(
+  x: number,
+  y: number,
+  angle: number,
+  w: number,
+  h: number
+): [CollisionCircle, CollisionCircle] {
+  const r = Math.max(11, h * 0.5);
+  const offset = Math.max(4, w * 0.5 - r);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [
+    { x: x + cos * offset, y: y + sin * offset, r },
+    { x: x - cos * offset, y: y - sin * offset, r },
+  ];
+}
+
+export function computeVehicleOverlap(
+  ax: number,
+  ay: number,
+  aAngle: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bAngle: number,
+  bw: number,
+  bh: number
+): { overlap: number; nx: number; ny: number } | null {
+  const ca = getVehicleCircles(ax, ay, aAngle, aw, ah);
+  const cb = getVehicleCircles(bx, by, bAngle, bw, bh);
+  let maxOverlap = 0;
+  let bestNx = 1;
+  let bestNy = 0;
+
+  for (const p of ca) {
+    for (const q of cb) {
+      const dx = p.x - q.x;
+      const dy = p.y - q.y;
+      const dist = Math.hypot(dx, dy);
+      const minDist = p.r + q.r;
+      if (dist < minDist) {
+        const ov = minDist - dist;
+        if (ov > maxOverlap) {
+          maxOverlap = ov;
+          if (dist > 0.001) {
+            bestNx = dx / dist;
+            bestNy = dy / dist;
+          } else {
+            bestNx = Math.cos(aAngle);
+            bestNy = Math.sin(aAngle);
+          }
+          // Always ensure separation normal points outward from vehicle B's center toward vehicle A's center!
+          const cdx = ax - bx;
+          const cdy = ay - by;
+          const cd = Math.hypot(cdx, cdy);
+          if (cd > 0.001 && bestNx * cdx + bestNy * cdy < 0) {
+            bestNx = cdx / cd;
+            bestNy = cdy / cd;
+          }
+        }
+      }
+    }
+  }
+  return maxOverlap > 0 ? { overlap: maxOverlap, nx: bestNx, ny: bestNy } : null;
+}
+
+function applySafeVehiclePush(veh: WorldVehicle, dx: number, dy: number): boolean {
+  if (veh.category === 'boat') {
+    const moved = moveBoatWithSlide(veh.x, veh.y, dx, dy, 18);
+    const actuallyMoved = Math.hypot(moved.x - veh.x, moved.y - veh.y) > 0.05;
+    veh.x = moved.x;
+    veh.y = moved.y;
+    return actuallyMoved;
+  }
+  const moved = moveWithWallSlide(veh.x, veh.y, dx, dy, 16, true);
+  const actuallyMoved = Math.hypot(moved.x - veh.x, moved.y - veh.y) > 0.05;
+  veh.x = moved.x;
+  veh.y = moved.y;
+  return actuallyMoved;
+}
+
+/**
+ * Resolves solid physical collisions for a moving vehicle/boat against all
+ * other WorldVehicles (parked cars, car-sized bikes, boats, partner's car)
+ * AND all ambient NPC TrafficCarEntities.
+ */
+export function resolveVehicleCollisions(
+  moving: WorldVehicle,
+  allVehicles: WorldVehicle[],
+  ambientTraffic: TrafficCarEntity[],
+  nowMs: number,
+  shieldedVehicleUid: string | null = null
+): { hitVehicle: boolean; hitPartnerVehicle: boolean; hitTraffic: boolean } {
+  if (moving.jumpZ > 18) {
+    return { hitVehicle: false, hitPartnerVehicle: false, hitTraffic: false };
+  }
+
+  const mSpec = getVehicleSpec(moving.typeId);
+  let hitVehicle = false;
+  let hitPartnerVehicle = false;
+  let hitTraffic = false;
+
+  // 1. Against all other WorldVehicles of the same domain (land-land or boat-boat)
+  for (const other of allVehicles) {
+    if (other.uid === moving.uid) continue;
+    if (other.category !== moving.category) continue;
+    if (other.jumpZ > 18) continue;
+
+    if (Math.hypot(moving.x - other.x, moving.y - other.y) > 96) continue;
+
+    const oSpec = getVehicleSpec(other.typeId);
+    for (let iter = 0; iter < 4; iter++) {
+      const hit = computeVehicleOverlap(
+        moving.x,
+        moving.y,
+        moving.angle,
+        mSpec.width,
+        mSpec.height,
+        other.x,
+        other.y,
+        other.angle,
+        oSpec.width,
+        oSpec.height
+      );
+      if (!hit) break;
+
+      hitVehicle = true;
+      if (other.driverId && other.driverId !== moving.driverId) {
+        hitPartnerVehicle = true;
+      }
+
+      const otherShielded = other.uid === shieldedVehicleUid;
+      const sep = hit.overlap + 1.5;
+      const movingShare = otherShielded ? 1.0 : other.driverId ? 0.6 : 0.78;
+      const otherShare = 1 - movingShare;
+
+      const pushedSelf = applySafeVehiclePush(moving, hit.nx * sep * movingShare, hit.ny * sep * movingShare);
+      if (otherShare > 0.01) {
+        const pushedOther = applySafeVehiclePush(other, -hit.nx * sep * otherShare, -hit.ny * sep * otherShare);
+        if (!pushedOther) {
+          applySafeVehiclePush(moving, hit.nx * sep * otherShare, hit.ny * sep * otherShare);
+        }
+        other.dirtyUntil = nowMs + 900;
+      }
+      if (!pushedSelf && otherShare > 0) {
+        applySafeVehiclePush(other, -hit.nx * sep * movingShare, -hit.ny * sep * movingShare);
+      }
+    }
+
+    if (hitVehicle) {
+      moving.speed = Math.min(moving.speed * 0.2, 35);
+      moving.dirtyUntil = nowMs + 900;
+    }
+  }
+
+  // 2. Against ambient NPC Traffic Cars (land vehicles only)
+  if (moving.category === 'land') {
+    for (const tc of ambientTraffic) {
+      const tx = tc.axis === 'h' ? tc.pos : tc.laneCoord;
+      const ty = tc.axis === 'h' ? tc.laneCoord : tc.pos;
+      if (Math.hypot(moving.x - tx, moving.y - ty) > 88) continue;
+
+      const tang =
+        tc.axis === 'h'
+          ? tc.dir > 0
+            ? 0
+            : Math.PI
+          : tc.dir > 0
+            ? Math.PI / 2
+            : -Math.PI / 2;
+      const tw = tc.kind === 'bus' ? 54 : 42;
+      const th = tc.kind === 'bus' ? 24 : 22;
+
+      const hit = computeVehicleOverlap(
+        moving.x,
+        moving.y,
+        moving.angle,
+        mSpec.width,
+        mSpec.height,
+        tx,
+        ty,
+        tang,
+        tw,
+        th
+      );
+      if (!hit) continue;
+
+      hitTraffic = true;
+      const sep = hit.overlap + 2;
+      applySafeVehiclePush(moving, hit.nx * sep, hit.ny * sep);
+      moving.speed = Math.min(moving.speed * 0.18, 25);
+      moving.dirtyUntil = nowMs + 900;
+    }
+  }
+
+  return { hitVehicle, hitPartnerVehicle, hitTraffic };
+}
+
+/**
+ * Global pairwise anti-overlap pass (used by Host to guarantee zero drift/overlap in 2P!).
+ */
+export function resolveGlobalVehiclePairs(vehicles: WorldVehicle[], nowMs: number): void {
+  for (let i = 0; i < vehicles.length; i++) {
+    const a = vehicles[i];
+    if (!a.driverId && (!a.dirtyUntil || a.dirtyUntil < nowMs)) continue;
+    for (let j = i + 1; j < vehicles.length; j++) {
+      const b = vehicles[j];
+      if (a.category !== b.category) continue;
+      if (a.jumpZ > 18 || b.jumpZ > 18) continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) > 90) continue;
+      const sa = getVehicleSpec(a.typeId);
+      const sb = getVehicleSpec(b.typeId);
+      const hit = computeVehicleOverlap(a.x, a.y, a.angle, sa.width, sa.height, b.x, b.y, b.angle, sb.width, sb.height);
+      if (!hit) continue;
+      const sep = hit.overlap + 1;
+      applySafeVehiclePush(a, hit.nx * sep * 0.5, hit.ny * sep * 0.5);
+      applySafeVehiclePush(b, -hit.nx * sep * 0.5, -hit.ny * sep * 0.5);
+      a.dirtyUntil = nowMs + 800;
+      b.dirtyUntil = nowMs + 800;
+    }
+  }
+}
+
 export function findNearestDockPier(x: number, y: number, maxDist = 140): PierDef | null {
   let best: PierDef | null = null;
   let bestD = maxDist;
@@ -330,9 +567,30 @@ export function createAmbientTraffic(): TrafficCarEntity[] {
   ];
 }
 
-export function updateAmbientTraffic(cars: TrafficCarEntity[], dt: number): void {
+export function updateAmbientTraffic(
+  cars: TrafficCarEntity[],
+  dt: number,
+  vehicles?: WorldVehicle[]
+): void {
   for (const c of cars) {
-    c.pos += c.dir * c.speed * dt;
+    const cx = c.axis === 'h' ? c.pos : c.laneCoord;
+    const cy = c.axis === 'h' ? c.laneCoord : c.pos;
+    // Pause NPC traffic briefly if a player vehicle is directly ahead so they don't plow through!
+    let blockedAhead = false;
+    if (vehicles) {
+      const lookX = cx + (c.axis === 'h' ? c.dir * 42 : 0);
+      const lookY = cy + (c.axis === 'v' ? c.dir * 42 : 0);
+      for (const v of vehicles) {
+        if (v.category !== 'land' || v.jumpZ > 15) continue;
+        if (Math.hypot(v.x - lookX, v.y - lookY) < 36) {
+          blockedAhead = true;
+          break;
+        }
+      }
+    }
+    if (!blockedAhead) {
+      c.pos += c.dir * c.speed * dt;
+    }
     const limit = c.axis === 'h' ? 2746 : WORLD_H;
     if (c.pos > limit + 40) c.pos = 40;
     if (c.pos < 40) c.pos = limit + 40;
@@ -497,13 +755,30 @@ export function createRobbers(): RobberEntity[] {
   ];
 }
 
+export interface RobberTargetActor {
+  actorId: 'local' | 'remote';
+  x: number;
+  y: number;
+  isPolice: boolean;
+  shieldActive: boolean;
+  isDriving: boolean;
+  robberImmunitySec: number;
+}
+
+/**
+ * STAGE 3 UPGRADE:
+ * - Authoritative Host runs this across BOTH players (Solo = 1 actor, 2P = 2 actors).
+ * - Driving NO LONGER grants robber immunity! Non-police players on bikes/cars/boats
+ *   who touch a robber still get pickpocketed (with 4.5s immunity cooldown).
+ * - Police players (on foot OR in a vehicle) NEVER get stolen from — they trigger Arrest Quiz!
+ * - Quiz Shield (shieldActive) strictly grants full immunity from robbery!
+ */
 export function updateRobbers(
   robbers: RobberEntity[],
   dt: number,
-  player: PlayerState,
-  isPolice: boolean,
-  onRobPlayer: (robber: RobberEntity) => void,
-  onPoliceTouchRobber: (robber: RobberEntity) => void,
+  actors: RobberTargetActor[],
+  onRobActor: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void,
+  onPoliceTouchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void,
   onRobberReleased: (robber: RobberEntity) => void
 ): void {
   for (const r of robbers) {
@@ -529,86 +804,97 @@ export function updateRobbers(
       continue;
     }
 
-    const distToPlayer = Math.hypot(player.x - r.x, player.y - r.y);
-
-    if (isPolice) {
-      if (r.cooldown <= 0 && distToPlayer < 48) {
+    // 1. Check Police arrest contact FIRST (works on foot OR driving a police car/any vehicle!)
+    let nearestPolice: { actor: RobberTargetActor; dist: number } | null = null;
+    for (const a of actors) {
+      if (!a.isPolice || a.shieldActive) continue;
+      const d = Math.hypot(a.x - r.x, a.y - r.y);
+      if (r.cooldown <= 0 && d < (a.isDriving ? 56 : 48)) {
         r.cooldown = 3.5;
-        onPoliceTouchRobber(r);
-        continue;
+        onPoliceTouchRobber(r, a.actorId);
+        nearestPolice = { actor: a, dist: 0 };
+        break;
       }
-      if (distToPlayer < 210) {
-        const away = Math.atan2(r.y - player.y, r.x - player.x);
-        const fleeSpd = r.speed * 1.15;
-        const moved = moveWithWallSlide(
-          r.x,
-          r.y,
-          Math.cos(away) * fleeSpd * dt,
-          Math.sin(away) * fleeSpd * dt,
-          12,
-          false
-        );
-        r.x = moved.x;
-        r.y = moved.y;
-        r.walkPhase += dt * 12;
-        if (!r.taunt) {
-          r.taunt = '糟了！警察來了，快逃！';
-          r.tauntTimer = 2.5;
-        }
-        continue;
-      }
-    } else {
-      if (
-        !player.drivingVehicleUid &&
-        r.cooldown <= 0 &&
-        player.robberImmunitySec <= 0 &&
-        distToPlayer < 175
-      ) {
-        const dx = player.x - r.x;
-        const dy = player.y - r.y;
-        const d = Math.max(1, distToPlayer);
-        const moved = moveWithWallSlide(
-          r.x,
-          r.y,
-          (dx / d) * r.speed * 1.2 * dt,
-          (dy / d) * r.speed * 1.2 * dt,
-          12,
-          false
-        );
-        r.x = moved.x;
-        r.y = moved.y;
-        r.walkPhase += dt * 10;
-        if (!r.taunt) {
-          r.taunt = '嘿嘿！借我一點金幣！';
-          r.tauntTimer = 2.2;
-        }
-        if (distToPlayer < 28) {
-          r.cooldown = 10;
-          r.taunt = '哈哈！記得存進香港銀行或 ATM！';
-          r.tauntTimer = 3.2;
-          r.patrolIdx = (r.patrolIdx + 2) % r.patrol.length;
-          onRobPlayer(r);
-        }
-        continue;
-      }
-
-      if (player.drivingVehicleUid && distToPlayer < 120) {
-        const away = Math.atan2(r.y - player.y, r.x - player.x);
-        const moved = moveWithWallSlide(
-          r.x,
-          r.y,
-          Math.cos(away) * 130 * dt,
-          Math.sin(away) * 130 * dt,
-          12,
-          false
-        );
-        r.x = moved.x;
-        r.y = moved.y;
-        r.walkPhase += dt * 11;
-        continue;
+      if (!nearestPolice || d < nearestPolice.dist) {
+        nearestPolice = { actor: a, dist: d };
       }
     }
+    if (nearestPolice && nearestPolice.dist === 0) continue;
 
+    // 2. Check Civilian Robbery contact for EVERY non-police, non-shielded actor (BOTH ON FOOT AND DRIVING!)
+    let robbedAnyone = false;
+    for (const a of actors) {
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
+      const d = Math.hypot(a.x - r.x, a.y - r.y);
+      const hitRadius = a.isDriving ? 46 : 30;
+      if (d < hitRadius && r.cooldown <= 0) {
+        robbedAnyone = true;
+        onRobActor(r, a.actorId, a.isDriving);
+      }
+    }
+    if (robbedAnyone) {
+      r.cooldown = 4.5;
+      r.taunt = '哈哈！開車也逃不過我的快手！';
+      r.tauntTimer = 3.2;
+      r.patrolIdx = (r.patrolIdx + 2) % r.patrol.length;
+      continue;
+    }
+
+    // 3. Flee from nearby Police
+    if (nearestPolice && nearestPolice.dist < 210) {
+      const away = Math.atan2(r.y - nearestPolice.actor.y, r.x - nearestPolice.actor.x);
+      const fleeSpd = r.speed * 1.15;
+      const moved = moveWithWallSlide(
+        r.x,
+        r.y,
+        Math.cos(away) * fleeSpd * dt,
+        Math.sin(away) * fleeSpd * dt,
+        12,
+        false
+      );
+      r.x = moved.x;
+      r.y = moved.y;
+      r.walkPhase += dt * 12;
+      if (!r.taunt) {
+        r.taunt = '糟了！警察來了，快逃！';
+        r.tauntTimer = 2.5;
+      }
+      continue;
+    }
+
+    // 4. Chase nearby unshielded civilian (even if riding bike/driving slow!)
+    let chaseTarget: { actor: RobberTargetActor; dist: number } | null = null;
+    for (const a of actors) {
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
+      const d = Math.hypot(a.x - r.x, a.y - r.y);
+      const chaseRange = a.isDriving ? 135 : 175;
+      if (r.cooldown <= 0 && d < chaseRange && (!chaseTarget || d < chaseTarget.dist)) {
+        chaseTarget = { actor: a, dist: d };
+      }
+    }
+    if (chaseTarget) {
+      const dx = chaseTarget.actor.x - r.x;
+      const dy = chaseTarget.actor.y - r.y;
+      const d = Math.max(1, chaseTarget.dist);
+      const moved = moveWithWallSlide(
+        r.x,
+        r.y,
+        (dx / d) * r.speed * 1.22 * dt,
+        (dy / d) * r.speed * 1.22 * dt,
+        12,
+        false
+      );
+      r.x = moved.x;
+      r.y = moved.y;
+      r.walkPhase += dt * 10;
+      if (!r.taunt) {
+        r.taunt = '嘿嘿！借我一點金幣！';
+        r.tauntTimer = 2.2;
+      }
+      continue;
+    }
+
+    // 5. Standard street patrol
     const wp = r.patrol[r.patrolIdx];
     const dx = wp.x - r.x;
     const dy = wp.y - r.y;
@@ -634,7 +920,7 @@ export function updateRobbers(
   }
 }
 
-// ===== STAGE 2: POLITE INSPECTOR PURSUIT AI =====
+// ===== POLITE INSPECTOR PURSUIT AI =====
 export function createInspector(): InspectorEntity {
   return {
     active: false,
@@ -654,14 +940,15 @@ export function updateInspector(
   onCaught: () => void,
   onEvaded: () => void
 ): void {
-  if (whistleStars <= 0) {
-    inspector.active = false;
-    inspector.evadeTimerSec = 0;
+  if (whistleStars <= 0 || player.shieldActive) {
+    if (whistleStars <= 0) {
+      inspector.active = false;
+      inspector.evadeTimerSec = 0;
+    }
     return;
   }
 
   if (!inspector.active) {
-    // Spawn on a clear mainland road at ~380px from player
     const spawnCandidates = [
       { x: 1400, y: 550 },
       { x: 1400, y: 1450 },
@@ -682,7 +969,6 @@ export function updateInspector(
   const dist = Math.hypot(player.x - inspector.x, player.y - inspector.y);
   const playerAtSea = player.x > SEA_START_X - 10;
 
-  // Evade if player drives far away (>560px) or escapes by boat/airplane to Tsing Yi!
   if (dist > 560 || playerAtSea) {
     inspector.evadeTimerSec += dt;
     if (inspector.evadeTimerSec >= 12) {
@@ -716,7 +1002,6 @@ export function updateInspector(
   }
 }
 
-// ===== STAGE 2: STUNT RAMP LAUNCH & MID-AIR SKY WORD SIGN CHECK =====
 export function updateVehicleJumpAndRamps(
   veh: WorldVehicle,
   dt: number,
@@ -724,12 +1009,10 @@ export function updateVehicleJumpAndRamps(
   onLaunch: (rampName: string) => void,
   onHitWordSign: (rampName: string, isCorrect: boolean, word: string) => void
 ): void {
-  // Decay cooldowns
   for (const k of Object.keys(rampCooldownMap)) {
     rampCooldownMap[k] = Math.max(0, rampCooldownMap[k] - dt);
   }
 
-  // Launch off ramp if moving fast enough
   if (veh.category === 'land' && veh.jumpZ <= 0 && Math.abs(veh.speed) >= 135) {
     for (const ramp of STUNT_RAMPS) {
       if ((rampCooldownMap[ramp.id] ?? 0) > 0) continue;
@@ -743,18 +1026,15 @@ export function updateVehicleJumpAndRamps(
     }
   }
 
-  // Airborne arc physics
   if (veh.jumpZ > 0) {
     veh.jumpVelZ -= 520 * dt;
     veh.jumpZ += veh.jumpVelZ * dt;
 
-    // Check mid-air floating word sign hit!
     for (const ramp of STUNT_RAMPS) {
       const signKey = `sign_${ramp.id}`;
       if ((rampCooldownMap[signKey] ?? 0) > 0) continue;
       const cx = ramp.x + ramp.w / 2 + ramp.signOffsetX;
       const cy = ramp.y + ramp.h / 2 + ramp.signOffsetY;
-      // Correct sign is placed slightly offset to one side, wrong sign on the other
       const isHoriz = ramp.dir === 'east' || ramp.dir === 'west';
       const corrX = isHoriz ? cx : cx - 26;
       const corrY = isHoriz ? cy - 22 : cy;
@@ -777,7 +1057,6 @@ export function updateVehicleJumpAndRamps(
   }
 }
 
-// ===== STAGE 2: STREET RACE DUAL-GATE CHECKPOINTS =====
 export function updateStreetRace(
   race: StreetRaceState,
   dt: number,
@@ -820,7 +1099,6 @@ export function updateStreetRace(
   }
 }
 
-// ===== STAGE 2: AIRPLANE FLIGHT ANIMATION =====
 export function updateFlightAnim(
   flight: FlightAnimState,
   dt: number,
@@ -865,11 +1143,10 @@ export function updateAutoRide(
   }
 }
 
-/**
- * Single contextual interaction detector for Spacebar / Action Button!
- */
 export function detectNearbyPrompt(
   player: PlayerState,
+  localRole: PlayerRole,
+  remotePlayer: RemotePlayerState,
   vehicles: WorldVehicle[],
   robbers: RobberEntity[],
   mission: ActiveMission | null,
@@ -882,10 +1159,10 @@ export function detectNearbyPrompt(
   lostItem: LostItemState,
   raceInvitePos: { x: number; y: number } | null
 ): NearbyPrompt | null {
-  // 0. If Police and near a free robber, prioritize Arrest!
+  // 0a. If Police and near a free robber, prioritize Arrest!
   if (isPolice) {
     for (const r of robbers) {
-      if (r.jailedSec <= 0 && Math.hypot(player.x - r.x, player.y - r.y) <= 72) {
+      if (r.jailedSec <= 0 && Math.hypot(player.x - r.x, player.y - r.y) <= 74) {
         return {
           kind: 'robber_arrest',
           targetId: r.id,
@@ -894,6 +1171,30 @@ export function detectNearbyPrompt(
         };
       }
     }
+  }
+
+  // 0b. If riding as a passenger inside partner's car/boat
+  if (player.passengerVehicleUid) {
+    const veh = vehicles.find((v) => v.uid === player.passengerVehicleUid);
+    const spec = veh ? getVehicleSpec(veh.typeId) : null;
+    if (veh?.category === 'boat') {
+      const pier = findNearestDockPier(veh.x, veh.y, 150);
+      if (pier) {
+        return {
+          kind: 'exit_passenger',
+          targetId: pier.id,
+          label: `⚓ 在「${pier.name}」離開夥伴的船`,
+          sublabel: '按空白鍵登上碼頭',
+        };
+      }
+      return null;
+    }
+    return {
+      kind: 'exit_passenger',
+      targetId: player.passengerVehicleUid,
+      label: `🚶 離開夥伴的「${spec?.name ?? '載具'}」`,
+      sublabel: '按空白鍵隨時下車',
+    };
   }
 
   // 1. If driving a boat or land vehicle
@@ -912,7 +1213,6 @@ export function detectNearbyPrompt(
       return null;
     }
 
-    // Drive-through Active Side-Job building triggers (Fire Truck / Ambulance!)
     if (activeSideJob && activeSideJob.targetBuildingId) {
       const tb = CITY_BUILDINGS.find((b) => b.id === activeSideJob.targetBuildingId);
       if (tb && Math.hypot(player.x - tb.doorX, player.y - tb.doorY) <= 92) {
@@ -928,7 +1228,6 @@ export function detectNearbyPrompt(
       }
     }
 
-    // Drive-through Gas Station & Auto Paint Shop!
     for (const b of CITY_BUILDINGS) {
       if (
         (b.kind === 'gas_station' || b.kind === 'auto_shop') &&
@@ -946,7 +1245,6 @@ export function detectNearbyPrompt(
       }
     }
 
-    // Drive-through Lost Item return
     if (lostItem.active && lostItem.pickedUp) {
       const rb = CITY_BUILDINGS.find((b) => b.id === lostItem.returnBuildingId);
       if (rb && Math.hypot(player.x - rb.doorX, player.y - rb.doorY) <= 85) {
@@ -959,42 +1257,25 @@ export function detectNearbyPrompt(
       }
     }
 
-    // Land vehicle near mission building -> drive-through delivery/drop-off
     if (mission) {
       for (const b of CITY_BUILDINGS) {
         if (Math.hypot(player.x - b.doorX, player.y - b.doorY) <= 84) {
           if (mission.type === 'delivery' && mission.targetBuildingId === b.id) {
-            return {
-              kind: 'building',
-              targetId: b.id,
-              label: `📦 送達「${b.shortSign}」`,
-              sublabel: '按空白鍵交貨',
-            };
+            return { kind: 'building', targetId: b.id, label: `📦 送達「${b.shortSign}」`, sublabel: '按空白鍵交貨' };
           }
           if (mission.type === 'taxi_clue' && mission.targetBuildingId === b.id) {
-            return {
-              kind: 'building',
-              targetId: b.id,
-              label: `🚕 抵達「${b.shortSign}」`,
-              sublabel: '按空白鍵讓乘客下車',
-            };
+            return { kind: 'building', targetId: b.id, label: `🚕 抵達「${b.shortSign}」`, sublabel: '按空白鍵讓乘客下車' };
           }
           if (
             mission.type === 'typo_patrol' &&
             mission.typoTargets?.some((t) => t.buildingId === b.id && !t.fixed)
           ) {
-            return {
-              kind: 'building',
-              targetId: b.id,
-              label: `🔍 修復「${b.shortSign}」招牌`,
-              sublabel: '按空白鍵抓錯別字',
-            };
+            return { kind: 'building', targetId: b.id, label: `🔍 修復「${b.shortSign}」招牌`, sublabel: '按空白鍵抓錯別字' };
           }
         }
       }
     }
 
-    // Drive-through Street Race Invite
     if (raceInvitePos && Math.hypot(player.x - raceInvitePos.x, player.y - raceInvitePos.y) <= 78) {
       return {
         kind: 'race_invite',
@@ -1020,17 +1301,11 @@ export function detectNearbyPrompt(
   if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
     for (const part of mission.scatteredParts) {
       if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 48) {
-        return {
-          kind: 'part',
-          targetId: part.id,
-          label: `🧩 撿起部首「${part.char}」`,
-          sublabel: '按空白鍵收集零件',
-        };
+        return { kind: 'part', targetId: part.id, label: `🧩 撿起部首「${part.char}」`, sublabel: '按空白鍵收集零件' };
       }
     }
   }
 
-  // 2b. Lost Item street encounter
   if (
     lostItem.active &&
     !lostItem.pickedUp &&
@@ -1044,7 +1319,6 @@ export function detectNearbyPrompt(
     };
   }
 
-  // 2c. Faction Typo Graffiti cleanup
   for (const g of FACTION_GRAFFITI) {
     if (cleanedGraffitiIds.includes(g.id)) continue;
     if (Math.hypot(player.x - g.x, player.y - g.y) <= 56) {
@@ -1057,54 +1331,42 @@ export function detectNearbyPrompt(
     }
   }
 
-  // 3. Ringing Red Phone Booth
   if (ringingPhoneId) {
     const pb = PHONE_BOOTHS.find((p) => p.id === ringingPhoneId);
     if (pb && Math.hypot(player.x - pb.x, player.y - pb.y) <= 58) {
-      return {
-        kind: 'phone',
-        targetId: pb.id,
-        label: '☎️ 接聽紅色公共電話亭！',
-        sublabel: '按空白鍵接取緊急任務',
-      };
+      return { kind: 'phone', targetId: pb.id, label: '☎️ 接聽紅色公共電話亭！', sublabel: '按空白鍵接取緊急任務' };
     }
   }
 
-  // 4. Street-Corner ATM Kiosks
   for (const atm of CITY_ATMS) {
     if (Math.hypot(player.x - atm.x, player.y - atm.y) <= 54) {
-      return {
-        kind: 'atm',
-        targetId: atm.id,
-        label: `🏧 使用「${atm.name}」`,
-        sublabel: '按空白鍵辦理存款／提款',
-      };
+      return { kind: 'atm', targetId: atm.id, label: `🏧 使用「${atm.name}」`, sublabel: '按空白鍵存款／提款／轉帳' };
     }
   }
 
-  // 5. Mission NPCs
   for (const npc of CITY_NPCS) {
     if (Math.hypot(player.x - npc.x, player.y - npc.y) <= 56) {
-      return {
-        kind: 'npc',
-        targetId: npc.id,
-        label: `與${npc.role}「${npc.name}」對話`,
-        sublabel: '按空白鍵接取任務',
-      };
+      return { kind: 'npc', targetId: npc.id, label: `與${npc.role}「${npc.name}」對話`, sublabel: '按空白鍵接取任務' };
     }
   }
 
-  // 6. Buildings
   for (const b of CITY_BUILDINGS) {
     if (Math.hypot(player.x - b.doorX, player.y - b.doorY) <= 58) {
       let label = `進入「${b.name}」`;
       const shopState = ownedShops[b.id];
+      const partnerOwnsHouse = Boolean(
+        remotePlayer.connected && b.houseId && remotePlayer.ownedHouses.includes(b.houseId)
+      );
       if (b.kind === 'house' && b.houseId) {
-        label = ownedHouses.includes(b.houseId)
-          ? `🏠 回到「${b.name}」（免費休息／車庫／黃金部首）`
-          : `🏷️ 查看待售「${b.name}」`;
+        if (ownedHouses.includes(b.houseId)) {
+          label = `🏠 回到「${b.name}」（免費休息／車庫／黃金部首）`;
+        } else if (partnerOwnsHouse) {
+          label = `🤝 參觀夥伴的「${b.name}」（或自己買下）`;
+        } else {
+          label = `🏷️ 查看待售「${b.name}」`;
+        }
       } else if (b.kind === 'bank') {
-        label = `🏦 進入「${b.name}」（存款／提款）`;
+        label = `🏦 進入「${b.name}」（存提款／夥伴轉帳）`;
       } else if (b.kind === 'clothing') {
         label = `👔 進入「${b.name}」（多職業制服／造型）`;
       } else if (b.kind === 'stationery') {
@@ -1145,23 +1407,22 @@ export function detectNearbyPrompt(
     }
   }
 
-  // 7. Public Bus / Taxi Stops
   for (const stop of TRANSIT_STOPS) {
     if (Math.hypot(player.x - stop.x, player.y - stop.y) <= 58) {
       return {
         kind: 'transit',
         targetId: stop.id,
-        label: `${stop.mode === 'bus' ? '🚌 搭公車' : '🚕 搭計程車'}（${stop.name}）`,
+        label: `${stop.mode === 'bus' ? '🚌 搭巴士' : '🚕 搭的士'}（${stop.name}）`,
         sublabel: '按空白鍵選擇繁體中文站名',
       };
     }
   }
 
-  // 8. Moored Boats near Wooden Piers OR Parked Land Vehicles
+  // 8. Boats & Vehicles (including Co-Riding Partner's Car or Boat!)
   let nearestVeh: WorldVehicle | null = null;
-  let bestDist = 88;
+  let bestDist = 94;
   for (const v of vehicles) {
-    const limit = v.category === 'boat' ? 98 : 66;
+    const limit = v.category === 'boat' ? 102 : 70;
     const d = Math.hypot(player.x - v.x, player.y - v.y);
     if (d < limit && d < bestDist) {
       bestDist = d;
@@ -1170,13 +1431,29 @@ export function detectNearbyPrompt(
   }
   if (nearestVeh) {
     const spec = getVehicleSpec(nearestVeh.typeId);
-    if (nearestVeh.category === 'boat') {
+    const drivenByPartner = Boolean(nearestVeh.driverId && nearestVeh.driverId !== localRole);
+    if (drivenByPartner) {
+      if (nearestVeh.typeId === 'bike') {
+        return {
+          kind: 'ride_passenger',
+          targetId: nearestVeh.uid,
+          label: `🚲 夥伴正在騎「${spec.name}」（單人座）`,
+          sublabel: '單人自行車無法共乘',
+        };
+      }
       return {
-        kind: 'boat',
+        kind: 'ride_passenger',
         targetId: nearestVeh.uid,
-        label: `🚤 登船駕駛「${spec.name}」`,
-        sublabel: '按空白鍵出海航向青衣島',
+        label:
+          nearestVeh.category === 'boat'
+            ? `🤝 登上夥伴的「${spec.name}」同船出海！`
+            : `🤝 坐上夥伴的「${spec.name}」當乘客！`,
+        sublabel: '按空白鍵一起同乘出發',
       };
+    }
+
+    if (nearestVeh.category === 'boat') {
+      return { kind: 'boat', targetId: nearestVeh.uid, label: `🚤 登船駕駛「${spec.name}」`, sublabel: '按空白鍵出海航向青衣島' };
     }
     return {
       kind: 'vehicle',
@@ -1186,25 +1463,13 @@ export function detectNearbyPrompt(
     };
   }
 
-  // 9. Street Race Invite on foot
   if (raceInvitePos && Math.hypot(player.x - raceInvitePos.x, player.y - raceInvitePos.y) <= 68) {
-    return {
-      kind: 'race_invite',
-      targetId: 'street_race',
-      label: '🏁 接受「街頭文字加速賽」邀請！',
-      sublabel: '按空白鍵開始檢查點文字衝刺賽',
-    };
+    return { kind: 'race_invite', targetId: 'street_race', label: '🏁 接受「街頭文字加速賽」邀請！', sublabel: '按空白鍵開始檢查點文字衝刺賽' };
   }
 
-  // 10. Quiet Phone Booth
   for (const pb of PHONE_BOOTHS) {
     if (Math.hypot(player.x - pb.x, player.y - pb.y) <= 52) {
-      return {
-        kind: 'phone',
-        targetId: pb.id,
-        label: `☎️ 使用「${pb.label}」`,
-        sublabel: '按空白鍵接聽電話任務',
-      };
+      return { kind: 'phone', targetId: pb.id, label: `☎️ 使用「${pb.label}」`, sublabel: '按空白鍵接聽電話任務' };
     }
   }
 
