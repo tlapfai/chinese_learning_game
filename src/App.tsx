@@ -778,10 +778,10 @@ export default function App() {
   }, [ensurePeerClient]);
 
   const handleJoinRoom = useCallback(
-    (code: string) => {
+    (code: string, preferRelay = false) => {
       setMpMode('guest');
       const client = ensurePeerClient();
-      client.joinRoom(code);
+      client.joinRoom(code, { preferRelay });
     },
     [ensurePeerClient]
   );

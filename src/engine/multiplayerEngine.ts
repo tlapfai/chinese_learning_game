@@ -11,6 +11,7 @@ import type {
   VehicleTypeId,
   WorldVehicle,
 } from '../types/game';
+import { MqttWssConnection, PUBLIC_WSS_MQTT_BROKERS } from './wssRelayClient';
 
 export const QUICK_CHAT_BUBBLES: string[] = [
   '劫匪在這邊！',
@@ -21,10 +22,14 @@ export const QUICK_CHAT_BUBBLES: string[] = [
 ];
 
 const ROOM_PREFIX = 'hkwordcity-v3-';
+const WSS_TOPIC_PREFIX = 'hkwordcity/v3/';
 const OPEN_RELAY_HOST = 'staticauth.openrelay.metered.ca';
 const OPEN_RELAY_SECRET = 'openrelayprojectsecret';
-const MAX_JOIN_ATTEMPTS = 3;
-const ATTEMPT_TIMEOUT_MS = 12000;
+const WEBRTC_FAST_TIMEOUT_MS = 6500;
+const WSS_BROKER_WAIT_MS = 4500;
+const WSS_HEARTBEAT_MS = 3000;
+const WSS_SILENCE_TIMEOUT_MS = 14000;
+const WSS_STATE_MIN_INTERVAL_MS = 80;
 
 export const PUBLIC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -177,11 +182,6 @@ async function hmacSha1Base64(secret: string, message: string): Promise<string> 
   return hmacSha1SyncBase64(secret, message);
 }
 
-/**
- * Builds reliable public STUN + RFC 5766 static-auth TURN relay servers
- * (port 80/443 UDP, TCP & TURNS TLS) so two devices behind symmetric NATs
- * or strict Wi-Fi/school firewalls can negotiate WebRTC cleanly on GitHub Pages.
- */
 export async function buildIceServers(): Promise<RTCIceServer[]> {
   const expiry = Math.floor(Date.now() / 1000) + 86400;
   const username = `${expiry}:hkwordcity`;
@@ -328,7 +328,19 @@ export type NetMessage =
       fromName: string;
     };
 
+type WssEnvelope =
+  | { ctrl: 'hello'; sid: string }
+  | { ctrl: 'welcome'; sid: string; to: string }
+  | { ctrl: 'ping'; sid: string }
+  | { ctrl: 'bye'; sid: string }
+  | { ctrl: 'msg'; sid: string; data: NetMessage };
+
 export type PeerConnStatus = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
+export type ActiveTransport = 'none' | 'webrtc' | 'wss';
+
+export interface JoinRoomOptions {
+  preferRelay?: boolean;
+}
 
 export interface MultiplayerCallbacks {
   onStatusChange: (status: PeerConnStatus, roomCode: string, detail?: string) => void;
@@ -337,34 +349,31 @@ export interface MultiplayerCallbacks {
   onPeerDisconnected: () => void;
 }
 
-function translatePeerError(errType: string | undefined, message: string | undefined, roomCode: string): string {
-  const lower = (message || '').toLowerCase();
-  if (errType === 'peer-unavailable') {
-    return `找不到房號「${roomCode}」，請確認房主已建立房間且未關閉網頁。`;
-  }
-  if (errType === 'unavailable-id') {
-    return `房號「${roomCode}」已被佔用，請按「🔄 重建」換一個新房號。`;
-  }
-  if (errType === 'network' || errType === 'server-error' || errType === 'socket-error') {
-    return '無法連上 PeerJS 連線伺服器，請檢查網路狀態後再試一次。';
-  }
-  if (errType === 'browser-incompatible') {
-    return '目前瀏覽器不支援 WebRTC 雙人連線，建議改用最新版 Chrome、Edge 或 Safari。';
-  }
-  if (lower.includes('negotiation')) {
-    return '雙人通道協商失敗（可能是路由器或防火牆阻擋 P2P），已嘗試中繼仍未連上，請雙方重新整理或切換網路再試！';
-  }
-  return `連線失敗：${message || errType || '請重試'}`;
-}
-
 export class PeerMultiplayerClient {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private hostWssListeners: MqttWssConnection[] = [];
+  private activeWss: MqttWssConnection | null = null;
+  private activeTransport: ActiveTransport = 'none';
+  private hostPeerReady = false;
+  private hostWssReadyCount = 0;
+
   private sessionToken = 0;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private localSessionId = '';
+  private remoteSessionId = '';
+
   private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wssHelloTimer: ReturnType<typeof setInterval> | null = null;
+  private wssHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastWssRxAt = 0;
+  private lastWssTxAt = 0;
+  private lastWssStateTxAt = 0;
+  private lastWssWorldTxAt = 0;
+
   private cachedIceServers: RTCIceServer[] | null = null;
+  private pageHideBound: (() => void) | null = null;
+
   public role: PlayerRole = 'host';
   public roomCode = '';
   public status: PeerConnStatus = 'idle';
@@ -372,10 +381,24 @@ export class PeerMultiplayerClient {
 
   constructor(cb: MultiplayerCallbacks) {
     this.cb = cb;
+    if (typeof window !== 'undefined') {
+      this.pageHideBound = () => {
+        if (this.activeTransport === 'wss' && this.activeWss?.isReady()) {
+          this.publishWssEnvelope(this.activeWss, { ctrl: 'bye', sid: this.localSessionId });
+        }
+      };
+      window.addEventListener('pagehide', this.pageHideBound);
+    }
   }
 
   public isConnected(): boolean {
-    return Boolean(this.conn && this.conn.open);
+    if (this.activeTransport === 'webrtc') {
+      return Boolean(this.conn && this.conn.open);
+    }
+    if (this.activeTransport === 'wss') {
+      return Boolean(this.activeWss && this.activeWss.isReady());
+    }
+    return false;
   }
 
   private setStatus(status: PeerConnStatus, detail?: string): void {
@@ -383,11 +406,15 @@ export class PeerMultiplayerClient {
     this.cb.onStatusChange(status, this.roomCode, detail);
   }
 
+  private getRoomTopics(code: string): { h2g: string; g2h: string } {
+    const clean = normalizeRoomCode(code).toLowerCase();
+    return {
+      h2g: `${WSS_TOPIC_PREFIX}${clean}/h2g`,
+      g2h: `${WSS_TOPIC_PREFIX}${clean}/g2h`,
+    };
+  }
+
   private clearTimers(): void {
-    if (this.retryTimer) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-    }
     if (this.connectTimeoutTimer) {
       clearTimeout(this.connectTimeoutTimer);
       this.connectTimeoutTimer = null;
@@ -396,25 +423,17 @@ export class PeerMultiplayerClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-  }
-
-  private async getPeerOptions(relayOnly = false): Promise<PeerOptions> {
-    if (!this.cachedIceServers) {
-      this.cachedIceServers = await buildIceServers();
+    if (this.wssHelloTimer) {
+      clearInterval(this.wssHelloTimer);
+      this.wssHelloTimer = null;
     }
-    return {
-      debug: 0,
-      pingInterval: 5000,
-      config: {
-        iceServers: this.cachedIceServers,
-        iceCandidatePoolSize: 10,
-        iceTransportPolicy: relayOnly ? 'relay' : 'all',
-      },
-    };
+    if (this.wssHeartbeatTimer) {
+      clearInterval(this.wssHeartbeatTimer);
+      this.wssHeartbeatTimer = null;
+    }
   }
 
-  private teardownPeerOnly(): void {
-    this.clearTimers();
+  private closePeerOnly(): void {
     try {
       this.conn?.close();
     } catch {
@@ -429,110 +448,127 @@ export class PeerMultiplayerClient {
     this.peer = null;
   }
 
-  private bindConnection(
-    conn: DataConnection,
-    token: number,
-    onRetryableFailure?: (reason: string) => void
-  ): void {
-    if (this.conn && this.conn !== conn) {
+  private closeWssOnly(sendBye = false): void {
+    if (sendBye && this.activeTransport === 'wss' && this.activeWss?.isReady()) {
+      this.publishWssEnvelope(this.activeWss, { ctrl: 'bye', sid: this.localSessionId });
+    }
+    for (const c of this.hostWssListeners) {
       try {
-        this.conn.close();
+        c.close();
       } catch {
         // ignore
       }
     }
-    this.conn = conn;
-    let opened = false;
-    let failedHandled = false;
-
-    const triggerRetryOrError = (reason: string) => {
-      if (token !== this.sessionToken || this.conn !== conn || opened || failedHandled) return;
-      failedHandled = true;
-      if (this.connectTimeoutTimer) {
-        clearTimeout(this.connectTimeoutTimer);
-        this.connectTimeoutTimer = null;
+    this.hostWssListeners = [];
+    if (this.activeWss) {
+      try {
+        this.activeWss.close();
+      } catch {
+        // ignore
       }
-      if (onRetryableFailure) {
-        onRetryableFailure(reason);
-      } else {
-        this.setStatus('error', reason);
-      }
-    };
-
-    conn.on('open', () => {
-      if (token !== this.sessionToken || this.conn !== conn) {
-        try {
-          conn.close();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-      opened = true;
-      if (this.connectTimeoutTimer) {
-        clearTimeout(this.connectTimeoutTimer);
-        this.connectTimeoutTimer = null;
-      }
-      this.setStatus('connected', '雙人連線已建立！');
-      this.cb.onPeerConnected();
-    });
-
-    conn.on('iceStateChanged', (iceState) => {
-      if (token !== this.sessionToken || this.conn !== conn || opened) return;
-      if (iceState === 'checking') {
-        if (this.role === 'guest') {
-          this.setStatus('connecting', `已找到房間 ${this.roomCode}，正在打通雙人連線通道...`);
-        }
-      } else if (iceState === 'connected' || iceState === 'completed') {
-        if (this.role === 'guest') {
-          this.setStatus('connecting', '連線通道已就緒，正在同步香港城市狀態...');
-        }
-      } else if (iceState === 'failed') {
-        triggerRetryOrError('WebRTC ICE 協商失敗');
-      }
-    });
-
-    conn.on('data', (raw) => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
-      if (raw && typeof raw === 'object' && 'type' in raw) {
-        this.cb.onMessage(raw as NetMessage);
-      }
-    });
-
-    conn.on('close', () => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
-      if (!opened) {
-        triggerRetryOrError('連線尚未完成即中斷');
-        return;
-      }
-      this.conn = null;
-      this.setStatus(this.role === 'host' ? 'waiting' : 'idle', '夥伴已離線');
-      this.cb.onPeerDisconnected();
-    });
-
-    conn.on('error', (err) => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
-      if (!opened) {
-        triggerRetryOrError(translatePeerError(err.type, err.message, this.roomCode));
-        return;
-      }
-      this.setStatus('error', translatePeerError(err.type, err.message, this.roomCode));
-    });
+      this.activeWss = null;
+    }
   }
 
+  private publishWssEnvelope(conn: MqttWssConnection, env: WssEnvelope): boolean {
+    const topics = this.getRoomTopics(this.roomCode);
+    const txTopic = this.role === 'host' ? topics.h2g : topics.g2h;
+    const ok = conn.publish(txTopic, JSON.stringify(env));
+    if (ok) this.lastWssTxAt = performance.now();
+    return ok;
+  }
+
+  private async getPeerOptions(): Promise<PeerOptions> {
+    if (!this.cachedIceServers) {
+      this.cachedIceServers = await buildIceServers();
+    }
+    return {
+      debug: 0,
+      pingInterval: 5000,
+      config: {
+        iceServers: this.cachedIceServers,
+        iceCandidatePoolSize: 8,
+        iceTransportPolicy: 'all',
+      },
+    };
+  }
+
+  private updateHostWaitingStatus(): void {
+    if (this.role !== 'host' || this.isConnected()) return;
+    if (this.hostPeerReady && this.hostWssReadyCount > 0) {
+      this.setStatus(
+        'waiting',
+        `房間已建立！房號：${this.roomCode}（已啟用 P2P＋雲端中繼雙通道，等待夥伴加入...）`
+      );
+    } else if (this.hostWssReadyCount > 0) {
+      this.setStatus(
+        'waiting',
+        `房間已建立！房號：${this.roomCode}（☁️ 雲端中繼已就緒，等待夥伴加入...）`
+      );
+    } else if (this.hostPeerReady) {
+      this.setStatus(
+        'waiting',
+        `房間已建立！房號：${this.roomCode}（⚡ P2P 通道已就緒，等待夥伴加入...）`
+      );
+    }
+  }
+
+  private startWssHeartbeat(token: number): void {
+    if (this.wssHeartbeatTimer) clearInterval(this.wssHeartbeatTimer);
+    this.lastWssRxAt = performance.now();
+    this.lastWssTxAt = performance.now();
+
+    this.wssHeartbeatTimer = setInterval(() => {
+      if (token !== this.sessionToken || this.activeTransport !== 'wss') return;
+      const now = performance.now();
+      if (now - this.lastWssRxAt > WSS_SILENCE_TIMEOUT_MS) {
+        this.handleWssPartnerDropped(token);
+        return;
+      }
+      if (this.activeWss?.isReady() && now - this.lastWssTxAt >= WSS_HEARTBEAT_MS - 300) {
+        this.publishWssEnvelope(this.activeWss, { ctrl: 'ping', sid: this.localSessionId });
+      }
+    }, WSS_HEARTBEAT_MS);
+  }
+
+  private handleWssPartnerDropped(token: number): void {
+    if (token !== this.sessionToken || this.activeTransport !== 'wss') return;
+    if (this.wssHeartbeatTimer) {
+      clearInterval(this.wssHeartbeatTimer);
+      this.wssHeartbeatTimer = null;
+    }
+    this.activeTransport = 'none';
+    this.remoteSessionId = '';
+    if (this.role === 'host') {
+      // Keep Host WSS listeners active so partner can rejoin right away!
+      this.activeWss = null;
+      this.setStatus('waiting', `夥伴已離線，房間 ${this.roomCode} 持續等待重新連線...`);
+    } else {
+      this.closeWssOnly(false);
+      this.setStatus('idle', '夥伴已離線');
+    }
+    this.cb.onPeerDisconnected();
+  }
+
+  // ==================== HOST MODE ====================
   public createHostRoom(customCode?: string): string {
     this.destroy();
     const token = ++this.sessionToken;
     this.role = 'host';
+    this.localSessionId = `h_${Math.random().toString(36).slice(2, 10)}`;
     this.roomCode = normalizeRoomCode(customCode || generateRoomCode()) || generateRoomCode();
-    this.setStatus('creating', '正在建立雙人房間與中繼通道...');
+    this.hostPeerReady = false;
+    this.hostWssReadyCount = 0;
+    this.setStatus('creating', '正在建立雙人房間（P2P＋雲端中繼雙通道）...');
 
+    // Start BOTH PeerJS WebRTC AND WSS Cloud Relay listeners in parallel!
     void this.initHostPeer(token, !customCode);
+    this.initHostWssListeners(token);
     return this.roomCode;
   }
 
   private async initHostPeer(token: number, allowRegenOnConflict: boolean): Promise<void> {
-    const opts = await this.getPeerOptions(false);
+    const opts = await this.getPeerOptions();
     if (token !== this.sessionToken) return;
 
     const peerId = roomCodeToPeerId(this.roomCode);
@@ -541,7 +577,8 @@ export class PeerMultiplayerClient {
 
     peer.on('open', () => {
       if (token !== this.sessionToken) return;
-      this.setStatus('waiting', `房間已建立！房號：${this.roomCode}，等待夥伴加入...`);
+      this.hostPeerReady = true;
+      this.updateHostWaitingStatus();
     });
 
     peer.on('connection', (incoming) => {
@@ -553,19 +590,23 @@ export class PeerMultiplayerClient {
         }
         return;
       }
-      this.setStatus('connecting', '夥伴正在加入房間，建立通道中...');
-      this.bindConnection(incoming, token, () => {
-        if (token !== this.sessionToken) return;
-        // Host stays in waiting mode so the Guest's automatic retry can reconnect cleanly!
-        this.setStatus('waiting', `房間 ${this.roomCode} 等待夥伴重新連線中...`);
+      // If partner is already actively connected via WSS Relay, ignore stray WebRTC retry
+      if (this.activeTransport === 'wss') {
+        try {
+          incoming.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      this.bindWebRtcConnection(incoming, token, () => {
+        if (token !== this.sessionToken || this.isConnected()) return;
+        this.updateHostWaitingStatus();
       });
     });
 
     peer.on('disconnected', () => {
       if (token !== this.sessionToken || peer.destroyed) return;
-      if (!this.isConnected()) {
-        this.setStatus('waiting', `房間 ${this.roomCode} 與信令伺服器重連中...`);
-      }
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => {
         if (token !== this.sessionToken || peer.destroyed) return;
@@ -579,132 +620,424 @@ export class PeerMultiplayerClient {
 
     peer.on('error', (err) => {
       if (token !== this.sessionToken) return;
-      if (err.type === 'unavailable-id' && allowRegenOnConflict) {
-        this.teardownPeerOnly();
+      if (err.type === 'unavailable-id' && allowRegenOnConflict && !this.isConnected()) {
+        this.closePeerOnly();
+        this.closeWssOnly(false);
         this.roomCode = generateRoomCode();
+        this.hostPeerReady = false;
+        this.hostWssReadyCount = 0;
         this.setStatus('creating', `房號重複，正在自動重新產生房號 ${this.roomCode}...`);
         void this.initHostPeer(token, false);
+        this.initHostWssListeners(token);
         return;
       }
-      // If a DataConnection already stays open, signaling blips shouldn't break gameplay
-      if (this.isConnected() && (err.type === 'network' || err.type === 'disconnected')) {
+      // If WSS relay is ready or already connected, swallow PeerJS signaling errors gracefully!
+      if (this.hostWssReadyCount > 0 || this.isConnected()) {
         return;
       }
-      this.setStatus('error', translatePeerError(err.type, err.message, this.roomCode));
+      // Wait briefly before surfacing an error in case WSS relay finishes connecting right behind it
+      setTimeout(() => {
+        if (token !== this.sessionToken || this.hostWssReadyCount > 0 || this.isConnected()) return;
+        this.setStatus('error', `建立房間失敗（${err.type || err.message}），請按「🔄 重建」重試`);
+      }, 2500);
     });
   }
 
-  public joinRoom(code: string): void {
+  private initHostWssListeners(token: number): void {
+    const topics = this.getRoomTopics(this.roomCode);
+    let failedCount = 0;
+
+    for (const broker of PUBLIC_WSS_MQTT_BROKERS) {
+      const wss = new MqttWssConnection(broker, topics.g2h, {
+        onReady: () => {
+          if (token !== this.sessionToken) {
+            wss.close();
+            return;
+          }
+          this.hostWssReadyCount += 1;
+          this.updateHostWaitingStatus();
+        },
+        onMessage: (_topic, payload) => {
+          if (token !== this.sessionToken) return;
+          this.handleHostWssPayload(token, wss, payload);
+        },
+        onError: () => {
+          if (token !== this.sessionToken) return;
+          failedCount += 1;
+          if (
+            failedCount >= PUBLIC_WSS_MQTT_BROKERS.length &&
+            !this.hostPeerReady &&
+            this.hostWssReadyCount === 0 &&
+            !this.isConnected()
+          ) {
+            this.setStatus('error', '無法連上 P2P 或雲端中繼伺服器，請檢查網路狀態後重試。');
+          }
+        },
+        onClose: () => {
+          if (token !== this.sessionToken) return;
+          if (this.activeTransport === 'wss' && this.activeWss === wss) {
+            this.handleWssPartnerDropped(token);
+          }
+        },
+      });
+      this.hostWssListeners.push(wss);
+    }
+  }
+
+  private handleHostWssPayload(token: number, wss: MqttWssConnection, raw: string): void {
+    let env: WssEnvelope;
+    try {
+      env = JSON.parse(raw) as WssEnvelope;
+    } catch {
+      return;
+    }
+    if (!env || typeof env !== 'object' || !('ctrl' in env)) return;
+
+    if (env.ctrl === 'hello') {
+      // If WebRTC is already active and open, ignore WSS hello
+      if (this.activeTransport === 'webrtc' && this.conn?.open) return;
+
+      const wasConnected = this.activeTransport === 'wss' && this.remoteSessionId === env.sid;
+      // Close any half-open WebRTC DataConnection so both sides cleanly use WSS
+      if (this.conn && !this.conn.open) {
+        try {
+          this.conn.close();
+        } catch {
+          // ignore
+        }
+        this.conn = null;
+      }
+
+      this.activeWss = wss;
+      this.activeTransport = 'wss';
+      this.remoteSessionId = env.sid;
+      this.lastWssRxAt = performance.now();
+
+      this.publishWssEnvelope(wss, {
+        ctrl: 'welcome',
+        sid: this.localSessionId,
+        to: env.sid,
+      });
+
+      if (!wasConnected) {
+        this.startWssHeartbeat(token);
+        this.setStatus('connected', `雙人連線已建立！（☁️ ${wss.brokerName} 雲端中繼）`);
+        this.cb.onPeerConnected();
+      }
+      return;
+    }
+
+    if (this.activeTransport !== 'wss' || this.activeWss !== wss) return;
+    if (this.remoteSessionId && env.sid !== this.remoteSessionId) return;
+
+    this.lastWssRxAt = performance.now();
+    if (env.ctrl === 'bye') {
+      this.handleWssPartnerDropped(token);
+    } else if (env.ctrl === 'msg' && env.data) {
+      this.cb.onMessage(env.data);
+    }
+  }
+
+  // ==================== GUEST MODE ====================
+  public joinRoom(code: string, options?: JoinRoomOptions): void {
     this.destroy();
     const token = ++this.sessionToken;
     this.role = 'guest';
+    this.localSessionId = `g_${Math.random().toString(36).slice(2, 10)}`;
     this.roomCode = normalizeRoomCode(code);
     if (this.roomCode.length < 4) {
       this.setStatus('error', '請輸入 4～6 碼有效房號！');
       return;
     }
-    this.setStatus('connecting', `正在連線至房間 ${this.roomCode}...`);
-    void this.attemptJoin(token, 1);
-  }
 
-  private async attemptJoin(token: number, attempt: number): Promise<void> {
-    if (token !== this.sessionToken) return;
-
-    this.teardownPeerOnly();
-    const relayOnly = attempt >= MAX_JOIN_ATTEMPTS;
-    if (attempt === 1) {
-      this.setStatus('connecting', `正在連線至房間 ${this.roomCode}（第 1/${MAX_JOIN_ATTEMPTS} 次）...`);
-    } else if (relayOnly) {
-      this.setStatus(
-        'connecting',
-        `一般通道受阻，改用安全中繼（Port 443）重試房間 ${this.roomCode}（第 ${attempt}/${MAX_JOIN_ATTEMPTS} 次）...`
-      );
-    } else {
-      this.setStatus(
-        'connecting',
-        `重新嘗試連線房間 ${this.roomCode}（第 ${attempt}/${MAX_JOIN_ATTEMPTS} 次）...`
-      );
+    if (options?.preferRelay) {
+      this.setStatus('connecting', `正在透過雲端中繼直連房間 ${this.roomCode}...`);
+      this.joinViaWssRelay(token, 0);
+      return;
     }
 
-    const opts = await this.getPeerOptions(relayOnly);
+    this.setStatus('connecting', `正在嘗試 P2P 直連房間 ${this.roomCode}...`);
+    void this.joinViaWebRtcFirst(token);
+  }
+
+  private async joinViaWebRtcFirst(token: number): Promise<void> {
+    const opts = await this.getPeerOptions();
     if (token !== this.sessionToken) return;
+
+    let fellBack = false;
+    const fallbackToWss = (why: string) => {
+      if (token !== this.sessionToken || fellBack || this.isConnected()) return;
+      fellBack = true;
+      if (this.connectTimeoutTimer) {
+        clearTimeout(this.connectTimeoutTimer);
+        this.connectTimeoutTimer = null;
+      }
+      this.closePeerOnly();
+      this.setStatus('connecting', `${why}，自動切換至雲端中繼通道連線中...`);
+      this.joinViaWssRelay(token, 0);
+    };
 
     const peer = new Peer(opts);
     this.peer = peer;
-    let attemptSettled = false;
 
-    const scheduleRetryOrFail = (finalMessage: string, allowMoreRetries = true) => {
-      if (token !== this.sessionToken || attemptSettled) return;
-      attemptSettled = true;
-      this.clearTimers();
-
-      if (allowMoreRetries && attempt < MAX_JOIN_ATTEMPTS) {
-        const nextAttempt = attempt + 1;
-        this.setStatus(
-          'connecting',
-          nextAttempt >= MAX_JOIN_ATTEMPTS
-            ? '直連協商受阻，即將改用 TURN 中繼伺服器重連...'
-            : `通道協商逾時，1 秒後自動重試（第 ${nextAttempt}/${MAX_JOIN_ATTEMPTS} 次）...`
-        );
-        this.retryTimer = setTimeout(() => {
-          void this.attemptJoin(token, nextAttempt);
-        }, 1000);
-        return;
-      }
-
-      this.teardownPeerOnly();
-      this.setStatus('error', finalMessage);
-    };
-
-    // Guard against hung ICE / signaling handshake
     this.connectTimeoutTimer = setTimeout(() => {
-      if (token !== this.sessionToken || this.isConnected()) return;
-      scheduleRetryOrFail(
-        '連線逾時：無法完成 WebRTC 通道協商，請確認房主仍在房間畫面或遊戲中，或點擊「連線加入」再試一次。',
-        true
-      );
-    }, ATTEMPT_TIMEOUT_MS);
+      fallbackToWss('P2P 直連逾時');
+    }, WEBRTC_FAST_TIMEOUT_MS);
 
     peer.on('open', () => {
-      if (token !== this.sessionToken || attemptSettled) return;
+      if (token !== this.sessionToken || fellBack) return;
       const targetId = roomCodeToPeerId(this.roomCode);
       const conn = peer.connect(targetId, {
         reliable: true,
         serialization: 'json',
       });
-      this.bindConnection(conn, token, (reason) => {
-        scheduleRetryOrFail(reason, true);
+      this.bindWebRtcConnection(conn, token, () => {
+        fallbackToWss('P2P 協商受防火牆／NAT 阻擋');
       });
     });
 
-    peer.on('error', (err) => {
-      if (token !== this.sessionToken) return;
-      if (this.isConnected()) return;
-      if (err.type === 'peer-unavailable') {
-        // Retry once quickly in case Host was briefly reconnecting its signaling socket
-        scheduleRetryOrFail(
-          translatePeerError(err.type, err.message, this.roomCode),
-          attempt === 1
-        );
-        return;
-      }
-      scheduleRetryOrFail(translatePeerError(err.type, err.message, this.roomCode), true);
+    peer.on('error', () => {
+      fallbackToWss('P2P 通道暫時受限');
     });
   }
 
+  private joinViaWssRelay(token: number, brokerIdx: number): void {
+    if (token !== this.sessionToken) return;
+    if (brokerIdx >= PUBLIC_WSS_MQTT_BROKERS.length) {
+      this.closeWssOnly(false);
+      this.setStatus(
+        'error',
+        `無法連入房號「${this.roomCode}」：請確認房號正確且房主網頁保持開啟，或請房主按「🔄 重建」再試。`
+      );
+      return;
+    }
+
+    this.closeWssOnly(false);
+    if (this.wssHelloTimer) {
+      clearInterval(this.wssHelloTimer);
+      this.wssHelloTimer = null;
+    }
+    if (this.connectTimeoutTimer) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
+
+    const broker = PUBLIC_WSS_MQTT_BROKERS[brokerIdx];
+    const topics = this.getRoomTopics(this.roomCode);
+    let settled = false;
+
+    const tryNextBroker = () => {
+      if (token !== this.sessionToken || settled) return;
+      settled = true;
+      if (this.wssHelloTimer) {
+        clearInterval(this.wssHelloTimer);
+        this.wssHelloTimer = null;
+      }
+      if (this.connectTimeoutTimer) {
+        clearTimeout(this.connectTimeoutTimer);
+        this.connectTimeoutTimer = null;
+      }
+      this.joinViaWssRelay(token, brokerIdx + 1);
+    };
+
+    this.setStatus(
+      'connecting',
+      `正在透過 ☁️ ${broker.name} 雲端中繼連線房間 ${this.roomCode}（${brokerIdx + 1}/${PUBLIC_WSS_MQTT_BROKERS.length}）...`
+    );
+
+    this.connectTimeoutTimer = setTimeout(() => {
+      tryNextBroker();
+    }, WSS_BROKER_WAIT_MS);
+
+    const wss = new MqttWssConnection(broker, topics.h2g, {
+      onReady: () => {
+        if (token !== this.sessionToken || settled) {
+          wss.close();
+          return;
+        }
+        const sendHello = () => {
+          if (token !== this.sessionToken || settled) return;
+          this.publishWssEnvelope(wss, { ctrl: 'hello', sid: this.localSessionId });
+        };
+        sendHello();
+        this.wssHelloTimer = setInterval(sendHello, 1100);
+      },
+      onMessage: (_topic, payload) => {
+        if (token !== this.sessionToken) return;
+        let env: WssEnvelope;
+        try {
+          env = JSON.parse(payload) as WssEnvelope;
+        } catch {
+          return;
+        }
+        if (!env || typeof env !== 'object' || !('ctrl' in env)) return;
+
+        if (!settled && env.ctrl === 'welcome' && env.to === this.localSessionId) {
+          settled = true;
+          if (this.wssHelloTimer) {
+            clearInterval(this.wssHelloTimer);
+            this.wssHelloTimer = null;
+          }
+          if (this.connectTimeoutTimer) {
+            clearTimeout(this.connectTimeoutTimer);
+            this.connectTimeoutTimer = null;
+          }
+          this.activeWss = wss;
+          this.activeTransport = 'wss';
+          this.remoteSessionId = env.sid;
+          this.startWssHeartbeat(token);
+          this.setStatus('connected', `雙人連線已建立！（☁️ ${broker.name} 雲端中繼）`);
+          this.cb.onPeerConnected();
+          return;
+        }
+
+        if (this.activeTransport !== 'wss' || this.activeWss !== wss) return;
+        if (this.remoteSessionId && env.sid !== this.remoteSessionId) return;
+
+        this.lastWssRxAt = performance.now();
+        if (env.ctrl === 'bye') {
+          this.handleWssPartnerDropped(token);
+        } else if (env.ctrl === 'msg' && env.data) {
+          this.cb.onMessage(env.data);
+        }
+      },
+      onError: () => {
+        if (!settled) {
+          tryNextBroker();
+        }
+      },
+      onClose: () => {
+        if (token !== this.sessionToken) return;
+        if (!settled) {
+          tryNextBroker();
+        } else if (this.activeTransport === 'wss' && this.activeWss === wss) {
+          this.handleWssPartnerDropped(token);
+        }
+      },
+    });
+
+    this.activeWss = wss;
+  }
+
+  // ==================== WEBRTC DATA CONNECTION BINDING ====================
+  private bindWebRtcConnection(
+    conn: DataConnection,
+    token: number,
+    onInitialFailure?: () => void
+  ): void {
+    if (this.conn && this.conn !== conn) {
+      try {
+        this.conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.conn = conn;
+    let opened = false;
+    let failedHandled = false;
+
+    const handleFail = () => {
+      if (token !== this.sessionToken || this.conn !== conn || opened || failedHandled) return;
+      failedHandled = true;
+      if (onInitialFailure) onInitialFailure();
+    };
+
+    conn.on('open', () => {
+      if (token !== this.sessionToken || this.conn !== conn || this.activeTransport === 'wss') {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      opened = true;
+      if (this.connectTimeoutTimer) {
+        clearTimeout(this.connectTimeoutTimer);
+        this.connectTimeoutTimer = null;
+      }
+      this.activeTransport = 'webrtc';
+      this.setStatus('connected', '雙人連線已建立！（⚡ P2P 直連通道）');
+      this.cb.onPeerConnected();
+    });
+
+    conn.on('iceStateChanged', (iceState) => {
+      if (token !== this.sessionToken || this.conn !== conn || opened) return;
+      if (iceState === 'checking' && this.role === 'guest') {
+        this.setStatus('connecting', `已找到房間 ${this.roomCode}，正在測試 P2P 直連...`);
+      } else if (iceState === 'failed') {
+        handleFail();
+      }
+    });
+
+    conn.on('data', (raw) => {
+      if (token !== this.sessionToken || this.conn !== conn) return;
+      if (raw && typeof raw === 'object' && 'type' in raw) {
+        this.cb.onMessage(raw as NetMessage);
+      }
+    });
+
+    conn.on('close', () => {
+      if (token !== this.sessionToken || this.conn !== conn) return;
+      if (!opened) {
+        handleFail();
+        return;
+      }
+      this.conn = null;
+      if (this.activeTransport === 'webrtc') {
+        this.activeTransport = 'none';
+        this.setStatus(this.role === 'host' ? 'waiting' : 'idle', '夥伴已離線');
+        this.cb.onPeerDisconnected();
+      }
+    });
+
+    conn.on('error', () => {
+      if (token !== this.sessionToken || this.conn !== conn) return;
+      if (!opened) {
+        handleFail();
+      }
+    });
+  }
+
+  // ==================== SEND & CLEANUP ====================
   public send(msg: NetMessage): void {
-    if (this.conn && this.conn.open) {
+    if (this.activeTransport === 'webrtc' && this.conn?.open) {
       try {
         this.conn.send(msg);
       } catch {
         // ignore transient send errors
       }
+      return;
+    }
+
+    if (this.activeTransport === 'wss' && this.activeWss?.isReady()) {
+      const now = performance.now();
+      // Gently pace high-frequency state updates over public WSS relay (~12.5Hz),
+      // while ALWAYS sending discrete gameplay events and full snapshots immediately!
+      if (msg.type === 'player_state') {
+        if (now - this.lastWssStateTxAt < WSS_STATE_MIN_INTERVAL_MS) return;
+        this.lastWssStateTxAt = now;
+      } else if (msg.type === 'world_sync' && !msg.full) {
+        if (now - this.lastWssWorldTxAt < WSS_STATE_MIN_INTERVAL_MS) return;
+        this.lastWssWorldTxAt = now;
+      }
+      this.publishWssEnvelope(this.activeWss, {
+        ctrl: 'msg',
+        sid: this.localSessionId,
+        data: msg,
+      });
     }
   }
 
   public destroy(): void {
     this.sessionToken += 1;
-    this.teardownPeerOnly();
+    this.clearTimers();
+    this.closeWssOnly(true);
+    this.closePeerOnly();
+    this.activeTransport = 'none';
+    this.hostPeerReady = false;
+    this.hostWssReadyCount = 0;
+    this.remoteSessionId = '';
     this.status = 'idle';
   }
 }

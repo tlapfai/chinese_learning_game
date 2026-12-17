@@ -10,7 +10,7 @@ interface WelcomeModalProps {
   initialInviteCode?: string;
   onSelectSolo: () => void;
   onCreateHostRoom: () => void;
-  onJoinRoom: (code: string) => void;
+  onJoinRoom: (code: string, preferRelay?: boolean) => void;
   onStart: (grade: GradeLevel) => void;
 }
 
@@ -30,6 +30,7 @@ export function WelcomeModal({
     normalizedInvite.length >= 4 ? 'guest' : mpMode
   );
   const [joinInput, setJoinInput] = useState(normalizedInvite);
+  const [preferRelay, setPreferRelay] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -84,7 +85,7 @@ export function WelcomeModal({
           {/* 3-Mode Multiplayer Selector */}
           <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-3.5 space-y-3">
             <div className="text-xs sm:text-sm font-black text-sky-950">
-              🌐 步驟一：選擇遊玩模式（支援免伺服器 PeerJS + TURN 中繼雙人連線）
+              🌐 步驟一：選擇遊玩模式（支援 P2P 直連＋自動雲端中繼雙通道）
             </div>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -167,7 +168,7 @@ export function WelcomeModal({
                     </button>
                   </div>
                 </div>
-                <div className="text-xs font-black text-emerald-800">
+                <div id="host-conn-status" className="text-xs font-black text-emerald-800">
                   狀態：{peerDetail || '準備就緒'}（房主可立即先進入遊戲，夥伴隨時都能加入！）
                 </div>
               </div>
@@ -187,7 +188,7 @@ export function WelcomeModal({
                     onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && peerStatus !== 'connecting') {
-                        onJoinRoom(joinInput);
+                        onJoinRoom(joinInput, preferRelay);
                       }
                     }}
                     placeholder="輸入 4～6 碼房號 (例: HK842)"
@@ -197,12 +198,22 @@ export function WelcomeModal({
                     id="guest-connect-btn"
                     type="button"
                     disabled={peerStatus === 'connecting'}
-                    onClick={() => onJoinRoom(joinInput)}
+                    onClick={() => onJoinRoom(joinInput, preferRelay)}
                     className="btn-3d bg-violet-600 hover:bg-violet-500 disabled:bg-violet-300 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm cursor-pointer disabled:cursor-wait"
                   >
                     {peerStatus === 'connecting' ? '連線中...' : '連線加入'}
                   </button>
                 </div>
+                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer select-none">
+                  <input
+                    id="guest-prefer-relay"
+                    type="checkbox"
+                    checked={preferRelay}
+                    onChange={(e) => setPreferRelay(e.target.checked)}
+                    className="rounded border-violet-400 text-violet-600 focus:ring-violet-500"
+                  />
+                  <span>☁️ 直接使用雲端中繼通道（跳過 P2P，最穩穿透防火牆／不同網路／瀏覽器外掛）</span>
+                </label>
                 {peerDetail && (
                   <div
                     id="guest-conn-status"
@@ -219,7 +230,7 @@ export function WelcomeModal({
                 )}
                 {peerStatus === 'error' && (
                   <div className="text-[11px] font-bold text-slate-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                    💡 小提示：已內建跨網路 TURN 中繼重試；若仍無法連上，請確認房主頁面未休眠或重新按下「🔄 重建」取得新房號後再試。
+                    💡 小提示：請確認雙方皆已重新整理到最新版本，且房主已顯示房號並保持視窗開啟；也可勾選上方「直接使用雲端中繼通道」後再按連線加入。
                   </div>
                 )}
               </div>
