@@ -85,6 +85,9 @@ export interface WorldVehicle {
   driverId?: PlayerRole | null;
   passengerId?: PlayerRole | null;
   dirtyUntil?: number;
+  netTargetX?: number;
+  netTargetY?: number;
+  netTargetAngle?: number;
 }
 
 export interface RemotePlayerState {
@@ -97,6 +100,7 @@ export interface RemotePlayerState {
   targetY: number;
   facing: 1 | -1;
   angle: number;
+  targetAngle: number;
   walkPhase: number;
   career: CareerId;
   equipped: EquippedGear;
@@ -310,6 +314,8 @@ export interface RobberEntity {
   patrolIdx: number;
   taunt: string | null;
   tauntTimer: number;
+  netTargetX?: number;
+  netTargetY?: number;
 }
 
 export interface InspectorEntity {

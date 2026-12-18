@@ -31,8 +31,12 @@ import { buildArrestQuestion, createSpatialMission } from './engine/missionEngin
 import {
   createInitialRemotePlayer,
   PeerMultiplayerClient,
-  serializeRobbers,
-  serializeVehicles,
+  round1,
+  serializeAllVehiclesFull,
+  serializeMovingVehiclesCompact,
+  serializeRobbersCompact,
+  type CompactPosPacket,
+  type NetDiagnostics,
   type NetMessage,
   type PeerConnStatus,
 } from './engine/multiplayerEngine';
@@ -202,12 +206,21 @@ export default function App() {
   const [peerDetail, setPeerDetail] = useState<string>('');
   const [roomCode, setRoomCode] = useState<string>('');
   const [partnerConnected, setPartnerConnected] = useState(false);
+  const [netDiag, setNetDiag] = useState<NetDiagnostics>({
+    pingMs: null,
+    rxHz: 0,
+    lastPacketBytes: 0,
+    bufferedBytes: 0,
+    transport: 'none',
+    fastChannelOpen: false,
+    droppedBackpressure: 0,
+  });
 
   const mpModeRef = useRef<MultiplayerMode>('solo');
   mpModeRef.current = mpMode;
   const remotePlayerRef = useRef<RemotePlayerState>(createInitialRemotePlayer());
   const peerClientRef = useRef<PeerMultiplayerClient | null>(null);
-  const syncTickRef = useRef(0);
+  const lastNetTickAtRef = useRef(0);
 
   const [streetRaceUi, setStreetRaceUi] = useState<StreetRaceState>({
     active: false,
@@ -342,65 +355,152 @@ export default function App() {
     [applyRobberSnatch, showToast, stateRef]
   );
 
-  // ===== PEERJS MESSAGE HANDLER (HOST-AUTHORITATIVE) =====
+  // ===== PEERJS DUAL-CHANNEL MESSAGE HANDLER (HOST-AUTHORITATIVE) =====
   const handleNetMessage = useCallback(
     (msg: NetMessage) => {
       const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
       const now = performance.now();
 
-      if (msg.type === 'player_state') {
-        const rp = remotePlayerRef.current;
-        rp.connected = true;
-        rp.role = msg.role;
-        rp.name = msg.name;
-        rp.targetX = msg.x;
-        rp.targetY = msg.y;
-        if (Math.hypot(rp.x - msg.x, rp.y - msg.y) > 420) {
-          rp.x = msg.x;
-          rp.y = msg.y;
-        }
-        rp.facing = msg.facing;
-        rp.angle = msg.angle;
-        rp.walkPhase = msg.walkPhase;
-        rp.career = msg.career;
-        rp.equipped = msg.equipped;
-        rp.drivingVehicleUid = msg.drivingVehicleUid;
-        rp.passengerVehicleUid = msg.passengerVehicleUid;
-        rp.shieldActive = msg.shieldActive;
-        rp.ownedHouses = msg.ownedHouses;
-        rp.savedHouseVehicles = msg.savedHouseVehicles;
-
-        // If Host receives Guest's driven vehicle telemetry, apply to authoritative vehicles list
-        if (role === 'host' && msg.drivenVehicle) {
-          const dv = vehiclesRef.current.find((v) => v.uid === msg.drivenVehicle!.uid);
-          if (dv && dv.driverId === 'guest') {
-            dv.x = msg.drivenVehicle.x;
-            dv.y = msg.drivenVehicle.y;
-            dv.angle = msg.drivenVehicle.angle;
-            dv.speed = msg.drivenVehicle.speed;
-            dv.fuel = msg.drivenVehicle.fuel;
-            dv.hp = msg.drivenVehicle.hp;
-            dv.jumpZ = msg.drivenVehicle.jumpZ;
-            dv.dirtyUntil = now + 700;
+      // ===== FAST UNRELIABLE CHANNEL (30Hz compact positions & deltas) =====
+      if ('t' in msg) {
+        if (msg.t === 'p') {
+          const rp = remotePlayerRef.current;
+          rp.connected = true;
+          rp.targetX = msg.x;
+          rp.targetY = msg.y;
+          rp.targetAngle = msg.a;
+          if (Math.hypot(rp.x - msg.x, rp.y - msg.y) > 360) {
+            rp.x = msg.x;
+            rp.y = msg.y;
+            rp.angle = msg.a;
           }
+          rp.facing = msg.f;
+          rp.walkPhase = msg.w;
+          rp.shieldActive = Boolean(msg.s);
+          rp.drivingVehicleUid = msg.d ?? null;
+          rp.passengerVehicleUid = msg.p ?? null;
+
+          // Host receives Guest's predicted driven vehicle and applies smoothly
+          if (role === 'host' && msg.v) {
+            const dv = vehiclesRef.current.find((v) => v.uid === msg.v!.i);
+            if (dv && dv.driverId === 'guest') {
+              if (Math.hypot(dv.x - msg.v.x, dv.y - msg.v.y) > 220) {
+                dv.x = msg.v.x;
+                dv.y = msg.v.y;
+                dv.angle = msg.v.a;
+              }
+              dv.netTargetX = msg.v.x;
+              dv.netTargetY = msg.v.y;
+              dv.netTargetAngle = msg.v.a;
+              dv.speed = msg.v.v;
+              dv.fuel = msg.v.u;
+              dv.hp = msg.v.h;
+              dv.jumpZ = msg.v.z ?? 0;
+              dv.dirtyUntil = now + 500;
+            }
+          }
+          return;
+        }
+
+        if (msg.t === 'w' && role === 'guest') {
+          // Guest updates 2 Robbers targets (snaps immediately on >240px prison teleport!)
+          for (const sr of msg.r) {
+            const localR = robbersRef.current.find((r) => r.id === sr.i);
+            if (localR) {
+              if (Math.hypot(sr.x - localR.x, sr.y - localR.y) > 240) {
+                localR.x = sr.x;
+                localR.y = sr.y;
+              }
+              localR.netTargetX = sr.x;
+              localR.netTargetY = sr.y;
+              localR.walkPhase = sr.w;
+              localR.jailedSec = sr.j;
+              localR.taunt = sr.m ?? null;
+              localR.tauntTimer = sr.k ?? 0;
+            }
+          }
+
+          // Guest updates ONLY moving/dirty vehicles from compact delta
+          if (msg.v) {
+            for (const sv of msg.v) {
+              const lv = vehiclesRef.current.find((v) => v.uid === sv.i);
+              if (!lv) continue;
+              const driverId: PlayerRole | null =
+                sv.d === 'h' ? 'host' : sv.d === 'g' ? 'guest' : null;
+              const passengerId: PlayerRole | null =
+                sv.p === 'h' ? 'host' : sv.p === 'g' ? 'guest' : null;
+              lv.driverId = driverId;
+              lv.passengerId = passengerId;
+
+              const iAmDrivingThis =
+                playerRef.current.drivingVehicleUid === lv.uid && driverId === 'guest';
+              if (!iAmDrivingThis) {
+                if (Math.hypot(sv.x - lv.x, sv.y - lv.y) > 240) {
+                  lv.x = sv.x;
+                  lv.y = sv.y;
+                  lv.angle = sv.a;
+                }
+                lv.netTargetX = sv.x;
+                lv.netTargetY = sv.y;
+                lv.netTargetAngle = sv.a;
+                lv.speed = sv.v;
+                lv.fuel = sv.u;
+                lv.hp = sv.h;
+                lv.jumpZ = sv.z ?? 0;
+              } else {
+                // Client-Side Prediction: never rubber-band unless Host resolved major collision (>40px drift!)
+                const drift = Math.hypot(sv.x - lv.x, sv.y - lv.y);
+                if (drift > 220) {
+                  lv.x = sv.x;
+                  lv.y = sv.y;
+                } else if (drift > 40) {
+                  lv.x += (sv.x - lv.x) * 0.35;
+                  lv.y += (sv.y - lv.y) * 0.35;
+                }
+              }
+            }
+          }
+
+          // Clear local passenger state if Host released passenger seat
+          if (playerRef.current.passengerVehicleUid) {
+            const pv = vehiclesRef.current.find((v) => v.uid === playerRef.current.passengerVehicleUid);
+            if (!pv || pv.passengerId !== 'guest') {
+              playerRef.current.passengerVehicleUid = null;
+              setIsPassengerUi(false);
+            }
+          }
+          return;
         }
         return;
       }
 
-      if (msg.type === 'world_sync' && role === 'guest') {
-        // Guest applies Host-Authoritative Robbers (including exact 2-min prison countdown!)
+      // ===== RELIABLE EVENT CHANNEL (critical discrete state & events) =====
+      if (msg.type === 'profile_sync') {
+        const rp = remotePlayerRef.current;
+        rp.connected = true;
+        rp.role = msg.role;
+        rp.name = msg.name;
+        rp.career = msg.career;
+        rp.equipped = msg.equipped;
+        rp.ownedHouses = msg.ownedHouses;
+        rp.savedHouseVehicles = msg.savedHouseVehicles;
+        return;
+      }
+
+      if (msg.type === 'world_full' && role === 'guest') {
         for (const sr of msg.robbers) {
-          const localR = robbersRef.current.find((r) => r.id === sr.id);
+          const localR = robbersRef.current.find((r) => r.id === sr.i);
           if (localR) {
             localR.x = sr.x;
             localR.y = sr.y;
-            localR.walkPhase = sr.walkPhase;
-            localR.jailedSec = sr.jailedSec;
-            localR.taunt = sr.taunt;
-            localR.tauntTimer = sr.tauntTimer;
+            localR.netTargetX = sr.x;
+            localR.netTargetY = sr.y;
+            localR.walkPhase = sr.w;
+            localR.jailedSec = sr.j;
+            localR.taunt = sr.m ?? null;
+            localR.tauntTimer = sr.k ?? 0;
           }
         }
-        // Guest applies Host-Authoritative Vehicles (skip overwriting the exact vehicle Guest is actively steering unless Host bumped/revoked it)
         for (const sv of msg.vehicles) {
           let lv = vehiclesRef.current.find((v) => v.uid === sv.uid);
           if (!lv) {
@@ -433,35 +533,19 @@ export default function App() {
             const iAmDrivingThis =
               playerRef.current.drivingVehicleUid === lv.uid && sv.driverId === 'guest';
             if (!iAmDrivingThis) {
-              // Smooth blend for remote vehicles so movement is buttery smooth!
-              const dist = Math.hypot(sv.x - lv.x, sv.y - lv.y);
-              if (dist > 140) {
+              lv.netTargetX = sv.x;
+              lv.netTargetY = sv.y;
+              lv.netTargetAngle = sv.angle;
+              if (Math.hypot(sv.x - lv.x, sv.y - lv.y) > 240) {
                 lv.x = sv.x;
                 lv.y = sv.y;
-              } else {
-                lv.x += (sv.x - lv.x) * 0.45;
-                lv.y += (sv.y - lv.y) * 0.45;
+                lv.angle = sv.angle;
               }
-              lv.angle = sv.angle;
               lv.speed = sv.speed;
               lv.fuel = sv.fuel;
               lv.hp = sv.hp;
               lv.jumpZ = sv.jumpZ;
-            } else {
-              // If Host resolved a major collision (>26px drift), gently reconcile
-              if (Math.hypot(sv.x - lv.x, sv.y - lv.y) > 26) {
-                lv.x += (sv.x - lv.x) * 0.4;
-                lv.y += (sv.y - lv.y) * 0.4;
-              }
             }
-          }
-        }
-        // If Host kicked passenger because driver exited, clear local passenger state
-        if (playerRef.current.passengerVehicleUid) {
-          const pv = vehiclesRef.current.find((v) => v.uid === playerRef.current.passengerVehicleUid);
-          if (!pv || pv.passengerId !== 'guest') {
-            playerRef.current.passengerVehicleUid = null;
-            setIsPassengerUi(false);
           }
         }
         return;
@@ -534,6 +618,11 @@ export default function App() {
               veh.dirtyUntil = now + 1500;
             }
           }
+          peerClientRef.current?.sendReliable({
+            type: 'world_full',
+            robbers: serializeRobbersCompact(robbersRef.current),
+            vehicles: serializeAllVehiclesFull(vehiclesRef.current),
+          });
         } else if (msg.action === 'summon' && msg.typeId && msg.x !== undefined && msg.y !== undefined) {
           const idx = vehiclesRef.current.findIndex((x) => x.uid === msg.uid);
           const spawned: WorldVehicle = {
@@ -558,6 +647,11 @@ export default function App() {
           };
           if (idx >= 0) vehiclesRef.current[idx] = spawned;
           else vehiclesRef.current.push(spawned);
+          peerClientRef.current?.sendReliable({
+            type: 'world_full',
+            robbers: serializeRobbersCompact(robbersRef.current),
+            vehicles: serializeAllVehiclesFull(vehiclesRef.current),
+          });
         }
         return;
       }
@@ -657,6 +751,25 @@ export default function App() {
   const handleNetMessageRef = useRef(handleNetMessage);
   handleNetMessageRef.current = handleNetMessage;
 
+  const sendProfileSync = useCallback(() => {
+    const client = peerClientRef.current;
+    if (!client || !client.isConnected()) return;
+    const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
+    const st = stateRef.current;
+    client.sendReliable({
+      type: 'profile_sync',
+      role,
+      name: role === 'host' ? '房主夥伴' : '來訪夥伴',
+      career: st.career,
+      equipped: st.equipped,
+      ownedHouses: st.ownedHouses,
+      savedHouseVehicles: st.savedHouseVehicles,
+    });
+  }, [stateRef]);
+
+  const sendProfileSyncRef = useRef(sendProfileSync);
+  sendProfileSyncRef.current = sendProfileSync;
+
   const ensurePeerClient = useCallback(() => {
     if (!peerClientRef.current) {
       peerClientRef.current = new PeerMultiplayerClient({
@@ -670,13 +783,14 @@ export default function App() {
           remotePlayerRef.current.connected = true;
           setPartnerConnected(true);
           showToast('🤝 雙人連線成功！現在兩人在同一個香港海陸世界一起冒險囉！');
-          // Host immediately sends a full world snapshot on join!
+          // Exchange static profile data (career, outfit, owned houses) over reliable channel
+          sendProfileSyncRef.current();
+          // Host immediately sends initial full vehicle & robber snapshot over reliable channel
           if (mpModeRef.current === 'host') {
-            peerClientRef.current?.send({
-              type: 'world_sync',
-              full: true,
-              robbers: serializeRobbers(robbersRef.current),
-              vehicles: serializeVehicles(vehiclesRef.current, performance.now(), true),
+            peerClientRef.current?.sendReliable({
+              type: 'world_full',
+              robbers: serializeRobbersCompact(robbersRef.current),
+              vehicles: serializeAllVehiclesFull(vehiclesRef.current),
             });
           }
         },
@@ -703,63 +817,87 @@ export default function App() {
     };
   }, []);
 
-  // Periodic ~20Hz PeerJS Sync Loop (optimized: stationary vehicles only sync every ~2s!)
+  // Re-sync profile over reliable channel ONLY when career, outfit, or owned houses change
   useEffect(() => {
-    const iv = window.setInterval(() => {
-      const client = peerClientRef.current;
-      if (!client || !client.isConnected()) return;
-      const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
-      const p = playerRef.current;
-      const st = stateRef.current;
-      const now = performance.now();
+    if (partnerConnected) {
+      sendProfileSync();
+    }
+  }, [
+    partnerConnected,
+    state.career,
+    state.equipped,
+    state.ownedHouses,
+    state.savedHouseVehicles,
+    sendProfileSync,
+  ]);
 
-      const driven = p.drivingVehicleUid
-        ? vehiclesRef.current.find((v) => v.uid === p.drivingVehicleUid)
-        : undefined;
+  // Fixed 30Hz (33.33ms) ultra-compact delta sender driven by GameCanvas rAF accumulator!
+  const handleFastNetSyncTick = useCallback(() => {
+    const client = peerClientRef.current;
+    if (!client || !client.isConnected()) return;
+    const now = performance.now();
+    lastNetTickAtRef.current = now;
 
-      client.send({
-        type: 'player_state',
-        role,
-        name: role === 'host' ? '房主夥伴' : '來訪夥伴',
-        x: Math.round(p.x * 10) / 10,
-        y: Math.round(p.y * 10) / 10,
-        facing: p.facing,
-        angle: Math.round(p.angle * 1000) / 1000,
-        walkPhase: Math.round(p.walkPhase * 100) / 100,
-        career: st.career,
-        equipped: st.equipped,
-        drivingVehicleUid: p.drivingVehicleUid,
-        passengerVehicleUid: p.passengerVehicleUid,
-        shieldActive: p.shieldActive,
-        ownedHouses: st.ownedHouses,
-        savedHouseVehicles: st.savedHouseVehicles,
-        drivenVehicle: driven
-          ? {
-              uid: driven.uid,
-              x: Math.round(driven.x * 10) / 10,
-              y: Math.round(driven.y * 10) / 10,
-              angle: Math.round(driven.angle * 1000) / 1000,
-              speed: Math.round(driven.speed * 10) / 10,
-              fuel: Math.round(driven.fuel),
-              hp: Math.round(driven.hp),
-              jumpZ: Math.round(driven.jumpZ * 10) / 10,
-            }
-          : undefined,
+    const role: PlayerRole = mpModeRef.current === 'guest' ? 'guest' : 'host';
+    const p = playerRef.current;
+    const driven = p.drivingVehicleUid
+      ? vehiclesRef.current.find((v) => v.uid === p.drivingVehicleUid)
+      : undefined;
+
+    const posPkt: CompactPosPacket = {
+      t: 'p',
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      a: round1(p.angle),
+      f: p.facing,
+      w: round1(p.walkPhase),
+    };
+    if (p.shieldActive) posPkt.s = 1;
+    if (p.drivingVehicleUid) posPkt.d = p.drivingVehicleUid;
+    if (p.passengerVehicleUid) posPkt.p = p.passengerVehicleUid;
+    if (driven) {
+      posPkt.v = {
+        i: driven.uid,
+        x: Math.round(driven.x),
+        y: Math.round(driven.y),
+        a: round1(driven.angle),
+        v: Math.round(driven.speed),
+        u: Math.round(driven.fuel),
+        h: Math.round(driven.hp),
+        ...(driven.jumpZ > 0.2 ? { z: round1(driven.jumpZ) } : {}),
+      };
+    }
+    client.sendFast(posPkt);
+
+    if (role === 'host') {
+      const movingVehicles = serializeMovingVehiclesCompact(vehiclesRef.current, now);
+      client.sendFast({
+        t: 'w',
+        r: serializeRobbersCompact(robbersRef.current),
+        ...(movingVehicles.length > 0 ? { v: movingVehicles } : {}),
       });
+    }
+  }, []);
 
-      if (role === 'host') {
-        syncTickRef.current += 1;
-        const full = syncTickRef.current % 36 === 0;
-        client.send({
-          type: 'world_sync',
-          full,
-          robbers: serializeRobbers(robbersRef.current),
-          vehicles: serializeVehicles(vehiclesRef.current, now, full),
-        });
+  // Anti-background-throttling fallback: keeps 30Hz sync alive even if a side-by-side browser tab is unfocused
+  useEffect(() => {
+    if (!partnerConnected) return;
+    const watchdog = window.setInterval(() => {
+      if (performance.now() - lastNetTickAtRef.current >= 48) {
+        handleFastNetSyncTick();
       }
-    }, 55);
-    return () => window.clearInterval(iv);
-  }, [stateRef]);
+    }, 34);
+    const diagIv = window.setInterval(() => {
+      const client = peerClientRef.current;
+      if (client) {
+        setNetDiag(client.getDiagnostics());
+      }
+    }, 300);
+    return () => {
+      window.clearInterval(watchdog);
+      window.clearInterval(diagIv);
+    };
+  }, [partnerConnected, handleFastNetSyncTick]);
 
   const handleSelectSolo = useCallback(() => {
     peerClientRef.current?.destroy();
@@ -2048,6 +2186,13 @@ export default function App() {
       };
       if (existingIdx >= 0) vehiclesRef.current[existingIdx] = newVeh;
       else vehiclesRef.current.push(newVeh);
+      if (mpModeRef.current === 'host' && partnerConnected) {
+        peerClientRef.current?.sendReliable({
+          type: 'world_full',
+          robbers: serializeRobbersCompact(robbersRef.current),
+          vehicles: serializeAllVehiclesFull(vehiclesRef.current),
+        });
+      }
     },
     [currentDistrict, partnerConnected, stateRef]
   );
@@ -2171,6 +2316,7 @@ export default function App() {
             playSFX('coin', stateRef.current.soundOn);
           }
         }}
+        onNetSyncTick={handleFastNetSyncTick}
       />
 
       <CityRadioBar
@@ -2205,6 +2351,7 @@ export default function App() {
         peerStatus={peerStatus}
         roomCode={roomCode}
         partnerConnected={partnerConnected}
+        netDiag={netDiag}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
         onActionPress={handleSpaceAction}
@@ -2293,6 +2440,12 @@ export default function App() {
                 uid: activeVehicleObj?.uid ?? '',
                 typeId,
                 custom: nextCustom,
+              });
+            } else if (mpModeRef.current === 'host' && partnerConnected) {
+              peerClientRef.current?.sendReliable({
+                type: 'world_full',
+                robbers: serializeRobbersCompact(robbersRef.current),
+                vehicles: serializeAllVehiclesFull(vehiclesRef.current),
               });
             }
             if (stateRef.current.whistleStars > 0) {

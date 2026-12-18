@@ -29,7 +29,10 @@ const WEBRTC_FAST_TIMEOUT_MS = 6500;
 const WSS_BROKER_WAIT_MS = 4500;
 const WSS_HEARTBEAT_MS = 3000;
 const WSS_SILENCE_TIMEOUT_MS = 14000;
-const WSS_STATE_MIN_INTERVAL_MS = 80;
+export const FAST_SYNC_INTERVAL_MS = 1000 / 30; // 30Hz (33.33ms)
+export const BUFFERED_DROP_LIMIT_BYTES = 8192;
+
+const utf8Encoder = new TextEncoder();
 
 export const PUBLIC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -55,6 +58,10 @@ export function generateRoomCode(): string {
     out += chars[Math.floor(Math.random() * chars.length)];
   }
   return out;
+}
+
+export function round1(v: number): number {
+  return Math.round(v * 10) / 10;
 }
 
 // Pure-JS SHA-1 / HMAC-SHA1 fallback so TURN auth credentials work even in non-HTTPS LAN contexts
@@ -141,9 +148,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function hmacSha1SyncBase64(secret: string, message: string): string {
-  const enc = new TextEncoder();
-  let keyBytes: Uint8Array = enc.encode(secret);
-  const msgBytes = enc.encode(message);
+  let keyBytes: Uint8Array = utf8Encoder.encode(secret);
+  const msgBytes = utf8Encoder.encode(message);
   if (keyBytes.length > 64) {
     keyBytes = sha1Bytes(keyBytes);
   }
@@ -165,15 +171,14 @@ function hmacSha1SyncBase64(secret: string, message: string): string {
 async function hmacSha1Base64(secret: string, message: string): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     try {
-      const enc = new TextEncoder();
       const key = await crypto.subtle.importKey(
         'raw',
-        enc.encode(secret),
+        utf8Encoder.encode(secret),
         { name: 'HMAC', hash: 'SHA-1' },
         false,
         ['sign']
       );
-      const sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
+      const sig = await crypto.subtle.sign('HMAC', key, utf8Encoder.encode(message));
       return bytesToBase64(new Uint8Array(sig));
     } catch {
       // Fall back to synchronous pure-JS HMAC-SHA1
@@ -214,6 +219,7 @@ export function createInitialRemotePlayer(): RemotePlayerState {
     targetY: 440,
     facing: 1,
     angle: 0,
+    targetAngle: 0,
     walkPhase: 0,
     career: 'detective',
     equipped: { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
@@ -227,7 +233,76 @@ export function createInitialRemotePlayer(): RemotePlayerState {
   };
 }
 
-export interface NetVehicleSnapshot {
+// ==================== ULTRA-COMPACT FAST CHANNEL PACKETS (30Hz, reliable:false) ====================
+export interface CompactDrivenVehicle {
+  i: string; // uid
+  x: number; // Math.round(x)
+  y: number; // Math.round(y)
+  a: number; // round1(angle)
+  v: number; // Math.round(speed)
+  u: number; // Math.round(fuel)
+  h: number; // Math.round(hp)
+  z?: number; // round1(jumpZ), omitted if 0
+}
+
+export interface CompactPosPacket {
+  t: 'p';
+  q?: number; // monotonic sequence number (stamped by engine)
+  x: number; // Math.round(x)
+  y: number; // Math.round(y)
+  a: number; // round1(angle)
+  f: 1 | -1; // facing
+  w: number; // round1(walkPhase)
+  s?: 1; // shieldActive (omitted if false)
+  d?: string; // drivingVehicleUid (omitted if null)
+  p?: string; // passengerVehicleUid (omitted if null)
+  v?: CompactDrivenVehicle;
+}
+
+export interface CompactRobberDelta {
+  i: string; // robber id
+  x: number; // Math.round(x)
+  y: number; // Math.round(y)
+  w: number; // round1(walkPhase)
+  j: number; // round1(jailedSec)
+  m?: string; // taunt (omitted if null)
+  k?: number; // round1(tauntTimer) (omitted if 0)
+}
+
+export interface CompactVehicleDelta {
+  i: string; // uid
+  x: number; // Math.round(x)
+  y: number; // Math.round(y)
+  a: number; // round1(angle)
+  v: number; // Math.round(speed)
+  u: number; // Math.round(fuel)
+  h: number; // Math.round(hp)
+  z?: number; // round1(jumpZ), omitted if 0
+  d?: 'h' | 'g'; // driverId short ('h' | 'g'), omitted if null
+  p?: 'h' | 'g'; // passengerId short ('h' | 'g'), omitted if null
+}
+
+export interface CompactWorldDeltaPacket {
+  t: 'w';
+  q?: number; // monotonic sequence number (stamped by engine)
+  r: CompactRobberDelta[];
+  v?: CompactVehicleDelta[]; // ONLY moving or dirty vehicles (stationary vehicles omitted!)
+}
+
+export interface NetPingPacket {
+  t: 'ping';
+  ts: number;
+}
+
+export interface NetPongPacket {
+  t: 'pong';
+  ts: number;
+}
+
+export type FastNetPacket = CompactPosPacket | CompactWorldDeltaPacket | NetPingPacket | NetPongPacket;
+
+// ==================== RELIABLE EVENT CHANNEL PACKETS (reliable:true) ====================
+export interface NetVehicleFullSnapshot {
   uid: string;
   typeId: VehicleTypeId;
   category: VehicleCategory;
@@ -244,49 +319,20 @@ export interface NetVehicleSnapshot {
   savedHouseId?: string;
 }
 
-export interface NetRobberSnapshot {
-  id: string;
-  x: number;
-  y: number;
-  walkPhase: number;
-  jailedSec: number;
-  taunt: string | null;
-  tauntTimer: number;
-}
-
-export type NetMessage =
+export type ReliableNetMessage =
   | {
-      type: 'player_state';
+      type: 'profile_sync';
       role: PlayerRole;
       name: string;
-      x: number;
-      y: number;
-      facing: 1 | -1;
-      angle: number;
-      walkPhase: number;
       career: CareerId;
       equipped: EquippedGear;
-      drivingVehicleUid: string | null;
-      passengerVehicleUid: string | null;
-      shieldActive: boolean;
       ownedHouses: string[];
       savedHouseVehicles: SavedHouseVehicle[];
-      drivenVehicle?: {
-        uid: string;
-        x: number;
-        y: number;
-        angle: number;
-        speed: number;
-        fuel: number;
-        hp: number;
-        jumpZ: number;
-      };
     }
   | {
-      type: 'world_sync';
-      full: boolean;
-      robbers: NetRobberSnapshot[];
-      vehicles: NetVehicleSnapshot[];
+      type: 'world_full';
+      robbers: CompactRobberDelta[];
+      vehicles: NetVehicleFullSnapshot[];
     }
   | {
       type: 'vehicle_req';
@@ -307,11 +353,7 @@ export type NetMessage =
     }
   | {
       type: 'robber_event';
-      event:
-        | 'robbed_you'
-        | 'trigger_arrest_quiz'
-        | 'arrest_result'
-        | 'coop_arrest_bonus';
+      event: 'robbed_you' | 'trigger_arrest_quiz' | 'arrest_result' | 'coop_arrest_bonus';
       robberId?: string;
       robberName?: string;
       whileDriving?: boolean;
@@ -328,6 +370,8 @@ export type NetMessage =
       fromName: string;
     };
 
+export type NetMessage = FastNetPacket | ReliableNetMessage;
+
 type WssEnvelope =
   | { ctrl: 'hello'; sid: string }
   | { ctrl: 'welcome'; sid: string; to: string }
@@ -337,6 +381,16 @@ type WssEnvelope =
 
 export type PeerConnStatus = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error';
 export type ActiveTransport = 'none' | 'webrtc' | 'wss';
+
+export interface NetDiagnostics {
+  pingMs: number | null;
+  rxHz: number;
+  lastPacketBytes: number;
+  bufferedBytes: number;
+  transport: ActiveTransport;
+  fastChannelOpen: boolean;
+  droppedBackpressure: number;
+}
 
 export interface JoinRoomOptions {
   preferRelay?: boolean;
@@ -349,9 +403,19 @@ export interface MultiplayerCallbacks {
   onPeerDisconnected: () => void;
 }
 
+function measurePacketBytes(obj: unknown): number {
+  try {
+    return utf8Encoder.encode(JSON.stringify(obj)).length;
+  } catch {
+    return 0;
+  }
+}
+
 export class PeerMultiplayerClient {
   private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
+  // Dual WebRTC DataChannels: reliableConn ('evt', reliable:true) + fastConn ('pos', reliable:false)
+  private reliableConn: DataConnection | null = null;
+  private fastConn: DataConnection | null = null;
   private hostWssListeners: MqttWssConnection[] = [];
   private activeWss: MqttWssConnection | null = null;
   private activeTransport: ActiveTransport = 'none';
@@ -362,14 +426,25 @@ export class PeerMultiplayerClient {
   private localSessionId = '';
   private remoteSessionId = '';
 
+  // Monotonic sequence counters for reliable:false out-of-order rejection
+  private txPosSeq = 0;
+  private txWorldSeq = 0;
+  private rxPosSeq = 0;
+  private rxWorldSeq = 0;
+
+  // Live diagnostics metrics
+  private pingMs: number | null = null;
+  private lastPacketBytes = 0;
+  private droppedBackpressure = 0;
+  private rxPosTimestamps: number[] = [];
+  private rttTimer: ReturnType<typeof setInterval> | null = null;
+
   private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private wssHelloTimer: ReturnType<typeof setInterval> | null = null;
   private wssHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastWssRxAt = 0;
   private lastWssTxAt = 0;
-  private lastWssStateTxAt = 0;
-  private lastWssWorldTxAt = 0;
 
   private cachedIceServers: RTCIceServer[] | null = null;
   private pageHideBound: (() => void) | null = null;
@@ -393,12 +468,74 @@ export class PeerMultiplayerClient {
 
   public isConnected(): boolean {
     if (this.activeTransport === 'webrtc') {
-      return Boolean(this.conn && this.conn.open);
+      return Boolean(this.reliableConn?.open || this.fastConn?.open);
     }
     if (this.activeTransport === 'wss') {
       return Boolean(this.activeWss && this.activeWss.isReady());
     }
     return false;
+  }
+
+  public getFastBufferedAmount(): number {
+    if (this.activeTransport === 'webrtc') {
+      const ch = this.fastConn?.open ? this.fastConn : this.reliableConn;
+      return ch?.dataChannel?.bufferedAmount ?? 0;
+    }
+    if (this.activeTransport === 'wss') {
+      return this.activeWss?.getBufferedAmount() ?? 0;
+    }
+    return 0;
+  }
+
+  public getTotalBufferedAmount(): number {
+    if (this.activeTransport === 'webrtc') {
+      return (
+        (this.fastConn?.dataChannel?.bufferedAmount ?? 0) +
+        (this.reliableConn?.dataChannel?.bufferedAmount ?? 0)
+      );
+    }
+    if (this.activeTransport === 'wss') {
+      return this.activeWss?.getBufferedAmount() ?? 0;
+    }
+    return 0;
+  }
+
+  public getDiagnostics(): NetDiagnostics {
+    const now = performance.now();
+    // Prune timestamps older than 1000ms for exact sliding-window Hz
+    while (this.rxPosTimestamps.length > 0 && now - this.rxPosTimestamps[0] > 1000) {
+      this.rxPosTimestamps.shift();
+    }
+    return {
+      pingMs: this.pingMs,
+      rxHz: this.rxPosTimestamps.length,
+      lastPacketBytes: this.lastPacketBytes,
+      bufferedBytes: this.getTotalBufferedAmount(),
+      transport: this.activeTransport,
+      fastChannelOpen: Boolean(this.activeTransport === 'webrtc' && this.fastConn?.open),
+      droppedBackpressure: this.droppedBackpressure,
+    };
+  }
+
+  private resetDiagnostics(): void {
+    this.pingMs = null;
+    this.lastPacketBytes = 0;
+    this.droppedBackpressure = 0;
+    this.rxPosTimestamps = [];
+    this.txPosSeq = 0;
+    this.txWorldSeq = 0;
+    this.rxPosSeq = 0;
+    this.rxWorldSeq = 0;
+  }
+
+  private startRttLoop(token: number): void {
+    if (this.rttTimer) clearInterval(this.rttTimer);
+    const sendPing = () => {
+      if (token !== this.sessionToken || !this.isConnected()) return;
+      this.sendRawFast({ t: 'ping', ts: Math.round(performance.now() * 10) / 10 }, false);
+    };
+    sendPing();
+    this.rttTimer = setInterval(sendPing, 1000);
   }
 
   private setStatus(status: PeerConnStatus, detail?: string): void {
@@ -431,11 +568,20 @@ export class PeerMultiplayerClient {
       clearInterval(this.wssHeartbeatTimer);
       this.wssHeartbeatTimer = null;
     }
+    if (this.rttTimer) {
+      clearInterval(this.rttTimer);
+      this.rttTimer = null;
+    }
   }
 
   private closePeerOnly(): void {
     try {
-      this.conn?.close();
+      this.fastConn?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      this.reliableConn?.close();
     } catch {
       // ignore
     }
@@ -444,7 +590,8 @@ export class PeerMultiplayerClient {
     } catch {
       // ignore
     }
-    this.conn = null;
+    this.fastConn = null;
+    this.reliableConn = null;
     this.peer = null;
   }
 
@@ -473,7 +620,8 @@ export class PeerMultiplayerClient {
   private publishWssEnvelope(conn: MqttWssConnection, env: WssEnvelope): boolean {
     const topics = this.getRoomTopics(this.roomCode);
     const txTopic = this.role === 'host' ? topics.h2g : topics.g2h;
-    const ok = conn.publish(txTopic, JSON.stringify(env));
+    const raw = JSON.stringify(env);
+    const ok = conn.publish(txTopic, raw);
     if (ok) this.lastWssTxAt = performance.now();
     return ok;
   }
@@ -498,7 +646,7 @@ export class PeerMultiplayerClient {
     if (this.hostPeerReady && this.hostWssReadyCount > 0) {
       this.setStatus(
         'waiting',
-        `房間已建立！房號：${this.roomCode}（已啟用 P2P＋雲端中繼雙通道，等待夥伴加入...）`
+        `房間已建立！房號：${this.roomCode}（已啟用雙通道 P2P＋雲端中繼，等待夥伴加入...）`
       );
     } else if (this.hostWssReadyCount > 0) {
       this.setStatus(
@@ -508,7 +656,7 @@ export class PeerMultiplayerClient {
     } else if (this.hostPeerReady) {
       this.setStatus(
         'waiting',
-        `房間已建立！房號：${this.roomCode}（⚡ P2P 通道已就緒，等待夥伴加入...）`
+        `房間已建立！房號：${this.roomCode}（⚡ 雙通道 P2P 已就緒，等待夥伴加入...）`
       );
     }
   }
@@ -537,10 +685,14 @@ export class PeerMultiplayerClient {
       clearInterval(this.wssHeartbeatTimer);
       this.wssHeartbeatTimer = null;
     }
+    if (this.rttTimer) {
+      clearInterval(this.rttTimer);
+      this.rttTimer = null;
+    }
     this.activeTransport = 'none';
     this.remoteSessionId = '';
+    this.resetDiagnostics();
     if (this.role === 'host') {
-      // Keep Host WSS listeners active so partner can rejoin right away!
       this.activeWss = null;
       this.setStatus('waiting', `夥伴已離線，房間 ${this.roomCode} 持續等待重新連線...`);
     } else {
@@ -548,6 +700,45 @@ export class PeerMultiplayerClient {
       this.setStatus('idle', '夥伴已離線');
     }
     this.cb.onPeerDisconnected();
+  }
+
+  private dispatchIncomingMessage(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const obj = raw as Record<string, unknown>;
+
+    // Handle internal lightweight RTT ping/pong immediately
+    if (obj.t === 'ping' && typeof obj.ts === 'number') {
+      this.sendRawFast({ t: 'pong', ts: obj.ts }, false);
+      return;
+    }
+    if (obj.t === 'pong' && typeof obj.ts === 'number') {
+      this.pingMs = Math.max(0, Math.round(performance.now() - obj.ts));
+      return;
+    }
+
+    // Fast position packets: track Hz, bytes & discard stale out-of-order packets
+    if (obj.t === 'p' || obj.t === 'w') {
+      const seq = typeof obj.q === 'number' ? obj.q : 0;
+      if (obj.t === 'p') {
+        if (seq > 0 && seq < this.rxPosSeq) return; // stale out-of-order packet
+        if (seq > 0) this.rxPosSeq = seq;
+      } else {
+        if (seq > 0 && seq < this.rxWorldSeq) return; // stale out-of-order packet
+        if (seq > 0) this.rxWorldSeq = seq;
+      }
+      const now = performance.now();
+      this.rxPosTimestamps.push(now);
+      while (this.rxPosTimestamps.length > 0 && now - this.rxPosTimestamps[0] > 1000) {
+        this.rxPosTimestamps.shift();
+      }
+      this.lastPacketBytes = measurePacketBytes(raw);
+      this.cb.onMessage(raw as NetMessage);
+      return;
+    }
+
+    if ('type' in obj) {
+      this.cb.onMessage(raw as NetMessage);
+    }
   }
 
   // ==================== HOST MODE ====================
@@ -559,9 +750,8 @@ export class PeerMultiplayerClient {
     this.roomCode = normalizeRoomCode(customCode || generateRoomCode()) || generateRoomCode();
     this.hostPeerReady = false;
     this.hostWssReadyCount = 0;
-    this.setStatus('creating', '正在建立雙人房間（P2P＋雲端中繼雙通道）...');
+    this.setStatus('creating', '正在建立雙人房間（高速雙通道 P2P＋雲端中繼）...');
 
-    // Start BOTH PeerJS WebRTC AND WSS Cloud Relay listeners in parallel!
     void this.initHostPeer(token, !customCode);
     this.initHostWssListeners(token);
     return this.roomCode;
@@ -590,7 +780,6 @@ export class PeerMultiplayerClient {
         }
         return;
       }
-      // If partner is already actively connected via WSS Relay, ignore stray WebRTC retry
       if (this.activeTransport === 'wss') {
         try {
           incoming.close();
@@ -599,10 +788,14 @@ export class PeerMultiplayerClient {
         }
         return;
       }
-      this.bindWebRtcConnection(incoming, token, () => {
-        if (token !== this.sessionToken || this.isConnected()) return;
-        this.updateHostWaitingStatus();
-      });
+      if (incoming.label === 'pos') {
+        this.bindWebRtcFastChannel(incoming, token);
+      } else {
+        this.bindWebRtcReliableChannel(incoming, token, () => {
+          if (token !== this.sessionToken || this.isConnected()) return;
+          this.updateHostWaitingStatus();
+        });
+      }
     });
 
     peer.on('disconnected', () => {
@@ -631,11 +824,7 @@ export class PeerMultiplayerClient {
         this.initHostWssListeners(token);
         return;
       }
-      // If WSS relay is ready or already connected, swallow PeerJS signaling errors gracefully!
-      if (this.hostWssReadyCount > 0 || this.isConnected()) {
-        return;
-      }
-      // Wait briefly before surfacing an error in case WSS relay finishes connecting right behind it
+      if (this.hostWssReadyCount > 0 || this.isConnected()) return;
       setTimeout(() => {
         if (token !== this.sessionToken || this.hostWssReadyCount > 0 || this.isConnected()) return;
         this.setStatus('error', `建立房間失敗（${err.type || err.message}），請按「🔄 重建」重試`);
@@ -694,18 +883,24 @@ export class PeerMultiplayerClient {
     if (!env || typeof env !== 'object' || !('ctrl' in env)) return;
 
     if (env.ctrl === 'hello') {
-      // If WebRTC is already active and open, ignore WSS hello
-      if (this.activeTransport === 'webrtc' && this.conn?.open) return;
+      if (this.activeTransport === 'webrtc' && this.reliableConn?.open) return;
 
       const wasConnected = this.activeTransport === 'wss' && this.remoteSessionId === env.sid;
-      // Close any half-open WebRTC DataConnection so both sides cleanly use WSS
-      if (this.conn && !this.conn.open) {
+      if (this.reliableConn && !this.reliableConn.open) {
         try {
-          this.conn.close();
+          this.reliableConn.close();
         } catch {
           // ignore
         }
-        this.conn = null;
+        this.reliableConn = null;
+      }
+      if (this.fastConn && !this.fastConn.open) {
+        try {
+          this.fastConn.close();
+        } catch {
+          // ignore
+        }
+        this.fastConn = null;
       }
 
       this.activeWss = wss;
@@ -720,7 +915,9 @@ export class PeerMultiplayerClient {
       });
 
       if (!wasConnected) {
+        this.resetDiagnostics();
         this.startWssHeartbeat(token);
+        this.startRttLoop(token);
         this.setStatus('connected', `雙人連線已建立！（☁️ ${wss.brokerName} 雲端中繼）`);
         this.cb.onPeerConnected();
       }
@@ -734,7 +931,7 @@ export class PeerMultiplayerClient {
     if (env.ctrl === 'bye') {
       this.handleWssPartnerDropped(token);
     } else if (env.ctrl === 'msg' && env.data) {
-      this.cb.onMessage(env.data);
+      this.dispatchIncomingMessage(env.data);
     }
   }
 
@@ -756,7 +953,7 @@ export class PeerMultiplayerClient {
       return;
     }
 
-    this.setStatus('connecting', `正在嘗試 P2P 直連房間 ${this.roomCode}...`);
+    this.setStatus('connecting', `正在嘗試雙通道 P2P 直連房間 ${this.roomCode}...`);
     void this.joinViaWebRtcFirst(token);
   }
 
@@ -787,13 +984,24 @@ export class PeerMultiplayerClient {
     peer.on('open', () => {
       if (token !== this.sessionToken || fellBack) return;
       const targetId = roomCodeToPeerId(this.roomCode);
-      const conn = peer.connect(targetId, {
+
+      // Channel 1: Reliable ordered channel for critical gameplay events
+      const evtConn = peer.connect(targetId, {
+        label: 'evt',
         reliable: true,
         serialization: 'json',
       });
-      this.bindWebRtcConnection(conn, token, () => {
+      this.bindWebRtcReliableChannel(evtConn, token, () => {
         fallbackToWss('P2P 協商受防火牆／NAT 阻擋');
       });
+
+      // Channel 2: Unreliable unordered fast channel (reliable:false) for 30Hz positions & RTT
+      const posConn = peer.connect(targetId, {
+        label: 'pos',
+        reliable: false,
+        serialization: 'json',
+      });
+      this.bindWebRtcFastChannel(posConn, token);
     });
 
     peer.on('error', () => {
@@ -885,7 +1093,9 @@ export class PeerMultiplayerClient {
           this.activeWss = wss;
           this.activeTransport = 'wss';
           this.remoteSessionId = env.sid;
+          this.resetDiagnostics();
           this.startWssHeartbeat(token);
+          this.startRttLoop(token);
           this.setStatus('connected', `雙人連線已建立！（☁️ ${broker.name} 雲端中繼）`);
           this.cb.onPeerConnected();
           return;
@@ -898,13 +1108,11 @@ export class PeerMultiplayerClient {
         if (env.ctrl === 'bye') {
           this.handleWssPartnerDropped(token);
         } else if (env.ctrl === 'msg' && env.data) {
-          this.cb.onMessage(env.data);
+          this.dispatchIncomingMessage(env.data);
         }
       },
       onError: () => {
-        if (!settled) {
-          tryNextBroker();
-        }
+        if (!settled) tryNextBroker();
       },
       onClose: () => {
         if (token !== this.sessionToken) return;
@@ -919,31 +1127,31 @@ export class PeerMultiplayerClient {
     this.activeWss = wss;
   }
 
-  // ==================== WEBRTC DATA CONNECTION BINDING ====================
-  private bindWebRtcConnection(
+  // ==================== WEBRTC DUAL-CHANNEL BINDINGS ====================
+  private bindWebRtcReliableChannel(
     conn: DataConnection,
     token: number,
     onInitialFailure?: () => void
   ): void {
-    if (this.conn && this.conn !== conn) {
+    if (this.reliableConn && this.reliableConn !== conn) {
       try {
-        this.conn.close();
+        this.reliableConn.close();
       } catch {
         // ignore
       }
     }
-    this.conn = conn;
+    this.reliableConn = conn;
     let opened = false;
     let failedHandled = false;
 
     const handleFail = () => {
-      if (token !== this.sessionToken || this.conn !== conn || opened || failedHandled) return;
+      if (token !== this.sessionToken || this.reliableConn !== conn || opened || failedHandled) return;
       failedHandled = true;
       if (onInitialFailure) onInitialFailure();
     };
 
     conn.on('open', () => {
-      if (token !== this.sessionToken || this.conn !== conn || this.activeTransport === 'wss') {
+      if (token !== this.sessionToken || this.reliableConn !== conn || this.activeTransport === 'wss') {
         try {
           conn.close();
         } catch {
@@ -956,54 +1164,167 @@ export class PeerMultiplayerClient {
         clearTimeout(this.connectTimeoutTimer);
         this.connectTimeoutTimer = null;
       }
+      const alreadyConnected = this.activeTransport === 'webrtc';
       this.activeTransport = 'webrtc';
-      this.setStatus('connected', '雙人連線已建立！（⚡ P2P 直連通道）');
-      this.cb.onPeerConnected();
+      if (!alreadyConnected) {
+        this.resetDiagnostics();
+        this.startRttLoop(token);
+        this.setStatus(
+          'connected',
+          this.fastConn?.open
+            ? '雙人連線已建立！（⚡ 雙通道 P2P 極速直連）'
+            : '雙人連線已建立！（⚡ P2P 直連通道）'
+        );
+        this.cb.onPeerConnected();
+      }
     });
 
     conn.on('iceStateChanged', (iceState) => {
-      if (token !== this.sessionToken || this.conn !== conn || opened) return;
+      if (token !== this.sessionToken || this.reliableConn !== conn || opened) return;
       if (iceState === 'checking' && this.role === 'guest') {
-        this.setStatus('connecting', `已找到房間 ${this.roomCode}，正在測試 P2P 直連...`);
+        this.setStatus('connecting', `已找到房間 ${this.roomCode}，正在建立 P2P 雙通道...`);
       } else if (iceState === 'failed') {
         handleFail();
       }
     });
 
     conn.on('data', (raw) => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
-      if (raw && typeof raw === 'object' && 'type' in raw) {
-        this.cb.onMessage(raw as NetMessage);
-      }
+      if (token !== this.sessionToken || this.reliableConn !== conn) return;
+      this.dispatchIncomingMessage(raw);
     });
 
     conn.on('close', () => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
+      if (token !== this.sessionToken || this.reliableConn !== conn) return;
       if (!opened) {
         handleFail();
         return;
       }
-      this.conn = null;
+      this.reliableConn = null;
+      try {
+        this.fastConn?.close();
+      } catch {
+        // ignore
+      }
+      this.fastConn = null;
       if (this.activeTransport === 'webrtc') {
+        if (this.rttTimer) {
+          clearInterval(this.rttTimer);
+          this.rttTimer = null;
+        }
         this.activeTransport = 'none';
+        this.resetDiagnostics();
         this.setStatus(this.role === 'host' ? 'waiting' : 'idle', '夥伴已離線');
         this.cb.onPeerDisconnected();
       }
     });
 
     conn.on('error', () => {
-      if (token !== this.sessionToken || this.conn !== conn) return;
-      if (!opened) {
-        handleFail();
+      if (token !== this.sessionToken || this.reliableConn !== conn) return;
+      if (!opened) handleFail();
+    });
+  }
+
+  private bindWebRtcFastChannel(conn: DataConnection, token: number): void {
+    if (this.fastConn && this.fastConn !== conn) {
+      try {
+        this.fastConn.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.fastConn = conn;
+
+    conn.on('open', () => {
+      if (token !== this.sessionToken || this.fastConn !== conn || this.activeTransport === 'wss') {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      if (this.activeTransport === 'webrtc') {
+        this.setStatus('connected', '雙人連線已建立！（⚡ 雙通道 P2P 極速直連）');
+      }
+    });
+
+    conn.on('data', (raw) => {
+      if (token !== this.sessionToken || this.fastConn !== conn) return;
+      this.dispatchIncomingMessage(raw);
+    });
+
+    conn.on('close', () => {
+      if (this.fastConn === conn) {
+        this.fastConn = null;
+      }
+    });
+
+    conn.on('error', () => {
+      // Fast channel is optional acceleration; reliableConn keeps gameplay alive if fastConn drops
+      if (this.fastConn === conn) {
+        this.fastConn = null;
       }
     });
   }
 
-  // ==================== SEND & CLEANUP ====================
-  public send(msg: NetMessage): void {
-    if (this.activeTransport === 'webrtc' && this.conn?.open) {
+  // ==================== DUAL-CHANNEL SEND API ====================
+  private sendRawFast(pkt: FastNetPacket, applyBackpressure: boolean): boolean {
+    if (applyBackpressure && this.getFastBufferedAmount() > BUFFERED_DROP_LIMIT_BYTES) {
+      this.droppedBackpressure += 1;
+      return false;
+    }
+
+    if (this.activeTransport === 'webrtc') {
+      const ch = this.fastConn?.open ? this.fastConn : this.reliableConn;
+      if (ch?.open) {
+        try {
+          ch.send(pkt);
+          if (pkt.t === 'p' || pkt.t === 'w') {
+            this.lastPacketBytes = measurePacketBytes(pkt);
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    if (this.activeTransport === 'wss' && this.activeWss?.isReady()) {
+      const ok = this.publishWssEnvelope(this.activeWss, {
+        ctrl: 'msg',
+        sid: this.localSessionId,
+        data: pkt,
+      });
+      if (ok && (pkt.t === 'p' || pkt.t === 'w')) {
+        this.lastPacketBytes = measurePacketBytes(pkt);
+      }
+      return ok;
+    }
+
+    return false;
+  }
+
+  /**
+   * Sends high-frequency position / delta world packets on the fast unordered
+   * channel (reliable: false) with backpressure drop protection (> 8192 bytes).
+   */
+  public sendFast(pkt: CompactPosPacket | CompactWorldDeltaPacket): boolean {
+    if (pkt.t === 'p') {
+      pkt.q = ++this.txPosSeq;
+    } else {
+      pkt.q = ++this.txWorldSeq;
+    }
+    return this.sendRawFast(pkt, true);
+  }
+
+  /**
+   * Sends critical discrete events on the reliable ordered channel (reliable: true).
+   */
+  public sendReliable(msg: ReliableNetMessage): void {
+    if (this.activeTransport === 'webrtc' && this.reliableConn?.open) {
       try {
-        this.conn.send(msg);
+        this.reliableConn.send(msg);
       } catch {
         // ignore transient send errors
       }
@@ -1011,22 +1332,17 @@ export class PeerMultiplayerClient {
     }
 
     if (this.activeTransport === 'wss' && this.activeWss?.isReady()) {
-      const now = performance.now();
-      // Gently pace high-frequency state updates over public WSS relay (~12.5Hz),
-      // while ALWAYS sending discrete gameplay events and full snapshots immediately!
-      if (msg.type === 'player_state') {
-        if (now - this.lastWssStateTxAt < WSS_STATE_MIN_INTERVAL_MS) return;
-        this.lastWssStateTxAt = now;
-      } else if (msg.type === 'world_sync' && !msg.full) {
-        if (now - this.lastWssWorldTxAt < WSS_STATE_MIN_INTERVAL_MS) return;
-        this.lastWssWorldTxAt = now;
-      }
       this.publishWssEnvelope(this.activeWss, {
         ctrl: 'msg',
         sid: this.localSessionId,
         data: msg,
       });
     }
+  }
+
+  /** Backwards-compatible alias routing critical messages via sendReliable. */
+  public send(msg: ReliableNetMessage): void {
+    this.sendReliable(msg);
   }
 
   public destroy(): void {
@@ -1038,45 +1354,69 @@ export class PeerMultiplayerClient {
     this.hostPeerReady = false;
     this.hostWssReadyCount = 0;
     this.remoteSessionId = '';
+    this.resetDiagnostics();
     this.status = 'idle';
   }
 }
 
-export function serializeRobbers(robbers: RobberEntity[]): NetRobberSnapshot[] {
-  return robbers.map((r) => ({
-    id: r.id,
-    x: Math.round(r.x * 10) / 10,
-    y: Math.round(r.y * 10) / 10,
-    walkPhase: Math.round(r.walkPhase * 100) / 100,
-    jailedSec: Math.round(r.jailedSec * 10) / 10,
-    taunt: r.taunt,
-    tauntTimer: Math.round(r.tauntTimer * 10) / 10,
-  }));
+// ==================== COMPACT DELTA SERIALIZERS ====================
+export function serializeRobbersCompact(robbers: RobberEntity[]): CompactRobberDelta[] {
+  return robbers.map((r) => {
+    const item: CompactRobberDelta = {
+      i: r.id,
+      x: Math.round(r.x),
+      y: Math.round(r.y),
+      w: round1(r.walkPhase),
+      j: round1(r.jailedSec),
+    };
+    if (r.taunt) item.m = r.taunt;
+    if (r.tauntTimer > 0.05) item.k = round1(r.tauntTimer);
+    return item;
+  });
 }
 
-export function serializeVehicles(
+export function serializeMovingVehiclesCompact(
   vehicles: WorldVehicle[],
-  nowMs: number,
-  full: boolean
-): NetVehicleSnapshot[] {
-  const list = full
-    ? vehicles
-    : vehicles.filter((v) =>
-        v.driverId !== null && v.driverId !== undefined
-          ? true
-          : Math.abs(v.speed) > 1 || (v.dirtyUntil !== undefined && v.dirtyUntil >= nowMs)
-      );
-  return list.map((v) => ({
+  nowMs: number
+): CompactVehicleDelta[] {
+  const out: CompactVehicleDelta[] = [];
+  for (const v of vehicles) {
+    const active =
+      (v.driverId !== null && v.driverId !== undefined) ||
+      Math.abs(v.speed) > 1 ||
+      (v.dirtyUntil !== undefined && v.dirtyUntil >= nowMs);
+    if (!active) continue;
+    const item: CompactVehicleDelta = {
+      i: v.uid,
+      x: Math.round(v.x),
+      y: Math.round(v.y),
+      a: round1(v.angle),
+      v: Math.round(v.speed),
+      u: Math.round(v.fuel),
+      h: Math.round(v.hp),
+    };
+    if (v.jumpZ > 0.2) item.z = round1(v.jumpZ);
+    if (v.driverId === 'host') item.d = 'h';
+    else if (v.driverId === 'guest') item.d = 'g';
+    if (v.passengerId === 'host') item.p = 'h';
+    else if (v.passengerId === 'guest') item.p = 'g';
+    out.push(item);
+  }
+  return out;
+}
+
+export function serializeAllVehiclesFull(vehicles: WorldVehicle[]): NetVehicleFullSnapshot[] {
+  return vehicles.map((v) => ({
     uid: v.uid,
     typeId: v.typeId,
     category: v.category,
-    x: Math.round(v.x * 10) / 10,
-    y: Math.round(v.y * 10) / 10,
-    angle: Math.round(v.angle * 1000) / 1000,
-    speed: Math.round(v.speed * 10) / 10,
+    x: Math.round(v.x),
+    y: Math.round(v.y),
+    angle: round1(v.angle),
+    speed: Math.round(v.speed),
     fuel: Math.round(v.fuel),
     hp: Math.round(v.hp),
-    jumpZ: Math.round(v.jumpZ * 10) / 10,
+    jumpZ: round1(v.jumpZ),
     driverId: v.driverId ?? null,
     passengerId: v.passengerId ?? null,
     custom: v.custom,

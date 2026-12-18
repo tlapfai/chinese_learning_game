@@ -125,6 +125,10 @@ export class MqttWssConnection {
     return this.ready && !this.closed && this.ws?.readyState === WebSocket.OPEN;
   }
 
+  public getBufferedAmount(): number {
+    return this.ws ? this.ws.bufferedAmount : 0;
+  }
+
   private open(): void {
     try {
       const ws = new WebSocket(this.brokerUrl, 'mqtt');

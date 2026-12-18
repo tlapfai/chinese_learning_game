@@ -94,7 +94,10 @@ interface GameCanvasProps {
   onHonkKey: () => void;
   onSideJobKey: () => void;
   onRadioCycleKey: () => void;
+  onNetSyncTick: () => void;
 }
+
+const FAST_SYNC_STEP_MS = 1000 / 30; // 30Hz (33.33ms)
 
 const SAFETY_TIPS = [
   '🚦 交通安全小提醒：車子要開在馬路上，不要開上人行道喔！',
@@ -109,8 +112,10 @@ const BUMPER_TIPS = [
 ];
 
 function lerpAngle(a: number, b: number, t: number): number {
-  const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-  return a + diff * Math.min(1, t);
+  let diff = b - a;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * Math.min(1, Math.max(0, t));
 }
 
 export function GameCanvas({
@@ -162,10 +167,13 @@ export function GameCanvas({
   onHonkKey,
   onSideJobKey,
   onRadioCycleKey,
+  onNetSyncTick,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const onNetSyncTickRef = useRef(onNetSyncTick);
+  onNetSyncTickRef.current = onNetSyncTick;
 
   const cameraRef = useRef({ x: 0, y: 0 });
   const keysRef = useRef<Record<string, boolean>>({});
@@ -259,9 +267,11 @@ export function GameCanvas({
 
     let rafId = 0;
     let lastMs = performance.now();
+    let netSyncAccumMs = 0;
 
     const frame = (nowMs: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      const rawDtMs = Math.max(0, Math.min(100, nowMs - lastMs));
+      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
       lastMs = nowMs;
 
       const st = stateRef.current;
@@ -284,11 +294,51 @@ export function GameCanvas({
       bumpSoundCooldownRef.current = Math.max(0, bumpSoundCooldownRef.current - dt);
       remoteRobberImmunityRef.current = Math.max(0, remoteRobberImmunityRef.current - dt);
 
-      // Smooth interpolation for remote partner avatar (avoids network jitter!)
+      // Frame-rate-independent snappy exponential interpolation (zero sluggish trailing!)
       if (remote.connected) {
-        const lerp = Math.min(1, dt * 14);
-        remote.x += (remote.targetX - remote.x) * lerp;
-        remote.y += (remote.targetY - remote.y) * lerp;
+        const netAlpha = 1 - Math.exp(-22 * dt);
+
+        // 1. Remote partner avatar + shortest-path 360° angle
+        remote.x += (remote.targetX - remote.x) * netAlpha;
+        remote.y += (remote.targetY - remote.y) * netAlpha;
+        remote.angle = lerpAngle(remote.angle, remote.targetAngle, netAlpha);
+
+        // 2. 2 Robbers smooth interpolation on Guest (Host simulates directly)
+        if (mpMode === 'guest') {
+          for (const r of robbers) {
+            if (r.netTargetX !== undefined && r.netTargetY !== undefined) {
+              r.x += (r.netTargetX - r.x) * netAlpha;
+              r.y += (r.netTargetY - r.y) * netAlpha;
+            }
+          }
+        }
+
+        // 3. Remote-controlled vehicles & boats (Guest's non-local vehicles, and Guest's driven vehicle on Host)
+        for (const v of vehicles) {
+          if (v.netTargetX === undefined || v.netTargetY === undefined) continue;
+          const isLocallyDriven =
+            player.drivingVehicleUid === v.uid &&
+            ((mpMode === 'guest' && v.driverId === 'guest') ||
+              (mpMode === 'host' && v.driverId === 'host'));
+          if (isLocallyDriven) {
+            v.netTargetX = undefined;
+            v.netTargetY = undefined;
+            v.netTargetAngle = undefined;
+            continue;
+          }
+          // On Host, only interpolate vehicles actively driven by Guest (Host owns physics for others)
+          if (mpMode === 'host' && v.driverId !== 'guest') {
+            v.netTargetX = undefined;
+            v.netTargetY = undefined;
+            v.netTargetAngle = undefined;
+            continue;
+          }
+          v.x += (v.netTargetX - v.x) * netAlpha;
+          v.y += (v.netTargetY - v.y) * netAlpha;
+          if (v.netTargetAngle !== undefined) {
+            v.angle = lerpAngle(v.angle, v.netTargetAngle, netAlpha);
+          }
+        }
       }
 
       updateAmbientTraffic(trafficRef.current, dt, vehicles);
@@ -758,6 +808,13 @@ export function GameCanvas({
           onPoliceCatchRobber,
           onRobberReleased
         );
+      }
+
+      // Fixed 30Hz (33.33ms) accumulator inside rAF loop — sends freshest post-physics frame with zero interval drift!
+      netSyncAccumMs += rawDtMs;
+      if (netSyncAccumMs >= FAST_SYNC_STEP_MS) {
+        netSyncAccumMs = Math.min(netSyncAccumMs - FAST_SYNC_STEP_MS, FAST_SYNC_STEP_MS);
+        onNetSyncTickRef.current();
       }
 
       // Smooth Camera Centering
