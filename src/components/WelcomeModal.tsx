@@ -74,10 +74,10 @@ export function WelcomeModal({
         <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-4 sm:p-5 text-center">
           <div className="text-4xl sm:text-5xl mb-1 animate-float">🏙️✈️🤝</div>
           <h1 className="text-xl sm:text-3xl font-black tracking-wide">
-            城市文字大冒險：香港海陸雙人沙盒
+            城市文字大冒險 3D：香港海陸雙人沙盒
           </h1>
           <p className="text-xs sm:text-sm font-bold text-amber-100 mt-1">
-            油蔴地天主教小學（海泓道）・啟德⇄赤臘角機場・支援雙人同世界即時連線
+            Three.js 純 3D 立體城市・油蔴地天主教小學（海泓道）・啟德⇄赤臘角航線・支援雙人連線
           </p>
         </div>
 
@@ -299,7 +299,7 @@ export function WelcomeModal({
           </div>
 
           <div className="text-[11px] font-bold text-slate-500 text-center">
-            操作：方向鍵／WASD 移動 ｜ 空白鍵 互動／上下車／同乘夥伴車輛 ｜ J 副業 ｜ H 喇叭 ｜ R 電台
+            操作：方向鍵／WASD 移動 ｜ 空白鍵 互動／上下車／同乘 ｜ V 切換3D視角 ｜ 滾輪縮放 ｜ J 副業 ｜ H 喇叭 ｜ R 電台
           </div>
         </div>
       </div>

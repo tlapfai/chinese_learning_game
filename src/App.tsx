@@ -47,6 +47,10 @@ import {
   createRobbers,
   findOwnedHouseParkingAt,
 } from './engine/openWorldEngine';
+import {
+  CAMERA_PRESETS,
+  type CameraPreset,
+} from './engine/openWorld3DRenderer';
 import { buildFlagQuiz, buildReviewQuiz, buildStandardQuiz } from './engine/quizEngine';
 import { useGameStore } from './store/useGameStore';
 import type {
@@ -257,6 +261,8 @@ export default function App() {
   const nearbyPromptRef = useRef<NearbyPrompt | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const miniMapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraPresetCycleRef = useRef<(() => void) | null>(null);
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('standard');
   const dpadRef = useRef<DpadState>({ up: false, down: false, left: false, right: false });
   const vehiclesRef = useRef<WorldVehicle[]>(
     buildInitialVehiclesWithHouseSaves(state.savedHouseVehicles)
@@ -2317,6 +2323,11 @@ export default function App() {
           }
         }}
         onNetSyncTick={handleFastNetSyncTick}
+        cameraPresetCycleRef={cameraPresetCycleRef}
+        onCameraPresetChange={(preset) => {
+          setCameraPreset(preset);
+          showToast(`🎥 已切換 3D 視角：${CAMERA_PRESETS[preset].label}`);
+        }}
       />
 
       <CityRadioBar
@@ -2352,8 +2363,12 @@ export default function App() {
         roomCode={roomCode}
         partnerConnected={partnerConnected}
         netDiag={netDiag}
+        cameraPresetLabel={CAMERA_PRESETS[cameraPreset].label}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
+        onCycleCameraPreset={() => {
+          cameraPresetCycleRef.current?.();
+        }}
         onActionPress={handleSpaceAction}
         onStartSideJob={handleStartSideJob}
         onHonkHorn={handleHonkHorn}

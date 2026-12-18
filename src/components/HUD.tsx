@@ -7,7 +7,7 @@ import {
   type NetDiagnostics,
   type PeerConnStatus,
 } from '../engine/multiplayerEngine';
-import { formatCountdown } from '../engine/openWorldRenderer';
+import { formatCountdown } from '../engine/miniMapRenderer';
 import type {
   ActiveMission,
   ActiveSideJob,
@@ -51,8 +51,10 @@ interface HUDProps {
   roomCode: string;
   partnerConnected: boolean;
   netDiag: NetDiagnostics;
+  cameraPresetLabel: string;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
+  onCycleCameraPreset: () => void;
   onActionPress: () => void;
   onStartSideJob: () => void;
   onHonkHorn: () => void;
@@ -101,8 +103,10 @@ export function HUD({
   roomCode,
   partnerConnected,
   netDiag,
+  cameraPresetLabel,
   miniMapCanvasRef,
   dpadRef,
+  onCycleCameraPreset,
   onActionPress,
   onStartSideJob,
   onHonkHorn,
@@ -501,7 +505,7 @@ export function HUD({
         )}
 
         <div className="bg-slate-900/85 text-slate-100 border border-slate-600 rounded-xl px-3.5 py-1 text-[11px] font-bold shadow-lg whitespace-nowrap">
-          ⬆️⬇️⬅️➡️ / WASD 移動 ｜ 空白鍵 互動・上下車・同乘夥伴載具 ｜ J 公務車副業 ｜ H 喇叭 ｜ R 電台
+          ⬆️⬇️⬅️➡️ / WASD 移動 ｜ 空白鍵 互動・上下車 ｜ V 切換3D視角 ｜ 滾輪縮放 ｜ J 副業 ｜ H 喇叭 ｜ R 電台
         </div>
       </div>
 
@@ -635,15 +639,26 @@ export function HUD({
         )}
 
         <div className="bg-slate-900/92 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
-          <div className="flex items-center justify-between gap-2 px-1 pb-1">
+          <div className="flex items-center justify-between gap-1.5 px-1 pb-1">
             <span className="text-[10px] font-black text-amber-300">🗺️ 香港與青衣島小地圖</span>
-            <button
-              type="button"
-              onClick={() => setMiniMapCollapsed((v) => !v)}
-              className="text-[10px] font-black text-slate-200 bg-slate-700 hover:bg-slate-600 px-1.5 py-0.5 rounded-lg cursor-pointer"
-            >
-              {miniMapCollapsed ? '展開' : '收起'}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                id="hud-camera-preset-btn"
+                type="button"
+                onClick={onCycleCameraPreset}
+                className="text-[10px] font-black text-sky-100 bg-sky-700 hover:bg-sky-600 px-1.5 py-0.5 rounded-lg cursor-pointer"
+                title="切換 3D 攝影機視角（快捷鍵 V）"
+              >
+                🎥 {cameraPresetLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMiniMapCollapsed((v) => !v)}
+                className="text-[10px] font-black text-slate-200 bg-slate-700 hover:bg-slate-600 px-1.5 py-0.5 rounded-lg cursor-pointer"
+              >
+                {miniMapCollapsed ? '展開' : '收起'}
+              </button>
+            </div>
           </div>
           <canvas
             ref={miniMapCanvasRef}

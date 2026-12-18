@@ -1,0 +1,2183 @@
+import * as THREE from 'three';
+import {
+  CITY_ATMS,
+  CITY_BUILDINGS,
+  CITY_HOUSES,
+  CITY_NPCS,
+  COASTLINE_X,
+  DISTRICT_LIST,
+  H_ROADS,
+  MAIN_ROAD_W,
+  OCEAN_ISLANDS,
+  PARK_LAKE,
+  PARKING_LOTS,
+  PHONE_BOOTHS,
+  PRISON_CELL,
+  ROAD_LABELS,
+  ROUNDABOUT,
+  SEA_START_X,
+  SUB_ROAD_W,
+  TRANSIT_STOPS,
+  V_ROADS,
+  WOODEN_PIERS,
+  WORLD_H,
+  WORLD_W,
+} from '../data/cityMap';
+import { FACTION_GRAFFITI, FACTION_INFO, GOLDEN_RADICALS, STUNT_RAMPS } from '../data/sandboxData';
+import { getVehicleSpec } from '../data/vehicles';
+import type {
+  ActiveMission,
+  ActiveSideJob,
+  AutoRideState,
+  CityBuilding,
+  FlightAnimState,
+  GameState,
+  InspectorEntity,
+  LostItemState,
+  PedestrianEntity,
+  PlayerState,
+  RemotePlayerState,
+  RobberEntity,
+  StreetRaceState,
+  TrafficCarEntity,
+  WorldVehicle,
+} from '../types/game';
+import { formatCountdown } from './miniMapRenderer';
+import { getMissionGuideTarget } from './missionEngine';
+import {
+  createAirplane3D,
+  createCharacter3D,
+  createGuideArrow3D,
+  createNpc3D,
+  createPedestrian3D,
+  createQuizShield3D,
+  createRobber3D,
+  createVehicle3D,
+  type Airplane3DHandle,
+  type Character3DHandle,
+  type Npc3DHandle,
+  type Pedestrian3DHandle,
+  type Robber3DHandle,
+  type Vehicle3DHandle,
+} from './threeModels';
+import { createSignPlane, disposeTextureCache, DynamicLabelSprite } from './threeTextures';
+
+export type CameraPreset = 'standard' | 'wide' | 'street';
+
+export const CAMERA_PRESETS: Record<CameraPreset, { height: number; backZ: number; label: string }> = {
+  standard: { height: 450, backZ: 330, label: '標準 3D' },
+  wide: { height: 640, backZ: 240, label: '高空俯瞰' },
+  street: { height: 280, backZ: 345, label: '低角度街景' },
+};
+
+const CAMERA_PRESET_ORDER: CameraPreset[] = ['standard', 'wide', 'street'];
+
+export interface Stage2WorldExtras {
+  activeSideJob: ActiveSideJob | null;
+  inspector: InspectorEntity;
+  streetRace: StreetRaceState;
+  lostItem: LostItemState;
+  raceInvitePos: { x: number; y: number } | null;
+  flightAnim: FlightAnimState;
+  remotePlayer: RemotePlayerState;
+}
+
+interface BuildingHandle {
+  def: CityBuilding;
+  height: number;
+  wallMats: THREE.MeshStandardMaterial[];
+  roofMat: THREE.MeshStandardMaterial;
+  signSprite: DynamicLabelSprite;
+  subSprite: DynamicLabelSprite;
+  doorSprite: DynamicLabelSprite;
+  saleBadge: DynamicLabelSprite;
+  rentBadge: DynamicLabelSprite;
+  highlightRing: THREE.Mesh;
+  highlightMat: THREE.MeshBasicMaterial;
+  beamMesh: THREE.Mesh;
+  beamMat: THREE.MeshBasicMaterial;
+  fireGroup: THREE.Group;
+  flames: THREE.Mesh[];
+  occlusionOpacity: number;
+}
+
+interface PhoneBoothHandle {
+  id: string;
+  baseX: number;
+  baseZ: number;
+  boothGroup: THREE.Group;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  badge: DynamicLabelSprite;
+}
+
+interface StuntRampHandle {
+  id: string;
+  baseX: number;
+  corrSprite: THREE.Sprite;
+  wrongSprite: THREE.Sprite;
+  corrBaseY: number;
+  wrongBaseY: number;
+}
+
+interface GarageSignHandle {
+  houseId: string;
+  houseName: string;
+  padMat: THREE.MeshStandardMaterial;
+  label: DynamicLabelSprite;
+}
+
+function getBuildingHeight(b: CityBuilding): number {
+  if (b.kind === 'lighthouse') return 92;
+  if (b.kind === 'airport') return 42;
+  if (b.kind === 'school') return 48;
+  if (b.kind === 'bank') return 64;
+  if (b.kind === 'hospital') return 58;
+  if (b.kind === 'police') return 46;
+  if (b.kind === 'fire') return 44;
+  if (b.kind === 'library') return 46;
+  if (b.kind === 'museum') return 44;
+  if (b.kind === 'house') {
+    if (b.houseId === 'house_villa') return 44;
+    if (b.houseId === 'house_market') return 60;
+    if (b.houseId === 'house_park') return 42;
+    return 48;
+  }
+  if (b.kind === 'park' || b.kind === 'botanical' || b.kind === 'zoo') return 14;
+  if (b.kind === 'gas_station') return 28;
+  if (b.kind === 'bus_terminal') return 32;
+  return 38;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export class OpenWorld3DRenderer {
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpNdc = new THREE.Vector2();
+
+  private cameraPreset: CameraPreset = 'standard';
+  private zoomMult = 1.0;
+  private camFocusX = 480;
+  private camFocusZ = 560;
+
+  // Dynamic environment animations
+  private waveMeshes: THREE.Mesh[] = [];
+  private lighthouseBeam: THREE.Mesh | null = null;
+  private trafficRedMats: THREE.MeshBasicMaterial[] = [];
+  private trafficGreenMats: THREE.MeshBasicMaterial[] = [];
+  private garageSigns: GarageSignHandle[] = [];
+  private prisonSign: DynamicLabelSprite;
+
+  // Static entity handles
+  private readonly buildingHandles: BuildingHandle[] = [];
+  private readonly phoneBooths: PhoneBoothHandle[] = [];
+  private readonly stuntRamps: StuntRampHandle[] = [];
+  private readonly goldenRadicalMeshes = new Map<string, THREE.Group>();
+  private readonly graffitiMeshes = new Map<string, THREE.Group>();
+  private readonly npcHandles: Npc3DHandle[] = [];
+
+  // Dynamic entity handles
+  private readonly vehicleHandles = new Map<string, Vehicle3DHandle>();
+  private readonly trafficHandles = new Map<string, Vehicle3DHandle>();
+  private readonly pedHandles: Pedestrian3DHandle[] = [];
+  private readonly robberHandles = new Map<string, Robber3DHandle>();
+  private readonly partHandles = new Map<string, THREE.Group>();
+
+  private inspectorHandle: Vehicle3DHandle;
+  private inspectorBadge: DynamicLabelSprite;
+  private autoRideBus: Vehicle3DHandle;
+  private autoRideTaxi: Vehicle3DHandle;
+  private autoRideBadge: DynamicLabelSprite;
+
+  private raceGateGroup: THREE.Group;
+  private raceLeftPillar: THREE.Mesh;
+  private raceRightPillar: THREE.Mesh;
+  private raceTopLabel: DynamicLabelSprite;
+  private raceBotLabel: DynamicLabelSprite;
+
+  private lostItemGroup: THREE.Group;
+  private lostItemBadge: DynamicLabelSprite;
+  private raceInviteGroup: THREE.Group;
+  private raceInviteBadge: DynamicLabelSprite;
+
+  private localCharHandle: Character3DHandle;
+  private localCharKey = '';
+  private localShield: { group: THREE.Group; ring: THREE.Mesh };
+  private localBubble: DynamicLabelSprite;
+  private hungryBubble: DynamicLabelSprite;
+
+  private remoteCharHandle: Character3DHandle | null = null;
+  private remoteCharKey = '';
+  private remoteNameSprite: DynamicLabelSprite;
+  private remoteShield: { group: THREE.Group; ring: THREE.Mesh };
+  private remoteBubble: DynamicLabelSprite;
+
+  private airplaneHandle: Airplane3DHandle;
+  private guideArrow: { group: THREE.Group; arrow: THREE.Mesh; label: DynamicLabelSprite };
+
+  private disposed = false;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#7dd3fc');
+    this.scene.fog = new THREE.Fog('#bae6fd', 1400, 3100);
+
+    const w = Math.max(1, container.clientWidth || window.innerWidth);
+    const h = Math.max(1, container.clientHeight || window.innerHeight);
+
+    this.camera = new THREE.PerspectiveCamera(46, w / h, 10, 5200);
+    this.camera.position.set(this.camFocusX, 450, this.camFocusZ + 330);
+    this.camera.lookAt(this.camFocusX, 0, this.camFocusZ - 18);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const canvas = this.renderer.domElement;
+    canvas.id = 'gameCanvas';
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    container.appendChild(canvas);
+
+    // Bright daytime Hong Kong lighting
+    const hemi = new THREE.HemisphereLight('#e0f2fe', '#94a3b8', 1.15);
+    this.scene.add(hemi);
+
+    this.sunLight = new THREE.DirectionalLight('#fffbeb', 1.25);
+    this.sunLight.position.set(520, 760, 480);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 100;
+    this.sunLight.shadow.camera.far = 2200;
+    const sc = 720;
+    this.sunLight.shadow.camera.left = -sc;
+    this.sunLight.shadow.camera.right = sc;
+    this.sunLight.shadow.camera.top = sc;
+    this.sunLight.shadow.camera.bottom = -sc;
+    this.sunLight.shadow.bias = -0.0008;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Build static Hong Kong & 青衣島 world
+    this.buildWorldGroundAndSea();
+    this.buildRoadsAndLabels();
+    this.buildLakeAndTrees();
+    this.buildParkingLots();
+    this.prisonSign = this.buildPrisonCell();
+    this.buildBuildings();
+    this.buildStreetProps();
+    this.buildNpcs();
+
+    // Dynamic singletons
+    this.inspectorHandle = createVehicle3D('patrol_car', 46, 24, '#1e3a8a', '#fde047', '#facc15');
+    this.inspectorBadge = new DynamicLabelSprite(320, 64, false);
+    this.inspectorBadge.update('🔔 禮貌督察車', '#0f172a', '#facc15', '#fde047', 66, 15);
+    this.inspectorBadge.sprite.position.set(0, 44, 0);
+    this.inspectorHandle.group.add(this.inspectorBadge.sprite);
+    this.inspectorHandle.group.visible = false;
+    this.scene.add(this.inspectorHandle.group);
+
+    this.autoRideBus = createVehicle3D('bus', 58, 26, '#f59e0b', '#fef3c7', '#ffffff');
+    this.autoRideTaxi = createVehicle3D('taxi', 44, 23, '#ef4444', '#fef3c7', '#facc15');
+    this.autoRideBadge = new DynamicLabelSprite(384, 72, false);
+    this.autoRideBadge.sprite.position.set(0, 46, 0);
+    this.autoRideBus.group.visible = false;
+    this.autoRideTaxi.group.visible = false;
+    this.autoRideBadge.setVisible(false);
+    this.scene.add(this.autoRideBus.group, this.autoRideTaxi.group, this.autoRideBadge.sprite);
+
+    // Street race dual gates
+    this.raceGateGroup = new THREE.Group();
+    const pGeo = new THREE.BoxGeometry(16, 46, 56);
+    this.raceLeftPillar = new THREE.Mesh(
+      pGeo,
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 })
+    );
+    this.raceLeftPillar.position.set(0, 23, -38);
+    this.raceRightPillar = new THREE.Mesh(
+      pGeo,
+      new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.72 })
+    );
+    this.raceRightPillar.position.set(0, 23, 38);
+    this.raceTopLabel = new DynamicLabelSprite(256, 68, false);
+    this.raceTopLabel.sprite.position.set(0, 58, -38);
+    this.raceBotLabel = new DynamicLabelSprite(256, 68, false);
+    this.raceBotLabel.sprite.position.set(0, 58, 38);
+    this.raceGateGroup.add(
+      this.raceLeftPillar,
+      this.raceRightPillar,
+      this.raceTopLabel.sprite,
+      this.raceBotLabel.sprite
+    );
+    this.raceGateGroup.visible = false;
+    this.scene.add(this.raceGateGroup);
+
+    // Lost item
+    this.lostItemGroup = new THREE.Group();
+    const bag = new THREE.Mesh(
+      new THREE.BoxGeometry(18, 16, 14),
+      new THREE.MeshStandardMaterial({ color: '#10b981', roughness: 0.5 })
+    );
+    bag.position.y = 11;
+    const bagRing = new THREE.Mesh(
+      new THREE.TorusGeometry(22, 2.2, 8, 24),
+      new THREE.MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.75 })
+    );
+    bagRing.rotation.x = Math.PI / 2;
+    bagRing.position.y = 3.5;
+    this.lostItemBadge = new DynamicLabelSprite(288, 64, false);
+    this.lostItemBadge.update('🎒 遺失物！', '#ecfdf5', '#059669', '#065f46', 58, 15);
+    this.lostItemBadge.sprite.position.set(0, 34, 0);
+    this.lostItemGroup.add(bag, bagRing, this.lostItemBadge.sprite);
+    this.lostItemGroup.visible = false;
+    this.scene.add(this.lostItemGroup);
+
+    // Race invite
+    this.raceInviteGroup = new THREE.Group();
+    const flagPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 1.5, 36, 8),
+      new THREE.MeshStandardMaterial({ color: '#0f172a' })
+    );
+    flagPole.position.y = 18;
+    const flagBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(20, 12, 2),
+      new THREE.MeshBasicMaterial({ color: '#facc15' })
+    );
+    flagBoard.position.set(10, 30, 0);
+    this.raceInviteBadge = new DynamicLabelSprite(320, 64, false);
+    this.raceInviteBadge.update('🏁 街頭賽車邀請', '#0f172a', '#facc15', '#fde047', 68, 16);
+    this.raceInviteBadge.sprite.position.set(0, 48, 0);
+    this.raceInviteGroup.add(flagPole, flagBoard, this.raceInviteBadge.sprite);
+    this.raceInviteGroup.visible = false;
+    this.scene.add(this.raceInviteGroup);
+
+    // Local character defaults (rebuilt whenever outfit/career changes)
+    this.localCharHandle = createCharacter3D(
+      { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
+      'detective'
+    );
+    this.localCharKey = 'detective|none|none|uniform|detective';
+    this.scene.add(this.localCharHandle.group);
+
+    this.localShield = createQuizShield3D();
+    this.scene.add(this.localShield.group);
+
+    this.localBubble = new DynamicLabelSprite(448, 84, false);
+    this.localBubble.setVisible(false);
+    this.scene.add(this.localBubble.sprite);
+
+    this.hungryBubble = new DynamicLabelSprite(320, 68, false);
+    this.hungryBubble.update('🍙 好肚餓呀！', '#fef2f2', '#dc2626', '#b91c1c', 64, 16);
+    this.hungryBubble.setVisible(false);
+    this.scene.add(this.hungryBubble.sprite);
+
+    // Remote partner sprites
+    this.remoteNameSprite = new DynamicLabelSprite(320, 64, false);
+    this.remoteNameSprite.setVisible(false);
+    this.scene.add(this.remoteNameSprite.sprite);
+    this.remoteShield = createQuizShield3D();
+    this.scene.add(this.remoteShield.group);
+    this.remoteBubble = new DynamicLabelSprite(448, 84, false);
+    this.remoteBubble.setVisible(false);
+    this.scene.add(this.remoteBubble.sprite);
+
+    // Airplane & guide arrow
+    this.airplaneHandle = createAirplane3D();
+    this.scene.add(this.airplaneHandle.group);
+
+    this.guideArrow = createGuideArrow3D();
+    this.scene.add(this.guideArrow.group);
+  }
+
+  public getCameraPreset(): CameraPreset {
+    return this.cameraPreset;
+  }
+
+  public cycleCameraPreset(): CameraPreset {
+    const idx = CAMERA_PRESET_ORDER.indexOf(this.cameraPreset);
+    this.cameraPreset = CAMERA_PRESET_ORDER[(idx + 1) % CAMERA_PRESET_ORDER.length];
+    return this.cameraPreset;
+  }
+
+  public adjustZoom(deltaY: number): void {
+    this.zoomMult = clamp(this.zoomMult + (deltaY > 0 ? 0.08 : -0.08), 0.68, 1.48);
+  }
+
+  public resize(): void {
+    if (this.disposed) return;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  public screenToWorld(clientX: number, clientY: number): { x: number; y: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.tmpNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.tmpNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.tmpNdc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec);
+    if (!hit) return null;
+    return {
+      x: clamp(hit.x, 48, WORLD_W - 48),
+      y: clamp(hit.z, 48, WORLD_H - 48),
+    };
+  }
+
+  private buildWorldGroundAndSea(): void {
+    // Huge deep ocean plane underneath & past edges so camera never shows void
+    const oceanMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(WORLD_W + 2400, WORLD_H + 2200),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.35, metalness: 0.2 })
+    );
+    oceanMesh.rotation.x = -Math.PI / 2;
+    oceanMesh.position.set(WORLD_W / 2 + 500, -2, WORLD_H / 2);
+    oceanMesh.receiveShadow = true;
+    this.scene.add(oceanMesh);
+
+    // Subtle ocean shallow strip along shoreline
+    const shallow = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, WORLD_H + 600),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.45 })
+    );
+    shallow.rotation.x = -Math.PI / 2;
+    shallow.position.set(SEA_START_X + 90, -1.4, WORLD_H / 2);
+    this.scene.add(shallow);
+
+    // Animated wave strips
+    const waveMat = new THREE.MeshBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.42,
+    });
+    for (let wy = 70; wy < WORLD_H; wy += 110) {
+      for (let wx = SEA_START_X + 45; wx < WORLD_W + 180; wx += 145) {
+        const wave = new THREE.Mesh(new THREE.BoxGeometry(52, 0.8, 4.5), waveMat);
+        wave.position.set(wx, -0.6, wy);
+        wave.userData.baseX = wx;
+        wave.userData.phase = wy * 0.03 + wx * 0.01;
+        this.scene.add(wave);
+        this.waveMeshes.push(wave);
+      }
+    }
+
+    // Strait label
+    const straitSign = createSignPlane(
+      'sea_strait_label',
+      {
+        text: '青衣海峽',
+        textColor: '#ffffff',
+        transparentBg: true,
+        width: 384,
+        height: 96,
+        fontSize: 54,
+      },
+      190,
+      48,
+      false
+    );
+    straitSign.rotation.x = -Math.PI / 2;
+    straitSign.position.set(3105, -0.2, 820);
+    this.scene.add(straitSign);
+
+    // Mainland 4 district ground planes
+    for (const d of DISTRICT_LIST) {
+      if (d.id === 'ocean') continue;
+      const g = new THREE.Mesh(
+        new THREE.BoxGeometry(d.bounds.w, 2, d.bounds.h),
+        new THREE.MeshStandardMaterial({ color: d.groundColor, roughness: 0.9 })
+      );
+      g.position.set(d.bounds.x + d.bounds.w / 2, -1, d.bounds.y + d.bounds.h / 2);
+      g.receiveShadow = true;
+      this.scene.add(g);
+
+      const dLabel = createSignPlane(
+        `district_watermark_${d.id}`,
+        {
+          text: d.name,
+          textColor: d.accentColor,
+          transparentBg: true,
+          width: 512,
+          height: 112,
+          fontSize: 52,
+        },
+        360,
+        78,
+        false
+      );
+      (dLabel.material as THREE.MeshBasicMaterial).opacity = 0.2;
+      dLabel.rotation.x = -Math.PI / 2;
+      dLabel.position.set(d.bounds.x + d.bounds.w / 2, 0.2, d.bounds.y + d.bounds.h / 2);
+      this.scene.add(dLabel);
+    }
+
+    // Beach promenade + seawall
+    const prom = new THREE.Mesh(
+      new THREE.BoxGeometry(SEA_START_X - COASTLINE_X, 2.2, WORLD_H),
+      new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.88 })
+    );
+    prom.position.set(COASTLINE_X + (SEA_START_X - COASTLINE_X) / 2, -0.9, WORLD_H / 2);
+    prom.receiveShadow = true;
+    this.scene.add(prom);
+
+    const seawall = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 4.5, WORLD_H),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.8 })
+    );
+    seawall.position.set(COASTLINE_X + 13, 0.8, WORLD_H / 2);
+    seawall.receiveShadow = true;
+    this.scene.add(seawall);
+
+    const sandEdge = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 2.4, WORLD_H),
+      new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.92 })
+    );
+    sandEdge.position.set(SEA_START_X - 14, -0.8, WORLD_H / 2);
+    sandEdge.receiveShadow = true;
+    this.scene.add(sandEdge);
+
+    // Offshore Island: 青衣島 (elevated lush 3D island!)
+    for (const isl of OCEAN_ISLANDS) {
+      const foam = new THREE.Mesh(
+        new THREE.BoxGeometry(isl.w + 34, 1, isl.h + 34),
+        new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.5 })
+      );
+      foam.position.set(isl.x + isl.w / 2, -1.0, isl.y + isl.h / 2);
+      this.scene.add(foam);
+
+      const sand = new THREE.Mesh(
+        new THREE.BoxGeometry(isl.w, 4.2, isl.h),
+        new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.9 })
+      );
+      sand.position.set(isl.x + isl.w / 2, 0.1, isl.y + isl.h / 2);
+      sand.receiveShadow = true;
+      sand.castShadow = true;
+      this.scene.add(sand);
+
+      const grass = new THREE.Mesh(
+        new THREE.BoxGeometry(isl.w - 36, 2.2, isl.h - 36),
+        new THREE.MeshStandardMaterial({ color: '#86efac', roughness: 0.88 })
+      );
+      grass.position.set(isl.x + isl.w / 2, 2.2, isl.y + isl.h / 2);
+      grass.receiveShadow = true;
+      this.scene.add(grass);
+
+      // Runway / spine road on 青衣島
+      const islandRoad = new THREE.Mesh(
+        new THREE.BoxGeometry(72, 1.2, isl.h - 160),
+        new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 })
+      );
+      islandRoad.position.set(isl.x + 196, 3.2, isl.y + isl.h / 2);
+      islandRoad.receiveShadow = true;
+      this.scene.add(islandRoad);
+
+      const islSign = createSignPlane(
+        `island_title_${isl.id}`,
+        {
+          text: `🏝️ ${isl.name}`,
+          subText: '海角燈塔 · 赤臘角機場 · 中華文化館',
+          bgColor: 'rgba(6, 95, 70, 0.88)',
+          borderColor: '#fde047',
+          textColor: '#ffffff',
+          subTextColor: '#fef08a',
+          width: 512,
+          height: 128,
+          fontSize: 46,
+          subFontSize: 22,
+        },
+        240,
+        60,
+        false
+      );
+      islSign.rotation.x = -Math.PI / 2;
+      islSign.position.set(isl.x + isl.w / 2, 4.2, isl.y + 92);
+      this.scene.add(islSign);
+    }
+
+    // 3 Well-spaced 3D Wooden Piers on pilings
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.85 });
+    const pileMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.9 });
+    for (const pier of WOODEN_PIERS) {
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(pier.w, 4.2, pier.h), woodMat);
+      deck.position.set(pier.x + pier.w / 2, 2.2, pier.y + pier.h / 2);
+      deck.castShadow = true;
+      deck.receiveShadow = true;
+      this.scene.add(deck);
+
+      for (let px = pier.x + 18; px < pier.x + pier.w - 8; px += 46) {
+        const p1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 12, 8), pileMat);
+        p1.position.set(px, -1, pier.y + 8);
+        const p2 = p1.clone();
+        p2.position.z = pier.y + pier.h - 8;
+        this.scene.add(p1, p2);
+      }
+
+      const pSign = createSignPlane(
+        `pier_sign_${pier.id}`,
+        {
+          text: `⚓ ${pier.name}`,
+          bgColor: '#0f172a',
+          borderColor: '#fde047',
+          textColor: '#fde047',
+          width: 320,
+          height: 76,
+          fontSize: 34,
+        },
+        96,
+        24,
+        false
+      );
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: (pSign.material as THREE.MeshBasicMaterial).map,
+          transparent: true,
+          depthTest: false,
+        })
+      );
+      sp.scale.set(92, 22, 1);
+      sp.position.set(pier.x + pier.w / 2, 26, pier.y + pier.h / 2);
+      sp.renderOrder = 10;
+      this.scene.add(sp);
+    }
+
+    // Mainland Raised Sidewalk Blocks & Plazas
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 });
+    for (let c = 0; c < V_ROADS.length - 1; c++) {
+      for (let r = 0; r < H_ROADS.length - 1; r++) {
+        const x1 =
+          V_ROADS[c] + (V_ROADS[c] === 100 || V_ROADS[c] === 1400 ? MAIN_ROAD_W / 2 : SUB_ROAD_W / 2);
+        const x2 =
+          V_ROADS[c + 1] -
+          (V_ROADS[c + 1] === 1400 || V_ROADS[c + 1] === 2700 ? MAIN_ROAD_W / 2 : SUB_ROAD_W / 2);
+        const y1 =
+          H_ROADS[r] + (H_ROADS[r] === 100 || H_ROADS[r] === 1000 ? MAIN_ROAD_W / 2 : SUB_ROAD_W / 2);
+        const y2 =
+          H_ROADS[r + 1] -
+          (H_ROADS[r + 1] === 1000 || H_ROADS[r + 1] === 1900 ? MAIN_ROAD_W / 2 : SUB_ROAD_W / 2);
+
+        const bw = x2 - x1;
+        const bh = y2 - y1;
+        const cx = (x1 + x2) / 2;
+        const cy = (y1 + y2) / 2;
+
+        const sw = new THREE.Mesh(new THREE.BoxGeometry(bw, 2.4, bh), sidewalkMat);
+        sw.position.set(cx, 1.2, cy);
+        sw.receiveShadow = true;
+        this.scene.add(sw);
+
+        const dist = DISTRICT_LIST.find(
+          (dd) =>
+            cx >= dd.bounds.x &&
+            cx < dd.bounds.x + dd.bounds.w &&
+            cy >= dd.bounds.y &&
+            cy < dd.bounds.y + dd.bounds.h
+        );
+        const plaza = new THREE.Mesh(
+          new THREE.BoxGeometry(bw - 44, 0.8, bh - 44),
+          new THREE.MeshStandardMaterial({
+            color: dist ? dist.plazaColor : '#f8fafc',
+            roughness: 0.9,
+          })
+        );
+        plaza.position.set(cx, 2.5, cy);
+        plaza.receiveShadow = true;
+        this.scene.add(plaza);
+      }
+    }
+  }
+
+  private buildRoadsAndLabels(): void {
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.92 });
+    const dashMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
+    const whiteMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+
+    for (const ry of H_ROADS) {
+      const rw = ry === 100 || ry === 1000 || ry === 1900 ? MAIN_ROAD_W : SUB_ROAD_W;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(2692, 0.8, rw), asphaltMat);
+      road.position.set(54 + 2692 / 2, 0.2, ry);
+      road.receiveShadow = true;
+      this.scene.add(road);
+
+      for (let dx = 120; dx < 2680; dx += 48) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(24, 0.3, 3.2), dashMat);
+        dash.position.set(dx, 0.72, ry);
+        this.scene.add(dash);
+      }
+    }
+
+    for (const rx of V_ROADS) {
+      const rw = rx === 100 || rx === 1400 || rx === 2700 ? MAIN_ROAD_W : SUB_ROAD_W;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.8, WORLD_H - 108), asphaltMat);
+      road.position.set(rx, 0.2, 54 + (WORLD_H - 108) / 2);
+      road.receiveShadow = true;
+      this.scene.add(road);
+
+      for (let dz = 120; dz < WORLD_H - 120; dz += 48) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.3, 24), dashMat);
+        dash.position.set(rx, 0.72, dz);
+        this.scene.add(dash);
+      }
+    }
+
+    // Crosswalks & 3D Traffic Lights
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 });
+    for (const rx of V_ROADS) {
+      for (const ry of H_ROADS) {
+        if (rx === ROUNDABOUT.x && ry === ROUNDABOUT.y) continue;
+        for (let s = -22; s <= 22; s += 11) {
+          const cw1 = new THREE.Mesh(new THREE.BoxGeometry(12, 0.3, 4.2), whiteMat);
+          cw1.position.set(rx - 46, 0.75, ry + s);
+          const cw2 = cw1.clone();
+          cw2.position.x = rx + 46;
+          const cw3 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.3, 12), whiteMat);
+          cw3.position.set(rx + s, 0.75, ry - 46);
+          const cw4 = cw3.clone();
+          cw4.position.z = ry + 46;
+          this.scene.add(cw1, cw2, cw3, cw4);
+        }
+
+        if (rx > 100 && rx < 2700 && ry > 100 && ry < 1900) {
+          const lx = rx - 52;
+          const lz = ry - 52;
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.2, 34, 8), poleMat);
+          pole.position.set(lx, 17, lz);
+          pole.castShadow = true;
+          const head = new THREE.Mesh(new THREE.BoxGeometry(6.5, 13, 6.5), poleMat);
+          head.position.set(lx, 34, lz);
+          const redMat = new THREE.MeshBasicMaterial({ color: '#450a0a' });
+          const greenMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+          this.trafficRedMats.push(redMat);
+          this.trafficGreenMats.push(greenMat);
+          const redOrb = new THREE.Mesh(new THREE.SphereGeometry(2.3, 8, 8), redMat);
+          redOrb.position.set(lx, 36.8, lz + 3.2);
+          const greenOrb = new THREE.Mesh(new THREE.SphereGeometry(2.3, 8, 8), greenMat);
+          greenOrb.position.set(lx, 31.4, lz + 3.2);
+          this.scene.add(pole, head, redOrb, greenOrb);
+        }
+      }
+    }
+
+    // Civic Plaza Grand Roundabout + 3D Fountain
+    const rRoad = new THREE.Mesh(
+      new THREE.CylinderGeometry(ROUNDABOUT.outerR, ROUNDABOUT.outerR, 0.9, 40),
+      asphaltMat
+    );
+    rRoad.position.set(ROUNDABOUT.x, 0.35, ROUNDABOUT.y);
+    rRoad.receiveShadow = true;
+    const rRing = new THREE.Mesh(
+      new THREE.RingGeometry(
+        (ROUNDABOUT.outerR + ROUNDABOUT.innerR) / 2 - 2,
+        (ROUNDABOUT.outerR + ROUNDABOUT.innerR) / 2 + 2,
+        40
+      ),
+      dashMat
+    );
+    rRing.rotation.x = -Math.PI / 2;
+    rRing.position.set(ROUNDABOUT.x, 0.9, ROUNDABOUT.y);
+
+    const rIsland = new THREE.Mesh(
+      new THREE.CylinderGeometry(ROUNDABOUT.innerR, ROUNDABOUT.innerR + 2, 4.5, 32),
+      new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.85 })
+    );
+    rIsland.position.set(ROUNDABOUT.x, 2.2, ROUNDABOUT.y);
+    rIsland.receiveShadow = true;
+    const basin = new THREE.Mesh(
+      new THREE.CylinderGeometry(24, 26, 7, 24),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.25, metalness: 0.2 })
+    );
+    basin.position.set(ROUNDABOUT.x, 5.5, ROUNDABOUT.y);
+    const spout = new THREE.Mesh(
+      new THREE.CylinderGeometry(5, 8, 16, 14),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.4 })
+    );
+    spout.position.set(ROUNDABOUT.x, 12, ROUNDABOUT.y);
+    const rLabel = createSignPlane(
+      'roundabout_label',
+      {
+        text: '市政圓環',
+        bgColor: '#0284c7',
+        borderColor: '#ffffff',
+        textColor: '#ffffff',
+        width: 256,
+        height: 72,
+        fontSize: 38,
+      },
+      74,
+      20,
+      false
+    );
+    const rSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: (rLabel.material as THREE.MeshBasicMaterial).map,
+        transparent: true,
+        depthTest: false,
+      })
+    );
+    rSprite.scale.set(78, 22, 1);
+    rSprite.position.set(ROUNDABOUT.x, 34, ROUNDABOUT.y);
+    this.scene.add(rRoad, rRing, rIsland, basin, spout, rSprite);
+
+    // Authentic Hong Kong Street Labels flat on asphalt
+    for (let i = 0; i < ROAD_LABELS.length; i++) {
+      const rl = ROAD_LABELS[i];
+      const plaque = createSignPlane(
+        `road_label_${rl.name}`,
+        {
+          text: rl.name,
+          bgColor: 'rgba(15, 23, 42, 0.9)',
+          borderColor: '#f8fafc',
+          textColor: '#fef08a',
+          width: 320,
+          height: 82,
+          fontSize: 42,
+          borderWidth: 5,
+        },
+        96,
+        24,
+        false
+      );
+      plaque.rotation.x = -Math.PI / 2;
+      if (rl.orientation === 'v') {
+        plaque.rotation.z = Math.PI / 2;
+      }
+      plaque.position.set(rl.x, 1.15, rl.y);
+      plaque.renderOrder = 2;
+      this.scene.add(plaque);
+    }
+  }
+
+  private buildLakeAndTrees(): void {
+    const lake = new THREE.Mesh(
+      new THREE.BoxGeometry(PARK_LAKE.w, 1.4, PARK_LAKE.h),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.2, metalness: 0.25 })
+    );
+    lake.position.set(PARK_LAKE.x + PARK_LAKE.w / 2, 2.5, PARK_LAKE.y + PARK_LAKE.h / 2);
+    lake.receiveShadow = true;
+    this.scene.add(lake);
+
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(PARK_LAKE.w + 18, 4, 42),
+      new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.85 })
+    );
+    bridge.position.set(PARK_LAKE.x + PARK_LAKE.w / 2, 4.2, 1228);
+    bridge.castShadow = true;
+    bridge.receiveShadow = true;
+    this.scene.add(bridge);
+
+    const lakeSign = createSignPlane(
+      'lake_label',
+      {
+        text: '翠綠湖',
+        textColor: '#0c4a6e',
+        transparentBg: true,
+        width: 256,
+        height: 76,
+        fontSize: 48,
+      },
+      92,
+      28,
+      false
+    );
+    lakeSign.rotation.x = -Math.PI / 2;
+    lakeSign.position.set(PARK_LAKE.x + PARK_LAKE.w / 2, 3.6, PARK_LAKE.y + 52);
+    this.scene.add(lakeSign);
+
+    const treeSpots: [number, number][] = [
+      [255, 845],
+      [520, 1580],
+      [625, 1650],
+      [1220, 1660],
+      [3295, 560],
+      [3590, 740],
+      [3295, 1340],
+      [3590, 1380],
+    ];
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.9 });
+    const leafMat1 = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.8 });
+    const leafMat2 = new THREE.MeshStandardMaterial({ color: '#4ade80', roughness: 0.8 });
+    for (const [tx, tz] of treeSpots) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 5, 22, 8), trunkMat);
+      trunk.position.set(tx, 13, tz);
+      trunk.castShadow = true;
+      const crown1 = new THREE.Mesh(new THREE.SphereGeometry(18, 12, 10), leafMat1);
+      crown1.position.set(tx, 30, tz);
+      crown1.castShadow = true;
+      const crown2 = new THREE.Mesh(new THREE.SphereGeometry(11, 10, 8), leafMat2);
+      crown2.position.set(tx - 6, 38, tz - 5);
+      this.scene.add(trunk, crown1, crown2);
+    }
+  }
+
+  private buildParkingLots(): void {
+    const lotMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.9 });
+    const lineMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
+
+    for (const lot of PARKING_LOTS) {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(lot.w, 1.0, lot.h), lotMat);
+      pad.position.set(lot.x + lot.w / 2, 2.7, lot.y + lot.h / 2);
+      pad.receiveShadow = true;
+      this.scene.add(pad);
+
+      for (let px = lot.x + 56; px < lot.x + lot.w - 20; px += 56) {
+        const ln = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.3, lot.h - 32), lineMat);
+        ln.position.set(px, 3.3, lot.y + lot.h / 2 - 8);
+        this.scene.add(ln);
+      }
+
+      const sign = createSignPlane(
+        `parking_lot_${lot.label}`,
+        {
+          text: `🅿️ ${lot.label}`,
+          textColor: '#fde047',
+          transparentBg: true,
+          width: 320,
+          height: 64,
+          fontSize: 32,
+        },
+        118,
+        24,
+        false
+      );
+      sign.rotation.x = -Math.PI / 2;
+      sign.position.set(lot.x + lot.w / 2, 3.4, lot.y + lot.h - 11);
+      this.scene.add(sign);
+    }
+
+    for (const house of CITY_HOUSES) {
+      if (!house.hasParking || !house.parkingZone) continue;
+      const pz = house.parkingZone;
+      const padMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(pz.w, 1.2, pz.h), padMat);
+      pad.position.set(pz.x + pz.w / 2, 2.8, pz.y + pz.h / 2);
+      pad.receiveShadow = true;
+      this.scene.add(pad);
+
+      const borderMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+      pz.slots.forEach((s) => {
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(64, 0.3, 2), borderMat);
+        b1.position.set(s.x, 3.55, s.y - 22);
+        const b2 = b1.clone();
+        b2.position.z = s.y + 22;
+        const b3 = new THREE.Mesh(new THREE.BoxGeometry(2, 0.3, 44), borderMat);
+        b3.position.set(s.x - 32, 3.55, s.y);
+        const b4 = b3.clone();
+        b4.position.x = s.x + 32;
+        this.scene.add(b1, b2, b3, b4);
+      });
+
+      const label = new DynamicLabelSprite(384, 68, false);
+      label.sprite.position.set(pz.x + pz.w / 2, 16, pz.y + pz.h - 2);
+      this.scene.add(label.sprite);
+
+      this.garageSigns.push({
+        houseId: house.id,
+        houseName: house.name,
+        padMat,
+        label,
+      });
+    }
+  }
+
+  private buildPrisonCell(): DynamicLabelSprite {
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(PRISON_CELL.w, 2.6, PRISON_CELL.h),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.85 })
+    );
+    floor.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 3.3, PRISON_CELL.y + PRISON_CELL.h / 2);
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.8 });
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(PRISON_CELL.w, 42, 10), wallMat);
+    backWall.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 23, PRISON_CELL.y + 5);
+    backWall.castShadow = true;
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(10, 32, PRISON_CELL.h), wallMat);
+    leftWall.position.set(PRISON_CELL.x + 5, 18, PRISON_CELL.y + PRISON_CELL.h / 2);
+    const rightWall = leftWall.clone();
+    rightWall.position.x = PRISON_CELL.x + PRISON_CELL.w - 5;
+    this.scene.add(backWall, leftWall, rightWall);
+
+    // Dark vertical steel bars across front (+Z) so jailed robbers are clearly visible inside!
+    const barMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.7 });
+    for (let bx = PRISON_CELL.x + 18; bx < PRISON_CELL.x + PRISON_CELL.w - 14; bx += 16) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 36, 8), barMat);
+      bar.position.set(bx, 20, PRISON_CELL.y + PRISON_CELL.h - 4);
+      bar.castShadow = true;
+      this.scene.add(bar);
+    }
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(PRISON_CELL.w, 4, 5), barMat);
+    topBar.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 38, PRISON_CELL.y + PRISON_CELL.h - 4);
+    this.scene.add(topBar);
+
+    const sign = new DynamicLabelSprite(384, 72, false);
+    sign.sprite.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 54, PRISON_CELL.y + 12);
+    this.scene.add(sign.sprite);
+    return sign;
+  }
+
+  private buildBuildings(): void {
+    const windowMat = new THREE.MeshBasicMaterial({ color: '#bae6fd' });
+
+    for (const b of CITY_BUILDINGS) {
+      const h = getBuildingHeight(b);
+      const cx = b.x + b.w / 2;
+      const cz = b.y + b.h / 2;
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: b.trimColor,
+        roughness: 0.72,
+      });
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: b.roofColor,
+        roughness: 0.62,
+      });
+      const wallMats: THREE.MeshStandardMaterial[] = [wallMat];
+
+      if (b.kind === 'lighthouse') {
+        // Iconic red-and-white striped lighthouse tower + rotating beam!
+        const base = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.75, 16, b.h * 0.75), roofMat);
+        base.position.set(cx, 10, cz);
+        base.castShadow = true;
+        base.receiveShadow = true;
+        this.scene.add(base);
+        wallMats.push(roofMat);
+
+        for (let i = 0; i < 5; i++) {
+          const bandMat = new THREE.MeshStandardMaterial({
+            color: i % 2 === 0 ? '#ffffff' : '#ef4444',
+            roughness: 0.5,
+          });
+          wallMats.push(bandMat);
+          const band = new THREE.Mesh(
+            new THREE.CylinderGeometry(18 - i * 1.4, 19.5 - i * 1.4, 15, 16),
+            bandMat
+          );
+          band.position.set(cx, 25 + i * 15, cz);
+          band.castShadow = true;
+          this.scene.add(band);
+        }
+        const lamp = new THREE.Mesh(
+          new THREE.SphereGeometry(12, 14, 12),
+          new THREE.MeshBasicMaterial({ color: '#fef08a' })
+        );
+        lamp.position.set(cx, 102, cz);
+        this.scene.add(lamp);
+
+        const beamGeo = new THREE.ConeGeometry(42, 240, 16, 1, true);
+        beamGeo.rotateZ(-Math.PI / 2);
+        beamGeo.translate(120, 0, 0);
+        this.lighthouseBeam = new THREE.Mesh(
+          beamGeo,
+          new THREE.MeshBasicMaterial({
+            color: '#fef08a',
+            transparent: true,
+            opacity: 0.2,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        this.lighthouseBeam.position.set(cx, 102, cz);
+        this.scene.add(this.lighthouseBeam);
+      } else {
+        // Main solid 3D building body
+        const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), wallMat);
+        body.position.set(cx, 2.8 + h / 2, cz);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        this.scene.add(body);
+
+        // Roof cap
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 4, 6, b.h + 4), roofMat);
+        roof.position.set(cx, 2.8 + h + 3, cz);
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        this.scene.add(roof);
+
+        // Decorative front windows (+Z facade facing the south camera)
+        if (b.kind !== 'park' && b.kind !== 'botanical' && b.kind !== 'zoo' && h >= 30) {
+          const rows = h >= 55 ? 3 : 2;
+          const cols = Math.max(2, Math.floor((b.w - 30) / 36));
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const wx = b.x + (b.w / (cols + 1)) * (c + 1);
+              const wy = 14 + r * ((h - 18) / rows);
+              const win = new THREE.Mesh(new THREE.BoxGeometry(16, 9, 1.5), windowMat);
+              win.position.set(wx, wy, b.y + b.h + 0.6);
+              this.scene.add(win);
+            }
+          }
+        }
+
+        // Airport ATC control tower + runway markings
+        if (b.kind === 'airport') {
+          const towerMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45 });
+          wallMats.push(towerMat);
+          const tower = new THREE.Mesh(new THREE.CylinderGeometry(11, 14, 58, 12), towerMat);
+          tower.position.set(cx + b.w * 0.28, 32, cz - b.h * 0.22);
+          tower.castShadow = true;
+          const cab = new THREE.Mesh(
+            new THREE.CylinderGeometry(16, 13, 12, 12),
+            new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+          );
+          cab.position.set(cx + b.w * 0.28, 66, cz - b.h * 0.22);
+          this.scene.add(tower, cab);
+        }
+
+        // Colored awning on shops & restaurants
+        if (
+          b.kind === 'bakery' ||
+          b.kind === 'food' ||
+          b.kind === 'flower' ||
+          b.kind === 'bookstore' ||
+          b.kind === 'fruit' ||
+          b.kind === 'clothing' ||
+          b.kind === 'stationery'
+        ) {
+          const awning = new THREE.Mesh(
+            new THREE.BoxGeometry(b.w - 14, 3.5, 14),
+            new THREE.MeshStandardMaterial({ color: b.signBg, roughness: 0.55 })
+          );
+          awning.position.set(cx, 17, b.y + b.h + 6);
+          awning.castShadow = true;
+          this.scene.add(awning);
+        }
+      }
+
+      // Crisp rooftop / elevated signboard (auto 2-line wrap for 油蔴地天主教小學（海泓道）!)
+      const signSprite = new DynamicLabelSprite(512, 148, false);
+      const isLong = b.shortSign.length > 8;
+      signSprite.update(`${b.icon} ${b.shortSign}`, b.signBg, '#ffffff', '#ffffff', isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)), isLong ? 46 : 34, {
+        allowWrap: isLong,
+        fontSize: isLong ? 40 : 48,
+      });
+      signSprite.sprite.position.set(cx, h + (isLong ? 34 : 28), cz);
+      this.scene.add(signSprite.sprite);
+
+      // Dynamic sub-status label directly below/front of sign
+      const subSprite = new DynamicLabelSprite(448, 68, false);
+      subSprite.sprite.position.set(cx, h + 12, b.y + b.h - 4);
+      this.scene.add(subSprite.sprite);
+
+      // Doorway mat + label
+      const doorMat = new THREE.Mesh(
+        new THREE.BoxGeometry(44, 1.2, 16),
+        new THREE.MeshBasicMaterial({ color: '#fde047' })
+      );
+      doorMat.position.set(b.doorX, 3.2, b.y + b.h + 6);
+      this.scene.add(doorMat);
+
+      const doorSprite = new DynamicLabelSprite(256, 60, false);
+      doorSprite.sprite.position.set(b.doorX, 16, b.y + b.h + 12);
+      this.scene.add(doorSprite.sprite);
+
+      // Flash sale & rent badges
+      const saleBadge = new DynamicLabelSprite(288, 64, false);
+      saleBadge.update('🔥 廣播半價！', '#dc2626', '#fef08a', '#fef08a', 64, 15);
+      saleBadge.sprite.position.set(b.x + b.w - 32, h + 46, cz - 14);
+      saleBadge.setVisible(false);
+      this.scene.add(saleBadge.sprite);
+
+      const rentBadge = new DynamicLabelSprite(320, 68, false);
+      rentBadge.sprite.position.set(b.x + 42, h + 48, cz - 10);
+      rentBadge.setVisible(false);
+      this.scene.add(rentBadge.sprite);
+
+      // Mission highlight ring + vertical glowing sky beacon
+      const highlightMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.85,
+      });
+      const highlightRing = new THREE.Mesh(
+        new THREE.RingGeometry(Math.max(b.w, b.h) * 0.56, Math.max(b.w, b.h) * 0.64, 32),
+        highlightMat
+      );
+      highlightRing.rotation.x = -Math.PI / 2;
+      highlightRing.position.set(cx, 3.8, cz);
+      highlightRing.visible = false;
+      this.scene.add(highlightRing);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(24, 36, 260, 16, 1, true), beamMat);
+      beamMesh.position.set(b.doorX, 130, b.y + b.h + 8);
+      beamMesh.visible = false;
+      this.scene.add(beamMesh);
+
+      // Fire target animated 3D flames/smoke
+      const fireGroup = new THREE.Group();
+      const flames: THREE.Mesh[] = [];
+      for (let i = 0; i < 4; i++) {
+        const fm = new THREE.Mesh(
+          new THREE.SphereGeometry(12, 10, 10),
+          new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? '#ef4444' : '#f97316',
+            transparent: true,
+            opacity: 0.88,
+          })
+        );
+        fm.position.set(b.x + 36 + i * ((b.w - 72) / 3), h + 18, cz + (i % 2 === 0 ? -10 : 10));
+        fireGroup.add(fm);
+        flames.push(fm);
+      }
+      fireGroup.visible = false;
+      this.scene.add(fireGroup);
+
+      this.buildingHandles.push({
+        def: b,
+        height: h,
+        wallMats,
+        roofMat,
+        signSprite,
+        subSprite,
+        doorSprite,
+        saleBadge,
+        rentBadge,
+        highlightRing,
+        highlightMat,
+        beamMesh,
+        beamMat,
+        fireGroup,
+        flames,
+        occlusionOpacity: 1,
+      });
+    }
+  }
+
+  private buildStreetProps(): void {
+    // 4 ATM Kiosks
+    for (const atm of CITY_ATMS) {
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(30, 32, 24),
+        new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.45 })
+      );
+      body.position.set(atm.x, 18, atm.y);
+      body.castShadow = true;
+      const screen = new THREE.Mesh(
+        new THREE.BoxGeometry(20, 12, 2),
+        new THREE.MeshBasicMaterial({ color: '#99f6e4' })
+      );
+      screen.position.set(atm.x, 22, atm.y + 12.2);
+      const badge = new DynamicLabelSprite(256, 68, false);
+      badge.update('🏧 ATM', '#0f766e', '#fde047', '#ffffff', 46, 15, {
+        subText: '提款機',
+        subTextColor: '#fde047',
+      });
+      badge.sprite.position.set(atm.x, 46, atm.y);
+      this.scene.add(body, screen, badge.sprite);
+    }
+
+    // 8 Bus / Taxi Transit Stops
+    for (const stop of TRANSIT_STOPS) {
+      const isBus = stop.mode === 'bus';
+      const shelter = new THREE.Mesh(
+        new THREE.BoxGeometry(58, 4, 24),
+        new THREE.MeshStandardMaterial({ color: isBus ? '#d97706' : '#dc2626', roughness: 0.5 })
+      );
+      shelter.position.set(stop.x, 28, stop.y);
+      shelter.castShadow = true;
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(2, 2, 28, 8),
+        new THREE.MeshStandardMaterial({ color: '#475569' })
+      );
+      pole.position.set(stop.x - 24, 14, stop.y);
+      const pole2 = pole.clone();
+      pole2.position.x = stop.x + 24;
+      const badge = new DynamicLabelSprite(320, 72, false);
+      badge.update(
+        isBus ? '🚌 巴士站' : '🚕 的士站',
+        isBus ? '#d97706' : '#dc2626',
+        '#ffffff',
+        '#ffffff',
+        62,
+        17,
+        { subText: stop.name.slice(0, 6), subTextColor: '#fef08a' }
+      );
+      badge.sprite.position.set(stop.x, 42, stop.y);
+      this.scene.add(shelter, pole, pole2, badge.sprite);
+    }
+
+    // 4 Red Public Phone Booths
+    for (const pb of PHONE_BOOTHS) {
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 38, 24),
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 })
+      );
+      box.position.y = 21;
+      box.castShadow = true;
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(16, 18, 25),
+        new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.8 })
+      );
+      glass.position.y = 24;
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(27, 5, 27),
+        new THREE.MeshStandardMaterial({ color: '#991b1b' })
+      );
+      cap.position.y = 41;
+      g.add(box, glass, cap);
+      g.position.set(pb.x, 0, pb.y);
+      this.scene.add(g);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.8,
+      });
+      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(24, 29, 28), ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(pb.x, 4, pb.y);
+      ringMesh.visible = false;
+      this.scene.add(ringMesh);
+
+      const badge = new DynamicLabelSprite(320, 68, false);
+      badge.update('☎️ 鈴鈴鈴！快接！', '#fef2f2', '#dc2626', '#b91c1c', 74, 17);
+      badge.sprite.position.set(pb.x, 58, pb.y);
+      badge.setVisible(false);
+      this.scene.add(badge.sprite);
+
+      this.phoneBooths.push({
+        id: pb.id,
+        baseX: pb.x,
+        baseZ: pb.y,
+        boothGroup: g,
+        ringMesh,
+        ringMat,
+        badge,
+      });
+    }
+
+    // 4 Stunt Ramps + Floating Elevated Sky Word Signs
+    const rampMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.55 });
+    for (const ramp of STUNT_RAMPS) {
+      const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(ramp.w, 12, ramp.h), rampMat);
+      rampMesh.position.set(ramp.x + ramp.w / 2, 4, ramp.y + ramp.h / 2);
+      rampMesh.castShadow = true;
+      const isHoriz = ramp.dir === 'east' || ramp.dir === 'west';
+      if (isHoriz) {
+        rampMesh.rotation.z = ramp.dir === 'east' ? 0.24 : -0.24;
+      } else {
+        rampMesh.rotation.x = ramp.dir === 'south' ? -0.24 : 0.24;
+      }
+      this.scene.add(rampMesh);
+
+      const rTag = new DynamicLabelSprite(220, 56, false);
+      rTag.update('⚡跳台', '#0f172a', '#facc15', '#fde047', 44, 12);
+      rTag.sprite.position.set(ramp.x + ramp.w / 2, 22, ramp.y + ramp.h / 2);
+      this.scene.add(rTag.sprite);
+
+      const cx = ramp.x + ramp.w / 2 + ramp.signOffsetX;
+      const cz = ramp.y + ramp.h / 2 + ramp.signOffsetY;
+      const corrX = isHoriz ? cx : cx - 32;
+      const corrZ = isHoriz ? cz - 22 : cz;
+      const wrongX = isHoriz ? cx : cx + 32;
+      const wrongZ = isHoriz ? cz + 22 : cz;
+
+      const cLabel = new DynamicLabelSprite(256, 72, false);
+      cLabel.update(ramp.correctWord, '#fef08a', '#ca8a04', '#0f172a', 52, 17);
+      cLabel.sprite.position.set(corrX, 66, corrZ);
+      this.scene.add(cLabel.sprite);
+
+      const wLabel = new DynamicLabelSprite(256, 72, false);
+      wLabel.update(ramp.wrongWord, '#fef08a', '#ca8a04', '#0f172a', 52, 17);
+      wLabel.sprite.position.set(wrongX, 66, wrongZ);
+      this.scene.add(wLabel.sprite);
+
+      this.stuntRamps.push({
+        id: ramp.id,
+        baseX: ramp.x,
+        corrSprite: cLabel.sprite,
+        wrongSprite: wLabel.sprite,
+        corrBaseY: 66,
+        wrongBaseY: 66,
+      });
+    }
+
+    // 20 Spinning Golden Radicals
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#d97706',
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    for (const gr of GOLDEN_RADICALS) {
+      const g = new THREE.Group();
+      const tile = new THREE.Mesh(new THREE.BoxGeometry(22, 22, 5), goldMat);
+      tile.position.y = 20;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(19, 1.8, 8, 20),
+        new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.65 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 5;
+
+      const charLabel = new DynamicLabelSprite(128, 128, false);
+      charLabel.update(gr.char, '#facc15', '#92400e', '#78350f', 26, 26, { fontSize: 78, borderWidth: 10 });
+      charLabel.sprite.position.y = 22;
+
+      g.add(tile, ring, charLabel.sprite);
+      g.position.set(gr.x, 0, gr.y);
+      this.scene.add(g);
+      this.goldenRadicalMeshes.set(gr.id, g);
+    }
+
+    // 9 Faction Graffiti Spots
+    for (const gf of FACTION_GRAFFITI) {
+      const f = FACTION_INFO[gf.factionId];
+      const g = new THREE.Group();
+      const badge = new DynamicLabelSprite(320, 72, false);
+      badge.update(`🎨 ${gf.corruptedWord}`, '#fdf4ff', f.color, '#86198f', 68, 17);
+      badge.sprite.position.y = 18;
+      g.add(badge.sprite);
+      g.position.set(gf.x, 0, gf.y);
+      this.scene.add(g);
+      this.graffitiMeshes.set(gf.id, g);
+    }
+  }
+
+  private buildNpcs(): void {
+    for (const npc of CITY_NPCS) {
+      const handle = createNpc3D(npc);
+      this.scene.add(handle.group);
+      this.npcHandles.push(handle);
+    }
+  }
+
+  private syncLocalAvatar(state: GameState): void {
+    const key = `${state.equipped.hat}|${state.equipped.cape}|${state.equipped.acc}|${state.equipped.outfit}|${state.career}`;
+    if (key !== this.localCharKey) {
+      this.scene.remove(this.localCharHandle.group);
+      this.localCharHandle.dispose();
+      this.localCharHandle = createCharacter3D(state.equipped, state.career);
+      this.localCharKey = key;
+      this.scene.add(this.localCharHandle.group);
+    }
+  }
+
+  private syncRemoteAvatar(remote: RemotePlayerState): void {
+    const key = `${remote.equipped.hat}|${remote.equipped.cape}|${remote.equipped.acc}|${remote.equipped.outfit}|${remote.career}`;
+    if (!this.remoteCharHandle || key !== this.remoteCharKey) {
+      if (this.remoteCharHandle) {
+        this.scene.remove(this.remoteCharHandle.group);
+        this.remoteCharHandle.dispose();
+      }
+      this.remoteCharHandle = createCharacter3D(remote.equipped, remote.career);
+      this.remoteCharKey = key;
+      this.scene.add(this.remoteCharHandle.group);
+    }
+  }
+
+  public render(
+    state: GameState,
+    player: PlayerState,
+    vehicles: WorldVehicle[],
+    traffic: TrafficCarEntity[],
+    pedestrians: PedestrianEntity[],
+    robbers: RobberEntity[],
+    mission: ActiveMission | null,
+    autoRide: AutoRideState,
+    ringingPhoneId: string | null,
+    extras: Stage2WorldExtras,
+    nowMs: number,
+    dt: number
+  ): void {
+    if (this.disposed) return;
+    const t = nowMs / 1000;
+    const remote = extras.remotePlayer;
+
+    // 1. Animate ocean waves, lighthouse beam, traffic lights
+    for (const w of this.waveMeshes) {
+      w.position.x = (w.userData.baseX as number) + Math.sin(t * 1.8 + (w.userData.phase as number)) * 16;
+    }
+    if (this.lighthouseBeam) {
+      this.lighthouseBeam.rotation.y = t * 0.9;
+    }
+    const greenPhase = Math.floor(t / 4) % 2 === 0;
+    for (const rm of this.trafficRedMats) rm.color.set(greenPhase ? '#450a0a' : '#ef4444');
+    for (const gm of this.trafficGreenMats) gm.color.set(greenPhase ? '#22c55e' : '#052e16');
+
+    // 2. Smooth 3D camera following player
+    const targetX = clamp(player.x, 120, WORLD_W - 120);
+    const targetZ = clamp(player.y, 120, WORLD_H - 120);
+    const camAlpha = Math.min(1, dt * 8);
+    this.camFocusX += (targetX - this.camFocusX) * camAlpha;
+    this.camFocusZ += (targetZ - this.camFocusZ) * camAlpha;
+
+    const preset = CAMERA_PRESETS[this.cameraPreset];
+    const camH = preset.height * this.zoomMult;
+    const camBack = preset.backZ * this.zoomMult;
+    this.camera.position.set(this.camFocusX, camH, this.camFocusZ + camBack);
+    this.camera.lookAt(this.camFocusX, 0, this.camFocusZ - 18);
+
+    // Shadow frustum tracks player area for crisp mobile/desktop shadows
+    this.sunLight.position.set(this.camFocusX + 380, 720, this.camFocusZ + 320);
+    this.sunLight.target.position.set(this.camFocusX, 0, this.camFocusZ);
+
+    // 3. Update private garage pads & labels
+    for (const gs of this.garageSigns) {
+      const owned = state.ownedHouses.includes(gs.houseId);
+      const partnerOwned = remote.connected && remote.ownedHouses.includes(gs.houseId);
+      gs.padMat.color.set(owned ? '#0f766e' : partnerOwned ? '#0369a1' : '#64748b');
+      gs.label.update(
+        owned
+          ? '🅿️ 私人車庫（保留改裝）'
+          : partnerOwned
+            ? `🤝 夥伴的${gs.houseName}車位`
+            : `🔒 ${gs.houseName}車位`,
+        owned || partnerOwned ? '#0f172a' : 'rgba(15,23,42,0.72)',
+        owned || partnerOwned ? '#fde047' : '#cbd5e1',
+        owned || partnerOwned ? '#fef08a' : '#f1f5f9',
+        96,
+        17
+      );
+    }
+
+    // 4. Update police prison sign
+    const jailedCount = robbers.filter((r) => r.jailedSec > 0).length;
+    this.prisonSign.update(
+      `🚔 警察局監獄 (${jailedCount}/2)`,
+      '#1e3a8a',
+      '#93c5fd',
+      '#ffffff',
+      110,
+      18
+    );
+
+    // 5. Update buildings (dynamic typo signs, mission rings, fire flames, occlusion fade)
+    for (const bh of this.buildingHandles) {
+      const b = bh.def;
+      const typoTarget =
+        mission?.type === 'typo_patrol'
+          ? mission.typoTargets?.find((tt) => tt.buildingId === b.id && !tt.fixed)
+          : undefined;
+      const isFireTarget =
+        extras.activeSideJob?.kind === 'fire' && extras.activeSideJob.targetBuildingId === b.id;
+      const isAmbTarget =
+        extras.activeSideJob?.kind === 'ambulance' && extras.activeSideJob.targetBuildingId === b.id;
+      const isMissionDest =
+        (mission?.type === 'delivery' && mission.targetBuildingId === b.id) ||
+        (mission?.type === 'taxi_clue' && mission.targetBuildingId === b.id) ||
+        (mission?.type === 'radical_hunt' &&
+          mission.readyToAssemble &&
+          mission.radicalReturnBuildingId === b.id) ||
+        Boolean(typoTarget) ||
+        isFireTarget ||
+        isAmbTarget ||
+        (extras.lostItem.active && extras.lostItem.pickedUp && extras.lostItem.returnBuildingId === b.id);
+
+      const houseDef = b.houseId ? CITY_HOUSES.find((h) => h.id === b.houseId) : undefined;
+      const isOwnedHouse = Boolean(houseDef && state.ownedHouses.includes(houseDef.id));
+      const isPartnerHouse = Boolean(
+        houseDef && !isOwnedHouse && remote.connected && remote.ownedHouses.includes(houseDef.id)
+      );
+      const ownedShop = state.ownedShops[b.id];
+      const isFlashSale = state.flashSaleBuildingId === b.id;
+
+      bh.roofMat.color.set(isOwnedHouse ? '#f59e0b' : isPartnerHouse ? '#0284c7' : b.roofColor);
+
+      const displaySign = typoTarget ? typoTarget.corruptedSign : b.shortSign;
+      const signBg = typoTarget ? '#701a75' : b.signBg;
+      const isLong = displaySign.length > 8;
+      bh.signSprite.update(
+        `${b.icon} ${displaySign}`,
+        signBg,
+        '#ffffff',
+        typoTarget ? '#f0abfc' : '#ffffff',
+        isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)),
+        isLong ? 46 : 34,
+        { allowWrap: isLong, fontSize: isLong ? 40 : 48 }
+      );
+
+      let subText = '';
+      if (typoTarget) subText = '⚡ 招牌好像寫錯字了！';
+      else if (isFireTarget) subText = '🔥 冒煙警報！快開消防車滅火！';
+      else if (houseDef) {
+        subText = isOwnedHouse
+          ? '⭐ 我的家（免費休息）'
+          : isPartnerHouse
+            ? '🤝 夥伴的家（歡迎參觀！）'
+            : `🏷️ 待售 🪙 ${houseDef.price}`;
+      } else if (ownedShop) {
+        subText =
+          ownedShop.pendingRent > 0
+            ? `💰 Lv.${ownedShop.level} 可收租 +${ownedShop.pendingRent}`
+            : `⭐ 我的店 Lv.${ownedShop.level}`;
+      } else if (b.kind === 'airport') {
+        subText = '✈️ 啟德 ⇄ 赤臘角 · $100';
+      }
+
+      if (subText) {
+        bh.subSprite.setVisible(true);
+        bh.subSprite.update(subText, 'rgba(15,23,42,0.88)', '#fde047', '#fef08a', 112, 19);
+      } else {
+        bh.subSprite.setVisible(false);
+      }
+
+      bh.doorSprite.update(
+        typoTarget
+          ? '🔍 修復'
+          : isOwnedHouse
+            ? '🏠 回家'
+            : isPartnerHouse
+              ? '🤝 參觀'
+              : isFireTarget
+                ? '🚒 滅火'
+                : '🚪 門口',
+        '#fde047',
+        '#92400e',
+        '#78350f',
+        50,
+        14
+      );
+
+      bh.saleBadge.setVisible(isFlashSale);
+      if (ownedShop && ownedShop.pendingRent > 0) {
+        bh.rentBadge.setVisible(true);
+        bh.rentBadge.update(`💰 收租 +${ownedShop.pendingRent}`, '#059669', '#fde047', '#fef08a', 76, 17);
+        bh.rentBadge.sprite.position.y = bh.height + 48 + Math.sin(t * 5) * 4;
+      } else {
+        bh.rentBadge.setVisible(false);
+      }
+
+      bh.highlightRing.visible = isMissionDest;
+      bh.beamMesh.visible = isMissionDest;
+      if (isMissionDest) {
+        const pulse = 0.5 + Math.sin(t * 6) * 0.3;
+        const col = isFireTarget ? '#ef4444' : typoTarget ? '#d946ef' : '#facc15';
+        bh.highlightMat.color.set(col);
+        bh.highlightMat.opacity = pulse;
+        bh.beamMat.color.set(col);
+        bh.beamMat.opacity = pulse * 0.25;
+      }
+
+      bh.fireGroup.visible = isFireTarget;
+      if (isFireTarget) {
+        bh.flames.forEach((fm, idx) => {
+          fm.position.y = bh.height + 16 + ((t * 36 + idx * 14) % 34);
+          const sc = 0.75 + Math.sin(t * 10 + idx) * 0.3;
+          fm.scale.setScalar(sc);
+        });
+      }
+
+      // Auto Building Occlusion Fade: if building sits south of player in camera corridor, fade softly!
+      const inXCorridor = player.x > b.x - 28 && player.x < b.x + b.w + 28;
+      const inFrontSouth = b.y + b.h > player.y + 12 && b.y < player.y + 220;
+      const wantFade = inXCorridor && inFrontSouth && bh.height >= 32;
+      const targetOp = wantFade ? 0.32 : 1.0;
+      bh.occlusionOpacity += (targetOp - bh.occlusionOpacity) * Math.min(1, dt * 10);
+      const isTrans = bh.occlusionOpacity < 0.98;
+      for (const wm of bh.wallMats) {
+        if (wm.transparent !== isTrans) {
+          wm.transparent = isTrans;
+          wm.needsUpdate = true;
+        }
+        wm.opacity = bh.occlusionOpacity;
+      }
+      if (bh.roofMat.transparent !== isTrans) {
+        bh.roofMat.transparent = isTrans;
+        bh.roofMat.needsUpdate = true;
+      }
+      bh.roofMat.opacity = bh.occlusionOpacity;
+    }
+
+    // 6. Phone booths ringing animation
+    for (const pb of this.phoneBooths) {
+      const isRinging = ringingPhoneId === pb.id;
+      pb.boothGroup.position.x = pb.baseX + (isRinging ? Math.sin(t * 36) * 2.5 : 0);
+      pb.ringMesh.visible = isRinging;
+      pb.badge.setVisible(isRinging);
+      if (isRinging) {
+        const s = 1 + ((t * 1.4) % 1.1);
+        pb.ringMesh.scale.setScalar(s);
+        pb.ringMat.opacity = Math.max(0.1, 0.9 - (s - 1) * 0.75);
+      }
+    }
+
+    // 7. Stunt ramp floating word signs bobbing
+    for (const sr of this.stuntRamps) {
+      const bob = Math.sin(t * 4.5 + sr.baseX) * 5;
+      sr.corrSprite.position.y = sr.corrBaseY + bob;
+      sr.wrongSprite.position.y = sr.wrongBaseY - bob;
+    }
+
+    // 8. Golden radicals & Faction graffiti visibility
+    for (const gr of GOLDEN_RADICALS) {
+      const m = this.goldenRadicalMeshes.get(gr.id);
+      if (!m) continue;
+      const show = !state.collectedRadicalIds.includes(gr.id);
+      m.visible = show;
+      if (show) {
+        m.rotation.y = t * 2.2 + gr.x * 0.01;
+        m.position.y = Math.sin(t * 4 + gr.y) * 4;
+      }
+    }
+    for (const gf of FACTION_GRAFFITI) {
+      const m = this.graffitiMeshes.get(gf.id);
+      if (m) m.visible = !state.cleanedGraffitiIds.includes(gf.id);
+    }
+
+    // 9. Mission NPCs bouncing exclamation orbs
+    for (let i = 0; i < this.npcHandles.length; i++) {
+      this.npcHandles[i].bangGroup.position.y = 58 + Math.sin(t * 4.8 + i) * 4;
+    }
+
+    // 10. Mission scattered radical parts
+    const activePartIds = new Set<string>();
+    if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
+      for (const part of mission.scatteredParts) {
+        if (part.collected) continue;
+        activePartIds.add(part.id);
+        let pg = this.partHandles.get(part.id);
+        if (!pg) {
+          pg = new THREE.Group();
+          const sp = new DynamicLabelSprite(192, 192, false);
+          sp.update(part.char, '#ffffff', '#0d9488', '#0f172a', 34, 34, { fontSize: 96, borderWidth: 12 });
+          sp.sprite.position.y = 24;
+          const halo = new THREE.Mesh(
+            new THREE.RingGeometry(18, 25, 24),
+            new THREE.MeshBasicMaterial({ color: '#14b8a6', transparent: true, opacity: 0.7 })
+          );
+          halo.rotation.x = -Math.PI / 2;
+          halo.position.y = 4;
+          pg.add(sp.sprite, halo);
+          this.scene.add(pg);
+          this.partHandles.set(part.id, pg);
+        }
+        pg.position.set(part.x, Math.sin(t * 5 + part.x) * 4, part.y);
+      }
+    }
+    for (const [id, pg] of this.partHandles) {
+      if (!activePartIds.has(id)) {
+        this.scene.remove(pg);
+        this.partHandles.delete(id);
+      }
+    }
+
+    // 11. Street race dual gates, lost item, race invite
+    if (extras.streetRace.active) {
+      const cp = extras.streetRace.checkpoints[extras.streetRace.checkpointIdx];
+      if (cp) {
+        this.raceGateGroup.visible = true;
+        this.raceGateGroup.position.set(cp.x, 0, cp.y);
+        const topWord = cp.correctSide === 'top' ? cp.correctWord : cp.wrongWord;
+        const botWord = cp.correctSide === 'bottom' ? cp.correctWord : cp.wrongWord;
+        this.raceTopLabel.update(topWord, '#0f172a', '#38bdf8', '#ffffff', 62, 18);
+        this.raceBotLabel.update(botWord, '#0f172a', '#fb923c', '#ffffff', 62, 18);
+      } else {
+        this.raceGateGroup.visible = false;
+      }
+    } else {
+      this.raceGateGroup.visible = false;
+    }
+
+    if (extras.lostItem.active && !extras.lostItem.pickedUp) {
+      this.lostItemGroup.visible = true;
+      this.lostItemGroup.position.set(extras.lostItem.x, Math.sin(t * 5) * 3, extras.lostItem.y);
+    } else {
+      this.lostItemGroup.visible = false;
+    }
+
+    if (extras.raceInvitePos && !extras.streetRace.active) {
+      this.raceInviteGroup.visible = true;
+      this.raceInviteGroup.position.set(extras.raceInvitePos.x, 0, extras.raceInvitePos.y);
+    } else {
+      this.raceInviteGroup.visible = false;
+    }
+
+    // 12. Ambient traffic cars
+    const liveTrafficIds = new Set<string>();
+    for (const tc of traffic) {
+      liveTrafficIds.add(tc.id);
+      let th = this.trafficHandles.get(tc.id);
+      if (!th) {
+        th = createVehicle3D(
+          tc.kind,
+          tc.kind === 'bus' ? 54 : 42,
+          tc.kind === 'bus' ? 24 : 22,
+          tc.color,
+          '#f8fafc',
+          '#fde047'
+        );
+        this.scene.add(th.group);
+        this.trafficHandles.set(tc.id, th);
+      }
+      const tx = tc.axis === 'h' ? tc.pos : tc.laneCoord;
+      const tz = tc.axis === 'h' ? tc.laneCoord : tc.pos;
+      const ang =
+        tc.axis === 'h' ? (tc.dir > 0 ? 0 : Math.PI) : tc.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      th.group.position.set(tx, 0.8, tz);
+      th.group.rotation.y = -ang;
+    }
+    for (const [id, th] of this.trafficHandles) {
+      if (!liveTrafficIds.has(id)) {
+        this.scene.remove(th.group);
+        th.dispose();
+        this.trafficHandles.delete(id);
+      }
+    }
+
+    // 13. Polite Traffic Inspector Car
+    if (extras.inspector.active) {
+      const ins = extras.inspector;
+      this.inspectorHandle.group.visible = true;
+      this.inspectorHandle.group.position.set(ins.x, 0.8, ins.y);
+      this.inspectorHandle.group.rotation.y = -ins.angle;
+      this.inspectorHandle.setSiren(nowMs);
+    } else {
+      this.inspectorHandle.group.visible = false;
+    }
+
+    // 14. Parked & Player/Partner Vehicles + Ocean Boats
+    const liveVehIds = new Set<string>();
+    for (const v of vehicles) {
+      liveVehIds.add(v.uid);
+      const spec = getVehicleSpec(v.typeId);
+      const customColor = v.custom?.bodyColor ?? state.vehicleCustoms[v.typeId]?.bodyColor;
+      let vh = this.vehicleHandles.get(v.uid);
+      if (!vh) {
+        vh = createVehicle3D(
+          v.typeId,
+          spec.width,
+          spec.height,
+          customColor ?? spec.bodyColor,
+          spec.roofColor,
+          spec.accentColor
+        );
+        this.scene.add(vh.group);
+        this.vehicleHandles.set(v.uid, vh);
+      }
+      if (customColor) vh.setBodyColor(customColor);
+      else vh.setBodyColor(spec.bodyColor);
+
+      const baseY = v.category === 'boat' ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1 : 0.8 + v.jumpZ * 0.9;
+      vh.group.position.set(v.x, baseY, v.y);
+      vh.group.rotation.y = -v.angle;
+      vh.setSiren(nowMs);
+      vh.setWake(v.speed, nowMs);
+
+      const isLocalDriving = v.uid === player.drivingVehicleUid;
+      const isPartnerDriving = remote.connected && v.uid === remote.drivingVehicleUid;
+      const isCoRiding = Boolean(
+        (isLocalDriving && remote.connected && remote.passengerVehicleUid === v.uid) ||
+          (isPartnerDriving && player.passengerVehicleUid === v.uid)
+      );
+
+      if (isCoRiding) {
+        vh.tagSprite.setVisible(true);
+        vh.tagSprite.update('🤝 雙人同乘中', '#065f46', '#6ee7b7', '#ecfdf5', 74, 16);
+      } else if (isPartnerDriving) {
+        vh.tagSprite.setVisible(true);
+        vh.tagSprite.update(`🤝 ${remote.name}`, '#0369a1', '#7dd3fc', '#e0f2fe', 70, 16);
+      } else if (!isLocalDriving) {
+        vh.tagSprite.setVisible(true);
+        vh.tagSprite.update(
+          v.savedHouseId ? `⭐${spec.name}` : spec.name,
+          'rgba(15,23,42,0.85)',
+          v.savedHouseId ? '#6ee7b7' : spec.sideJobKind ? '#fda4af' : '#fde047',
+          v.savedHouseId ? '#6ee7b7' : spec.sideJobKind ? '#fda4af' : '#fde047',
+          62,
+          14
+        );
+      } else {
+        vh.tagSprite.setVisible(false);
+      }
+    }
+    for (const [uid, vh] of this.vehicleHandles) {
+      if (!liveVehIds.has(uid)) {
+        this.scene.remove(vh.group);
+        vh.dispose();
+        this.vehicleHandles.delete(uid);
+      }
+    }
+
+    // 15. Auto-ride public Bus / Taxi
+    if (autoRide.active) {
+      const isBus = autoRide.mode === 'bus';
+      this.autoRideBus.group.visible = isBus;
+      this.autoRideTaxi.group.visible = !isBus;
+      const activeAuto = isBus ? this.autoRideBus : this.autoRideTaxi;
+      activeAuto.group.position.set(autoRide.x, 0.8, autoRide.y);
+      activeAuto.group.rotation.y = -autoRide.angle;
+      this.autoRideBadge.setVisible(true);
+      this.autoRideBadge.update(
+        `前往：${autoRide.destinationName.slice(0, 6)}`,
+        '#0f172a',
+        '#facc15',
+        '#fde047',
+        88,
+        18
+      );
+      this.autoRideBadge.sprite.position.set(autoRide.x, 46, autoRide.y);
+    } else {
+      this.autoRideBus.group.visible = false;
+      this.autoRideTaxi.group.visible = false;
+      this.autoRideBadge.setVisible(false);
+    }
+
+    // 16. Pedestrians
+    while (this.pedHandles.length < pedestrians.length) {
+      const p = pedestrians[this.pedHandles.length];
+      const ph = createPedestrian3D(p.shirtColor, p.hairColor);
+      this.scene.add(ph.group);
+      this.pedHandles.push(ph);
+    }
+    for (let i = 0; i < this.pedHandles.length; i++) {
+      const ph = this.pedHandles[i];
+      const p = pedestrians[i];
+      if (!p) {
+        ph.group.visible = false;
+        continue;
+      }
+      ph.group.visible = true;
+      ph.group.position.set(p.x, 2.4, p.y);
+      ph.bodyGroup.position.y = Math.abs(Math.sin(p.walkPhase)) * 1.8;
+      if (p.bubbleText) {
+        ph.bubbleSprite.setVisible(true);
+        ph.bubbleSprite.update(p.bubbleText, '#ffffff', '#64748b', '#0f172a', 88, 17);
+      } else {
+        ph.bubbleSprite.setVisible(false);
+      }
+    }
+
+    // 17. 2 Stealth Robbers (street or inside Police Prison Cell — NO "劫匪" text!)
+    for (const r of robbers) {
+      let rh = this.robberHandles.get(r.id);
+      if (!rh) {
+        rh = createRobber3D();
+        this.scene.add(rh.group);
+        this.robberHandles.set(r.id, rh);
+      }
+      const isJailed = r.jailedSec > 0;
+      rh.group.position.set(r.x, isJailed ? 4.4 : 2.4, r.y);
+      rh.animateWalk(r.walkPhase, isJailed);
+
+      if (isJailed) {
+        rh.statusSprite.setVisible(true);
+        rh.statusSprite.update(`🔒 ${formatCountdown(r.jailedSec)}`, '#0f172a', '#facc15', '#fde047', 58, 16);
+      } else if (r.taunt) {
+        rh.statusSprite.setVisible(true);
+        rh.statusSprite.update(r.taunt, '#fff1f2', '#e11d48', '#9f1239', 108, 18);
+      } else {
+        rh.statusSprite.setVisible(false);
+      }
+    }
+
+    // 18. Remote Co-op Partner Avatar, Shield & Quick Chat Bubble
+    if (remote.connected) {
+      this.syncRemoteAvatar(remote);
+      const showOnFoot = !remote.drivingVehicleUid && !remote.passengerVehicleUid;
+      if (this.remoteCharHandle) {
+        this.remoteCharHandle.group.visible = showOnFoot;
+        if (showOnFoot) {
+          this.remoteCharHandle.group.position.set(remote.x, 2.4, remote.y);
+          this.remoteCharHandle.animateWalk(remote.walkPhase, remote.facing);
+        }
+      }
+      this.remoteNameSprite.setVisible(showOnFoot);
+      if (showOnFoot) {
+        this.remoteNameSprite.update(`🤝 ${remote.name}`, '#0369a1', '#7dd3fc', '#ffffff', 64, 15);
+        this.remoteNameSprite.sprite.position.set(remote.x, 48, remote.y);
+      }
+      this.remoteShield.group.visible = remote.shieldActive;
+      if (remote.shieldActive) {
+        this.remoteShield.group.position.set(remote.x, 2.4, remote.y);
+        this.remoteShield.ring.rotation.z = t * 1.8;
+      }
+      if (remote.bubbleText && nowMs < remote.bubbleExpiresAt) {
+        this.remoteBubble.setVisible(true);
+        this.remoteBubble.update(remote.bubbleText, '#ffffff', '#0284c7', '#0f172a', 108, 22);
+        this.remoteBubble.sprite.position.set(remote.x, 66, remote.y);
+      } else {
+        this.remoteBubble.setVisible(false);
+      }
+    } else {
+      if (this.remoteCharHandle) this.remoteCharHandle.group.visible = false;
+      this.remoteNameSprite.setVisible(false);
+      this.remoteShield.group.visible = false;
+      this.remoteBubble.setVisible(false);
+    }
+
+    // 19. Local Player Character, Shield, Hunger & Quick Chat Bubble
+    this.syncLocalAvatar(state);
+    const localOnFoot =
+      !player.drivingVehicleUid &&
+      !player.passengerVehicleUid &&
+      !autoRide.active &&
+      !extras.flightAnim.active;
+
+    const blinkHide = localOnFoot && player.robberImmunitySec > 0 && Math.floor(t * 12) % 2 === 0;
+    this.localCharHandle.group.visible = localOnFoot && !blinkHide;
+    if (localOnFoot) {
+      this.localCharHandle.group.position.set(player.x, 2.4, player.y);
+      this.localCharHandle.animateWalk(player.walkPhase, player.facing);
+    }
+
+    this.localShield.group.visible = player.shieldActive && !extras.flightAnim.active;
+    if (player.shieldActive) {
+      this.localShield.group.position.set(player.x, 2.4, player.y);
+      this.localShield.ring.rotation.z = t * 1.8;
+    }
+
+    const showHungry = localOnFoot && state.stamina < 25 && !player.shieldActive;
+    this.hungryBubble.setVisible(showHungry);
+    if (showHungry) {
+      this.hungryBubble.sprite.position.set(player.x, 58 + Math.sin(t * 5) * 3, player.y);
+    }
+
+    if (player.bubbleText && nowMs < player.bubbleExpiresAt) {
+      this.localBubble.setVisible(true);
+      this.localBubble.update(player.bubbleText, '#ffffff', '#f59e0b', '#0f172a', 108, 22);
+      this.localBubble.sprite.position.set(player.x, 68, player.y);
+    } else {
+      this.localBubble.setVisible(false);
+    }
+
+    // 20. True 3D Airplane Flight between 啟德機場 & 赤臘角機場
+    if (extras.flightAnim.active) {
+      const fl = extras.flightAnim;
+      const p = fl.progress;
+      const px = fl.startX + (fl.endX - fl.startX) * p;
+      const pz = fl.startY + (fl.endY - fl.startY) * p;
+      const alt = 16 + Math.sin(p * Math.PI) * 145;
+      const ang = Math.atan2(fl.endY - fl.startY, fl.endX - fl.startX);
+      const pitch = Math.cos(p * Math.PI) * 0.22;
+
+      this.airplaneHandle.group.visible = true;
+      this.airplaneHandle.planeMesh.position.set(px, alt, pz);
+      this.airplaneHandle.planeMesh.rotation.set(0, -ang, pitch);
+      this.airplaneHandle.shadowMesh.position.set(px, 2.8, pz);
+      const sc = 1 + Math.sin(p * Math.PI) * 0.3;
+      this.airplaneHandle.shadowMesh.scale.setScalar(sc);
+      this.airplaneHandle.labelSprite.setVisible(true);
+      this.airplaneHandle.labelSprite.update(`✈️ 飛往 ${fl.toName}`, '#0f172a', '#38bdf8', '#e0f2fe', 102, 20);
+      this.airplaneHandle.labelSprite.sprite.position.set(px, alt + 36, pz);
+    } else {
+      this.airplaneHandle.group.visible = false;
+    }
+
+    // 21. Dynamic 3D Directional Guide Arrow
+    let guide: { x: number; y: number; label: string } | null = null;
+    if (extras.streetRace.active) {
+      const cp = extras.streetRace.checkpoints[extras.streetRace.checkpointIdx];
+      if (cp) guide = { x: cp.x, y: cp.y, label: '賽車門' };
+    } else if (extras.activeSideJob?.targetBuildingId) {
+      const b = CITY_BUILDINGS.find((bb) => bb.id === extras.activeSideJob?.targetBuildingId);
+      if (b) guide = { x: b.doorX, y: b.doorY, label: b.shortSign };
+    } else if (extras.lostItem.active && extras.lostItem.pickedUp) {
+      const b = CITY_BUILDINGS.find((bb) => bb.id === extras.lostItem.returnBuildingId);
+      if (b) guide = { x: b.doorX, y: b.doorY, label: '歸還失物' };
+    } else if (state.showGuideArrow && mission) {
+      guide = getMissionGuideTarget(mission, player.x, player.y);
+    }
+
+    if (guide && !extras.flightAnim.active) {
+      const dist = Math.hypot(guide.x - player.x, guide.y - player.y);
+      if (dist > 75) {
+        const ang = Math.atan2(guide.y - player.y, guide.x - player.x);
+        const orbitR = 54;
+        const ax = player.x + Math.cos(ang) * orbitR;
+        const az = player.y + Math.sin(ang) * orbitR;
+        this.guideArrow.group.visible = true;
+        this.guideArrow.group.position.set(ax, 0, az);
+        this.guideArrow.arrow.rotation.y = -ang;
+        const meters = Math.round(dist / 12);
+        this.guideArrow.label.update(
+          `${guide.label.slice(0, 4)} ${meters}m`,
+          'rgba(15,23,42,0.88)',
+          '#facc15',
+          '#fef08a',
+          68,
+          16
+        );
+      } else {
+        this.guideArrow.group.visible = false;
+      }
+    } else {
+      this.guideArrow.group.visible = false;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    this.vehicleHandles.forEach((h) => h.dispose());
+    this.trafficHandles.forEach((h) => h.dispose());
+    this.pedHandles.forEach((h) => h.dispose());
+    this.robberHandles.forEach((h) => h.dispose());
+    this.buildingHandles.forEach((b) => {
+      b.signSprite.dispose();
+      b.subSprite.dispose();
+      b.doorSprite.dispose();
+      b.saleBadge.dispose();
+      b.rentBadge.dispose();
+    });
+    this.phoneBooths.forEach((p) => p.badge.dispose());
+    this.garageSigns.forEach((g) => g.label.dispose());
+    this.prisonSign.dispose();
+    this.inspectorHandle.dispose();
+    this.inspectorBadge.dispose();
+    this.autoRideBus.dispose();
+    this.autoRideTaxi.dispose();
+    this.autoRideBadge.dispose();
+    this.raceTopLabel.dispose();
+    this.raceBotLabel.dispose();
+    this.lostItemBadge.dispose();
+    this.raceInviteBadge.dispose();
+    this.localCharHandle.dispose();
+    this.localBubble.dispose();
+    this.hungryBubble.dispose();
+    this.remoteCharHandle?.dispose();
+    this.remoteNameSprite.dispose();
+    this.remoteBubble.dispose();
+    this.airplaneHandle.dispose();
+    this.guideArrow.label.dispose();
+
+    disposeTextureCache();
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material?.dispose();
+        }
+      }
+    });
+
+    const canvas = this.renderer.domElement;
+    this.renderer.dispose();
+    if (canvas.parentElement === this.container) {
+      this.container.removeChild(canvas);
+    }
+  }
+}

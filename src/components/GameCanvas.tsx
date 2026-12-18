@@ -1,10 +1,9 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
-import { getDistrictAt, WORLD_H, WORLD_W } from '../data/cityMap';
+import { getDistrictAt } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
 import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
 import {
-  clamp,
   createAmbientTraffic,
   createPedestrians,
   detectNearbyPrompt,
@@ -23,7 +22,11 @@ import {
   updateVehicleJumpAndRamps,
   type RobberTargetActor,
 } from '../engine/openWorldEngine';
-import { drawOpenWorld, drawOpenWorldMiniMap } from '../engine/openWorldRenderer';
+import { drawOpenWorldMiniMap } from '../engine/miniMapRenderer';
+import {
+  OpenWorld3DRenderer,
+  type CameraPreset,
+} from '../engine/openWorld3DRenderer';
 import type {
   ActiveMission,
   ActiveSideJob,
@@ -95,6 +98,8 @@ interface GameCanvasProps {
   onSideJobKey: () => void;
   onRadioCycleKey: () => void;
   onNetSyncTick: () => void;
+  cameraPresetCycleRef?: MutableRefObject<(() => void) | null>;
+  onCameraPresetChange?: (preset: CameraPreset) => void;
 }
 
 const FAST_SYNC_STEP_MS = 1000 / 30; // 30Hz (33.33ms)
@@ -168,14 +173,73 @@ export function GameCanvas({
   onSideJobKey,
   onRadioCycleKey,
   onNetSyncTick,
+  cameraPresetCycleRef,
+  onCameraPresetChange,
 }: GameCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const renderer3DRef = useRef<OpenWorld3DRenderer | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const onNetSyncTickRef = useRef(onNetSyncTick);
   onNetSyncTickRef.current = onNetSyncTick;
+  const onCameraPresetChangeRef = useRef(onCameraPresetChange);
+  onCameraPresetChangeRef.current = onCameraPresetChange;
 
-  const cameraRef = useRef({ x: 0, y: 0 });
+  const cbRef = useRef({
+    onDistrictChange,
+    onNearbyChange,
+    onStaminaChange,
+    onVehicleStatsChange,
+    onPrisonStatusChange,
+    onAutoCollectPart,
+    onGoldenRadicalCollect,
+    onRobberHit,
+    onPoliceCatchRobber,
+    onRobberReleased,
+    onRecklessBump,
+    onInspectorCatch,
+    onInspectorEvaded,
+    onStuntLaunch,
+    onStuntWordHit,
+    onRaceGateResult,
+    onRaceFinish,
+    onRaceTimerTick,
+    onLostItemTimerTick,
+    onLostItemTimeout,
+    onFlightArrive,
+    onAutoRideArrive,
+    onDeliveryTimerTick,
+    onDeliveryTimeout,
+    onSafetyTip,
+  });
+  cbRef.current = {
+    onDistrictChange,
+    onNearbyChange,
+    onStaminaChange,
+    onVehicleStatsChange,
+    onPrisonStatusChange,
+    onAutoCollectPart,
+    onGoldenRadicalCollect,
+    onRobberHit,
+    onPoliceCatchRobber,
+    onRobberReleased,
+    onRecklessBump,
+    onInspectorCatch,
+    onInspectorEvaded,
+    onStuntLaunch,
+    onStuntWordHit,
+    onRaceGateResult,
+    onRaceFinish,
+    onRaceTimerTick,
+    onLostItemTimerTick,
+    onLostItemTimeout,
+    onFlightArrive,
+    onAutoRideArrive,
+    onDeliveryTimerTick,
+    onDeliveryTimeout,
+    onSafetyTip,
+  };
+
   const keysRef = useRef<Record<string, boolean>>({});
   const trafficRef = useRef(createAmbientTraffic());
   const pedestriansRef = useRef(createPedestrians());
@@ -235,6 +299,11 @@ export function GameCanvas({
         radioCycleRef.current();
         return;
       }
+      if (k === 'v' && !e.repeat && !pausedRef.current) {
+        const nextPreset = renderer3DRef.current?.cycleCameraPreset();
+        if (nextPreset) onCameraPresetChangeRef.current?.(nextPreset);
+        return;
+      }
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         e.preventDefault();
       }
@@ -252,18 +321,30 @@ export function GameCanvas({
   }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    const renderer3D = new OpenWorld3DRenderer(container);
+    renderer3DRef.current = renderer3D;
+
+    if (cameraPresetCycleRef) {
+      cameraPresetCycleRef.current = () => {
+        const next = renderer3D.cycleCameraPreset();
+        onCameraPresetChangeRef.current?.(next);
+      };
+    }
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const vw = canvas.clientWidth || window.innerWidth;
-      const vh = canvas.clientHeight || window.innerHeight;
-      canvas.width = Math.round(vw * dpr);
-      canvas.height = Math.round(vh * dpr);
+      renderer3D.resize();
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (pausedRef.current) return;
+      e.preventDefault();
+      renderer3D.adjustZoom(e.deltaY);
     };
     resize();
     window.addEventListener('resize', resize);
+    container.addEventListener('wheel', onWheel, { passive: false });
 
     let rafId = 0;
     let lastMs = performance.now();
@@ -288,8 +369,6 @@ export function GameCanvas({
       const inspector = inspectorRef.current;
       const race = streetRaceRef.current;
       const lostItem = lostItemRef.current;
-      const vw = canvas.clientWidth || window.innerWidth;
-      const vh = canvas.clientHeight || window.innerHeight;
 
       bumpSoundCooldownRef.current = Math.max(0, bumpSoundCooldownRef.current - dt);
       remoteRobberImmunityRef.current = Math.max(0, remoteRobberImmunityRef.current - dt);
@@ -348,14 +427,14 @@ export function GameCanvas({
         player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
 
         if (flight.active) {
-          updateFlightAnim(flight, dt, onFlightArrive);
+          updateFlightAnim(flight, dt, cbRef.current.onFlightArrive);
           const p = flight.progress;
           player.x = flight.startX + (flight.endX - flight.startX) * p;
           player.y = flight.startY + (flight.endY - flight.startY) * p;
           player.targetX = null;
           player.targetY = null;
         } else if (autoRide.active) {
-          updateAutoRide(autoRide, dt, onAutoRideArrive);
+          updateAutoRide(autoRide, dt, cbRef.current.onAutoRideArrive);
           player.x = autoRide.x;
           player.y = autoRide.y;
           player.targetX = null;
@@ -437,7 +516,7 @@ export function GameCanvas({
               playSFX('bonk', st.soundOn);
               if (player.safetyTipCooldown <= 0) {
                 player.safetyTipCooldown = 3.2;
-                onSafetyTip(BUMPER_TIPS[2]);
+                cbRef.current.onSafetyTip(BUMPER_TIPS[2]);
               }
             }
 
@@ -504,14 +583,14 @@ export function GameCanvas({
                   player.recklessCount += 1;
                   if (player.recklessCount >= 3) {
                     player.recklessCount = 0;
-                    onRecklessBump();
+                    cbRef.current.onRecklessBump();
                   } else {
-                    onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
+                    cbRef.current.onSafetyTip(SAFETY_TIPS[Math.floor(Math.random() * SAFETY_TIPS.length)]);
                   }
                 }
               } else if (!onRoad && activeVeh.speed > 140 && spec.id !== 'bike' && player.safetyTipCooldown <= 0) {
                 player.safetyTipCooldown = 5.5;
-                onSafetyTip(SAFETY_TIPS[0]);
+                cbRef.current.onSafetyTip(SAFETY_TIPS[0]);
               }
             }
 
@@ -530,7 +609,7 @@ export function GameCanvas({
                 playSFX('bonk', st.soundOn);
                 if (player.safetyTipCooldown <= 0) {
                   player.safetyTipCooldown = 3.4;
-                  onSafetyTip(
+                  cbRef.current.onSafetyTip(
                     col.hitPartnerVehicle
                       ? '🤝 碰碰車！差點撞到夥伴的座駕囉，小心駕駛！'
                       : BUMPER_TIPS[Math.floor(Math.random() * 2)]
@@ -543,14 +622,14 @@ export function GameCanvas({
               activeVeh,
               dt,
               rampCooldownRef.current,
-              onStuntLaunch,
-              onStuntWordHit
+              cbRef.current.onStuntLaunch,
+              cbRef.current.onStuntWordHit
             );
 
             vehStatAccumRef.current += dt;
             if (vehStatAccumRef.current >= 0.5) {
               vehStatAccumRef.current = 0;
-              onVehicleStatsChange(activeVeh.fuel, activeVeh.hp);
+              cbRef.current.onVehicleStatsChange(activeVeh.fuel, activeVeh.hp);
             }
 
             player.x = activeVeh.x;
@@ -618,10 +697,10 @@ export function GameCanvas({
             staminaAccumRef.current += dt;
             if (staminaAccumRef.current >= 0.6) {
               staminaAccumRef.current = 0;
-              onStaminaChange(liveStaminaRef.current);
+              cbRef.current.onStaminaChange(liveStaminaRef.current);
               if (liveStaminaRef.current < 25 && !hungryWarnedRef.current) {
                 hungryWarnedRef.current = true;
-                onSafetyTip('🍙 體力低於 25% 囉！快去聖安娜、茶餐廳補充體力，或回家免費休息！');
+                cbRef.current.onSafetyTip('🍙 體力低於 25% 囉！快去聖安娜、茶餐廳補充體力，或回家免費休息！');
               } else if (liveStaminaRef.current >= 35) {
                 hungryWarnedRef.current = false;
               }
@@ -630,7 +709,7 @@ export function GameCanvas({
             if (mission?.type === 'radical_hunt' && mission.scatteredParts) {
               for (const part of mission.scatteredParts) {
                 if (!part.collected && Math.hypot(player.x - part.x, player.y - part.y) <= 30) {
-                  onAutoCollectPart(part.id);
+                  cbRef.current.onAutoCollectPart(part.id);
                   break;
                 }
               }
@@ -641,7 +720,7 @@ export function GameCanvas({
           for (const gr of GOLDEN_RADICALS) {
             if (st.collectedRadicalIds.includes(gr.id)) continue;
             if (Math.hypot(player.x - gr.x, player.y - gr.y) <= 34) {
-              onGoldenRadicalCollect(gr.id);
+              cbRef.current.onGoldenRadicalCollect(gr.id);
               break;
             }
           }
@@ -686,10 +765,10 @@ export function GameCanvas({
               actors,
               (robber, actorId, whileDriving) => {
                 if (actorId === 'remote') remoteRobberImmunityRef.current = 4.5;
-                onRobberHit(robber, actorId, whileDriving);
+                cbRef.current.onRobberHit(robber, actorId, whileDriving);
               },
-              onPoliceCatchRobber,
-              onRobberReleased
+              cbRef.current.onPoliceCatchRobber,
+              cbRef.current.onRobberReleased
             );
           }
 
@@ -698,8 +777,8 @@ export function GameCanvas({
             dt,
             st.whistleStars,
             player,
-            onInspectorCatch,
-            onInspectorEvaded
+            cbRef.current.onInspectorCatch,
+            cbRef.current.onInspectorEvaded
           );
 
           if (race.active) {
@@ -710,9 +789,9 @@ export function GameCanvas({
               player.y,
               (correct, word) => {
                 if (!correct && curVeh) curVeh.speed *= 0.45;
-                onRaceGateResult(correct, word);
+                cbRef.current.onRaceGateResult(correct, word);
               },
-              onRaceFinish
+              cbRef.current.onRaceFinish
             );
           }
 
@@ -721,7 +800,7 @@ export function GameCanvas({
             if (lostItem.timeLeftSec <= 0) {
               lostItem.active = false;
               lostItem.pickedUp = false;
-              onLostItemTimeout();
+              cbRef.current.onLostItemTimeout();
             }
           }
 
@@ -735,10 +814,10 @@ export function GameCanvas({
             const key = jailed.map((j) => `${j.id}:${Math.ceil(j.jailedSec)}`).join('|');
             if (key !== lastPrisonKeyRef.current) {
               lastPrisonKeyRef.current = key;
-              onPrisonStatusChange(jailed);
+              cbRef.current.onPrisonStatusChange(jailed);
             }
-            if (race.active) onRaceTimerTick(race.timeLeftSec);
-            if (lostItem.active && lostItem.pickedUp) onLostItemTimerTick(lostItem.timeLeftSec);
+            if (race.active) cbRef.current.onRaceTimerTick(race.timeLeftSec);
+            if (lostItem.active && lostItem.pickedUp) cbRef.current.onLostItemTimerTick(lostItem.timeLeftSec);
           }
 
           if (mission?.type === 'delivery' && mission.timeLeftSec !== undefined) {
@@ -746,10 +825,10 @@ export function GameCanvas({
             timerUiAccumRef.current += dt;
             if (mission.timeLeftSec <= 0) {
               timerUiAccumRef.current = 0;
-              onDeliveryTimeout();
+              cbRef.current.onDeliveryTimeout();
             } else if (timerUiAccumRef.current >= 0.5) {
               timerUiAccumRef.current = 0;
-              onDeliveryTimerTick(mission.timeLeftSec);
+              cbRef.current.onDeliveryTimerTick(mission.timeLeftSec);
             }
           }
 
@@ -772,7 +851,7 @@ export function GameCanvas({
           const promptKey = prompt ? `${prompt.kind}:${prompt.targetId}:${prompt.label}` : '';
           if (promptKey !== lastPromptKeyRef.current) {
             lastPromptKeyRef.current = promptKey;
-            onNearbyChange(prompt);
+            cbRef.current.onNearbyChange(prompt);
           }
         }
       } else if (mpMode === 'host' && remote.connected) {
@@ -803,10 +882,10 @@ export function GameCanvas({
           actors,
           (robber, actorId, whileDriving) => {
             if (actorId === 'remote') remoteRobberImmunityRef.current = 4.5;
-            onRobberHit(robber, actorId, whileDriving);
+            cbRef.current.onRobberHit(robber, actorId, whileDriving);
           },
-          onPoliceCatchRobber,
-          onRobberReleased
+          cbRef.current.onPoliceCatchRobber,
+          cbRef.current.onRobberReleased
         );
       }
 
@@ -817,50 +896,34 @@ export function GameCanvas({
         onNetSyncTickRef.current();
       }
 
-      // Smooth Camera Centering
-      const desiredX = clamp(player.x - vw / 2, 0, Math.max(0, WORLD_W - vw));
-      const desiredY = clamp(player.y - vh / 2, 0, Math.max(0, WORLD_H - vh));
-      cameraRef.current.x += (desiredX - cameraRef.current.x) * Math.min(1, dt * 8);
-      cameraRef.current.y += (desiredY - cameraRef.current.y) * Math.min(1, dt * 8);
-
       const curDist = getDistrictAt(player.x, player.y);
       if (curDist !== lastDistrictRef.current) {
         lastDistrictRef.current = curDist;
-        onDistrictChange(curDist);
+        cbRef.current.onDistrictChange(curDist);
       }
 
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        ctx.save();
-        ctx.scale(dpr, dpr);
-        drawOpenWorld(
-          ctx,
-          vw,
-          vh,
-          cameraRef.current,
-          st,
-          player,
-          vehicles,
-          trafficRef.current,
-          pedestriansRef.current,
-          robbers,
-          mission,
-          autoRide,
-          ringingPhoneRef.current,
-          {
-            activeSideJob: sideJob,
-            inspector,
-            streetRace: race,
-            lostItem,
-            raceInvitePos: raceInvitePosRef.current,
-            flightAnim: flight,
-            remotePlayer: remote,
-          },
-          nowMs
-        );
-        ctx.restore();
-      }
+      renderer3D.render(
+        st,
+        player,
+        vehicles,
+        trafficRef.current,
+        pedestriansRef.current,
+        robbers,
+        mission,
+        autoRide,
+        ringingPhoneRef.current,
+        {
+          activeSideJob: sideJob,
+          inspector,
+          streetRace: race,
+          lostItem,
+          raceInvitePos: raceInvitePosRef.current,
+          flightAnim: flight,
+          remotePlayer: remote,
+        },
+        nowMs,
+        dt
+      );
 
       if (miniMapCanvasRef.current) {
         drawOpenWorldMiniMap(
@@ -882,6 +945,12 @@ export function GameCanvas({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      container.removeEventListener('wheel', onWheel);
+      if (cameraPresetCycleRef) cameraPresetCycleRef.current = null;
+      renderer3D.dispose();
+      if (renderer3DRef.current === renderer3D) {
+        renderer3DRef.current = null;
+      }
     };
   }, [
     stateRef,
@@ -901,34 +970,10 @@ export function GameCanvas({
     flightAnimRef,
     miniMapCanvasRef,
     dpadRef,
-    onDistrictChange,
-    onNearbyChange,
-    onStaminaChange,
-    onVehicleStatsChange,
-    onPrisonStatusChange,
-    onAutoCollectPart,
-    onGoldenRadicalCollect,
-    onRobberHit,
-    onPoliceCatchRobber,
-    onRobberReleased,
-    onRecklessBump,
-    onInspectorCatch,
-    onInspectorEvaded,
-    onStuntLaunch,
-    onStuntWordHit,
-    onRaceGateResult,
-    onRaceFinish,
-    onRaceTimerTick,
-    onLostItemTimerTick,
-    onLostItemTimeout,
-    onFlightArrive,
-    onAutoRideArrive,
-    onDeliveryTimerTick,
-    onDeliveryTimeout,
-    onSafetyTip,
+    cameraPresetCycleRef,
   ]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     unlockAudioForMobile();
     if (
       pausedRef.current ||
@@ -938,21 +983,18 @@ export function GameCanvas({
     ) {
       return;
     }
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const wx = clamp(e.clientX - rect.left + cameraRef.current.x, 48, WORLD_W - 48);
-    const wy = clamp(e.clientY - rect.top + cameraRef.current.y, 48, WORLD_H - 48);
-    playerRef.current.targetX = wx;
-    playerRef.current.targetY = wy;
+    const worldPt = renderer3DRef.current?.screenToWorld(e.clientX, e.clientY);
+    if (!worldPt) return;
+    playerRef.current.targetX = worldPt.x;
+    playerRef.current.targetY = worldPt.y;
   };
 
   return (
-    <canvas
-      id="gameCanvas"
-      ref={canvasRef}
+    <div
+      id="game3DContainer"
+      ref={containerRef}
       onPointerDown={handlePointerDown}
-      className="block w-full h-full cursor-pointer"
+      className="relative w-full h-full overflow-hidden cursor-pointer"
     />
   );
 }
