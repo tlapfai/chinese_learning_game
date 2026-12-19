@@ -77,7 +77,7 @@ export function WelcomeModal({
             城市文字大冒險 3D：香港海陸雙人沙盒
           </h1>
           <p className="text-xs sm:text-sm font-bold text-amber-100 mt-1">
-            Three.js 純 3D 立體城市・油蔴地天主教小學（海泓道）・啟德⇄赤臘角航線・支援雙人連線
+            Three.js 純 3D 立體香港・油蔴地天主教小學・青衣跨海大橋・啟德⇄赤臘角航線
           </p>
         </div>
 
@@ -241,7 +241,7 @@ export function WelcomeModal({
             <div className="flex items-start gap-2">
               <span className="text-base leading-none">✈️</span>
               <span>
-                香港海陸空探索：造訪<strong>油蔴地天主教小學（海泓道）</strong>、入住<strong>劏房／柏景灣／青怡花園</strong>、由<strong>啟德機場</strong>飛往青衣島<strong>赤臘角機場</strong>！
+                香港海陸空探索：造訪<strong>油蔴地天主教小學</strong>、入住<strong>深水埗劏房／青怡花園($2000)／柏景灣($3200)</strong>、橫過<strong>青衣跨海大橋</strong>探索放大版青衣島！
               </span>
             </div>
             <div className="flex items-start gap-2">

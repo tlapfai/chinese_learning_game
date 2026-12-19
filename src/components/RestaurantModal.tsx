@@ -1,22 +1,29 @@
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import { canClaimFreeBiscuit, getFactionDiscountMultiplier } from '../engine/economyEngine';
 import type { CityBuilding, GameState } from '../types/game';
-import { ModalFrame, ModalHeader } from './ModalFrame';
+import { ModalFrame } from './ModalFrame';
 
 interface RestaurantModalProps {
   building: CityBuilding;
   state: GameState;
   onEatFood: (price: number, staminaGain: number) => boolean;
   onClaimFreeBiscuit: () => void;
+  onOpenShopManage?: () => void;
   onToast: (msg: string) => void;
   onClose: () => void;
 }
 
+/**
+ * STAGE A SHOP FLOW:
+ * - Opening ANY shop/restaurant IMMEDIATELY shows the food/product menu!
+ * - Acquire / Manage & Collect Rent sits as an independent TOP-RIGHT button!
+ */
 export function RestaurantModal({
   building,
   state,
   onEatFood,
   onClaimFreeBiscuit,
+  onOpenShopManage,
   onToast,
   onClose,
 }: RestaurantModalProps) {
@@ -26,6 +33,7 @@ export function RestaurantModal({
   const isFlashSale = state.flashSaleBuildingId === building.id;
   const factionMult = getFactionDiscountMultiplier(state.factionRep, building.factionId);
   const totalMult = (isFlashSale ? 0.5 : 1) * factionMult;
+  const ownedShop = state.ownedShops[building.id];
 
   const barColor =
     pct >= 55 ? 'bg-emerald-500' : pct >= 25 ? 'bg-amber-500' : 'bg-red-500';
@@ -52,11 +60,40 @@ export function RestaurantModal({
 
   return (
     <ModalFrame>
-      <ModalHeader
-        bgClass="bg-orange-600"
-        title={`${building.icon} ${building.name}`}
-        onClose={onClose}
-      />
+      {/* Custom Header with independent TOP-RIGHT Acquire / Manage Shop Button */}
+      <div className="bg-orange-600 text-white px-4 py-3 flex items-center justify-between gap-2">
+        <h2 className="text-base sm:text-xl font-black truncate">
+          {building.icon} {building.name}
+        </h2>
+        <div className="flex items-center gap-2 shrink-0">
+          {building.acquirablePrice && onOpenShopManage && (
+            <button
+              id="shop-acquire-top-right-btn"
+              type="button"
+              onClick={onOpenShopManage}
+              className={`btn-3d rounded-xl px-3 py-1.5 text-xs font-black border-2 cursor-pointer shadow ${
+                ownedShop
+                  ? 'bg-emerald-500 hover:bg-emerald-400 border-emerald-200 text-white'
+                  : 'bg-amber-400 hover:bg-amber-300 border-yellow-100 text-slate-950'
+              }`}
+            >
+              {ownedShop
+                ? ownedShop.pendingRent > 0
+                  ? `💰 領取分紅 +${ownedShop.pendingRent}`
+                  : `🏪 店鋪管理 Lv.${ownedShop.level}`
+                : `🏪 收購店鋪 🪙${building.acquirablePrice}`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="bg-white/20 hover:bg-white/30 text-white rounded-xl px-3 py-1.5 text-xs sm:text-sm font-black cursor-pointer"
+          >
+            ✕ 離開
+          </button>
+        </div>
+      </div>
+
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-amber-50/40 space-y-4">
         {(isFlashSale || factionMult < 1) && (
           <div className="flex flex-wrap gap-2">
@@ -67,7 +104,7 @@ export function RestaurantModal({
             )}
             {factionMult < 1 && (
               <span className="rounded-xl bg-amber-500 px-3 py-1 text-xs font-black text-white shadow">
-                🥐 美食聯盟聲望額外 {Math.round((1 - factionMult) * 100)}% 折扣！
+                🥐 友善陣營聲望額外 {Math.round((1 - factionMult) * 100)}% 折扣！
               </span>
             )}
           </div>

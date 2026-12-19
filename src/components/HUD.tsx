@@ -4,7 +4,6 @@ import { DISTRICTS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import {
   QUICK_CHAT_BUBBLES,
-  type NetDiagnostics,
   type PeerConnStatus,
 } from '../engine/multiplayerEngine';
 import { formatCountdown } from '../engine/miniMapRenderer';
@@ -50,7 +49,6 @@ interface HUDProps {
   peerStatus: PeerConnStatus;
   roomCode: string;
   partnerConnected: boolean;
-  netDiag: NetDiagnostics;
   cameraPresetLabel: string;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
@@ -102,7 +100,6 @@ export function HUD({
   peerStatus,
   roomCode,
   partnerConnected,
-  netDiag,
   cameraPresetLabel,
   miniMapCanvasRef,
   dpadRef,
@@ -127,7 +124,6 @@ export function HUD({
 }: HUDProps) {
   const [miniMapCollapsed, setMiniMapCollapsed] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
-  const [netDiagOpen, setNetDiagOpen] = useState(true);
 
   const career = getCareerById(state.career);
   const district = DISTRICTS[currentDistrict];
@@ -580,64 +576,8 @@ export function HUD({
         )}
       </div>
 
-      {/* Bottom-Right Stack: Toggleable Connection Diagnostics Strip + Mini-Map (ZERO ROBBERS SHOWN!) */}
+      {/* Bottom-Right: Mini-Map (ZERO ROBBERS SHOWN! Clean UI without network diagnostics) */}
       <div className="fixed bottom-3 right-3 z-20 flex flex-col items-end gap-1.5">
-        {mpMode !== 'solo' && (
-          <div className="flex flex-col items-end gap-1">
-            {netDiagOpen && (
-              <div
-                id="hud-net-diag"
-                className="bg-slate-950/85 backdrop-blur border border-sky-400/60 rounded-xl px-2.5 py-1 text-[10px] font-mono font-bold text-slate-200 shadow-lg flex items-center gap-2"
-              >
-                <span className="text-sky-300">
-                  {netDiag.transport === 'webrtc'
-                    ? netDiag.fastChannelOpen
-                      ? '⚡雙通道'
-                      : '⚡P2P'
-                    : netDiag.transport === 'wss'
-                      ? '☁️中繼'
-                      : '⏳待連'}
-                </span>
-                <span
-                  id="diag-ping"
-                  className={
-                    netDiag.pingMs === null
-                      ? 'text-slate-400'
-                      : netDiag.pingMs <= 50
-                        ? 'text-emerald-400'
-                        : netDiag.pingMs <= 120
-                          ? 'text-amber-300'
-                          : 'text-rose-400'
-                  }
-                >
-                  Ping:{netDiag.pingMs !== null ? `${netDiag.pingMs}ms` : '--'}
-                </span>
-                <span id="diag-hz" className="text-cyan-300">
-                  同步:{netDiag.rxHz}Hz
-                </span>
-                <span id="diag-bytes" className="text-amber-200">
-                  單包:{netDiag.lastPacketBytes}B
-                </span>
-                <span
-                  id="diag-buf"
-                  className={netDiag.bufferedBytes > 8192 ? 'text-rose-400' : 'text-emerald-300'}
-                >
-                  緩衝:{netDiag.bufferedBytes}B
-                </span>
-              </div>
-            )}
-            <button
-              id="hud-net-diag-toggle"
-              type="button"
-              onClick={() => setNetDiagOpen((v) => !v)}
-              className="bg-slate-900/75 hover:bg-slate-800 text-slate-300 border border-slate-600/80 rounded-lg px-2 py-0.5 text-[10px] font-bold cursor-pointer"
-              title="顯示／隱藏雙人連線診斷小條"
-            >
-              📡 連線診斷 {netDiagOpen ? '▾' : '▸'}
-            </button>
-          </div>
-        )}
-
         <div className="bg-slate-900/92 border-2 border-amber-400 rounded-2xl p-1.5 shadow-xl">
           <div className="flex items-center justify-between gap-1.5 px-1 pb-1">
             <span className="text-[10px] font-black text-amber-300">🗺️ 香港與青衣島小地圖</span>

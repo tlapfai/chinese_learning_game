@@ -36,16 +36,15 @@ import {
   serializeMovingVehiclesCompact,
   serializeRobbersCompact,
   type CompactPosPacket,
-  type NetDiagnostics,
   type NetMessage,
   type PeerConnStatus,
 } from './engine/multiplayerEngine';
 import {
   buildRoadRoute,
-  collidesWithWorldObstacle,
   createInspector,
   createRobbers,
   findOwnedHouseParkingAt,
+  findSafeVehicleExitPosition,
 } from './engine/openWorldEngine';
 import {
   CAMERA_PRESETS,
@@ -91,6 +90,7 @@ import { GraffitiCleanModal } from './components/GraffitiCleanModal';
 import { HouseModal } from './components/HouseModal';
 import { HUD, type DpadState } from './components/HUD';
 import { InspectorQuizModal } from './components/InspectorQuizModal';
+import { InteriorLayerModal } from './components/InteriorLayerModal';
 import { MissionCompleteModal } from './components/MissionCompleteModal';
 import { ParentSettingsModal } from './components/ParentSettingsModal';
 import { PokedexModal } from './components/PokedexModal';
@@ -210,15 +210,6 @@ export default function App() {
   const [peerDetail, setPeerDetail] = useState<string>('');
   const [roomCode, setRoomCode] = useState<string>('');
   const [partnerConnected, setPartnerConnected] = useState(false);
-  const [netDiag, setNetDiag] = useState<NetDiagnostics>({
-    pingMs: null,
-    rxHz: 0,
-    lastPacketBytes: 0,
-    bufferedBytes: 0,
-    transport: 'none',
-    fastChannelOpen: false,
-    droppedBackpressure: 0,
-  });
 
   const mpModeRef = useRef<MultiplayerMode>('solo');
   mpModeRef.current = mpMode;
@@ -893,15 +884,8 @@ export default function App() {
         handleFastNetSyncTick();
       }
     }, 34);
-    const diagIv = window.setInterval(() => {
-      const client = peerClientRef.current;
-      if (client) {
-        setNetDiag(client.getDiagnostics());
-      }
-    }, 300);
     return () => {
       window.clearInterval(watchdog);
-      window.clearInterval(diagIv);
     };
   }, [partnerConnected, handleFastNetSyncTick]);
 
@@ -1042,7 +1026,7 @@ export default function App() {
       playSFX('magic', stateRef.current.soundOn);
       showToast(
         grade === 'high'
-          ? '🎓 高年級挑戰模式！看彌敦道、油蔴地天主教小學（海泓道）與啟德機場招牌展開冒險吧！'
+          ? '🎓 高年級挑戰模式！看彌敦道、油蔴地天主教小學與啟德機場招牌展開冒險吧！'
           : '🏙️ 歡迎來到香港海陸雙人沙盒！注意開車也可能被小偷偷錢，快去香港銀行或 ATM 存錢！'
       );
       speakCantonese('歡迎嚟到城市文字大冒險！香港街區同青衣島任你自由探索！', stateRef.current.soundOn);
@@ -1162,10 +1146,10 @@ export default function App() {
           kind: 'icecream',
           streak,
           targetBuildingId: 'community_park',
-          targetName: '櫻桃街公園／油蔴地天主教小學（海泓道）',
-          prompt: '開到櫻桃街公園或油蔴地天主教小學（海泓道）附近，按 H 鍵鳴喇叭吸引路人排隊點單！',
+          targetName: '櫻桃街公園／油蔴地天主教小學',
+          prompt: '開到櫻桃街公園或油蔴地天主教小學附近，按 H 鍵鳴喇叭吸引路人排隊點單！',
         });
-        showToast('🍦 冰淇淋車開工！開到櫻桃街公園或油蔴地天主教小學（海泓道）旁按 H 鍵就能出餐！');
+        showToast('🍦 冰淇淋車開工！開到櫻桃街公園或油蔴地天主教小學旁按 H 鍵就能出餐！');
         speakCantonese('冰淇淋車開工喇！去櫻桃街公園或者海泓道小學撳喇叭吸引客人啦！', stateRef.current.soundOn);
       }
     },
@@ -1213,7 +1197,7 @@ export default function App() {
         setModal({ type: 'sidejob_icecream', streak });
         return;
       }
-      showToast('🍦 叮噹！開近「櫻桃街公園」或「油蔴地天主教小學（海泓道）」按喇叭就能吸引小朋友排隊買雪糕！');
+      showToast('🍦 叮噹！開近「櫻桃街公園」或「油蔴地天主教小學」按喇叭就能吸引小朋友排隊買雪糕！');
       return;
     }
     showToast('📣 叭叭！禮貌鳴笛提醒前方注意安全！');
@@ -1766,6 +1750,10 @@ export default function App() {
         setModal({ type: 'garage' });
         return;
       }
+      if (b.interiorType) {
+        setModal({ type: 'interior', scene: b.interiorType, entryBuildingId: b.id });
+        return;
+      }
       if (b.kind === 'flags') {
         setModal({
           type: 'quiz',
@@ -1774,6 +1762,10 @@ export default function App() {
           questions: buildFlagQuiz(8),
           mode: 'fun',
         });
+        return;
+      }
+      if (b.menu && b.menu.length > 0) {
+        setModal({ type: 'restaurant', buildingId: b.id });
         return;
       }
       if (b.acquirablePrice) {
@@ -1832,17 +1824,9 @@ export default function App() {
             playerRef.current.y = pier.disembarkY;
           }
         } else {
-          const offsets = [
-            [0, 32],
-            [0, -32],
-            [-34, 0],
-            [34, 0],
-          ];
-          const safe = offsets.find(
-            ([ox, oy]) => !collidesWithWorldObstacle(veh.x + ox, veh.y + oy, 13, false)
-          );
-          playerRef.current.x = safe ? veh.x + safe[0] : veh.x;
-          playerRef.current.y = safe ? veh.y + safe[1] : veh.y;
+          const safePos = findSafeVehicleExitPosition(veh, vehiclesRef.current, []);
+          playerRef.current.x = safePos.x;
+          playerRef.current.y = safePos.y;
         }
         if (localRole === 'guest') {
           peerClientRef.current?.send({ type: 'vehicle_req', action: 'exit', uid: veh.uid });
@@ -1955,21 +1939,9 @@ export default function App() {
           );
           return;
         }
-        const offsets = [
-          [0, 30],
-          [0, -30],
-          [-32, 0],
-          [32, 0],
-          [-26, 26],
-          [26, 26],
-          [-26, -26],
-          [26, -26],
-        ];
-        const safe = offsets.find(
-          ([ox, oy]) => !collidesWithWorldObstacle(veh.x + ox, veh.y + oy, 13, false)
-        );
-        playerRef.current.x = safe ? veh.x + safe[0] : veh.x;
-        playerRef.current.y = safe ? veh.y + safe[1] : veh.y;
+        const safePos = findSafeVehicleExitPosition(veh, vehiclesRef.current, []);
+        playerRef.current.x = safePos.x;
+        playerRef.current.y = safePos.y;
         if (localRole === 'guest') {
           peerClientRef.current?.send({
             type: 'vehicle_req',
@@ -2362,7 +2334,6 @@ export default function App() {
         peerStatus={peerStatus}
         roomCode={roomCode}
         partnerConnected={partnerConnected}
-        netDiag={netDiag}
         cameraPresetLabel={CAMERA_PRESETS[cameraPreset].label}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
@@ -2681,6 +2652,64 @@ export default function App() {
           state={state}
           onEatFood={eatFood}
           onClaimFreeBiscuit={claimFreeBiscuit}
+          onOpenShopManage={() =>
+            setModal({ type: 'shop_manage', buildingId: activeRestaurantBuilding.id })
+          }
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'interior' && (
+        <InteriorLayerModal
+          scene={modal.scene}
+          entryBuildingId={modal.entryBuildingId}
+          state={state}
+          jailedRobbers={jailedRobbers}
+          onTeleport={(tx, ty, label, fee, takeVehicle) => {
+            if (fee > 0 && !spendCoins(fee)) {
+              playSFX('bonk', stateRef.current.soundOn);
+              showToast(`🪙 現金不足 ${fee} 金幣！可先前往香港銀行或 ATM 提款！`);
+              return;
+            }
+            if (takeVehicle && playerRef.current.drivingVehicleUid) {
+              const veh = vehiclesRef.current.find(
+                (v) => v.uid === playerRef.current.drivingVehicleUid
+              );
+              if (veh && veh.category === 'land') {
+                veh.x = tx;
+                veh.y = ty;
+                veh.speed = 0;
+                veh.dirtyUntil = performance.now() + 1400;
+              }
+            } else if (playerRef.current.drivingVehicleUid) {
+              // Stepping into MTR leaves vehicle behind safely
+              const veh = vehiclesRef.current.find(
+                (v) => v.uid === playerRef.current.drivingVehicleUid
+              );
+              if (veh) {
+                veh.speed = 0;
+                veh.driverId = null;
+                veh.dirtyUntil = performance.now() + 1400;
+              }
+              playerRef.current.drivingVehicleUid = null;
+              setDrivingLabel(null);
+              setDrivingCategory(null);
+              setDrivingFuel(null);
+              setDrivingHp(null);
+              setDrivingCanSideJob(false);
+            }
+            playerRef.current.x = tx;
+            playerRef.current.y = ty;
+            playerRef.current.targetX = null;
+            playerRef.current.targetY = null;
+            playSFX('magic', stateRef.current.soundOn);
+            showToast(`✨ 已抵達「${label}」${fee > 0 ? `（扣除 🪙 ${fee}）` : '（免費！）'}！`);
+          }}
+          onOpenBank={() => setModal({ type: 'bank', sourceName: '商場 ATM 提款機' })}
+          onOpenClothing={() => setModal({ type: 'clothing_shop' })}
+          onOpenStationery={() => setModal({ type: 'stationery_shop' })}
+          onEatFood={eatFood}
           onToast={showToast}
           onClose={closeModal}
         />

@@ -31,12 +31,12 @@ export const GOLDEN_RADICALS: GoldenRadicalDef[] = [
   { id: 'gr_13', char: '火', meaning: '火焰、溫暖與光明', district: 'civic', x: 1960, y: 1140 },
   { id: 'gr_14', char: '心', meaning: '心情、想法與感受', district: 'civic', x: 2638, y: 1320 },
   { id: 'gr_15', char: '手', meaning: '手的動作與拿取', district: 'ocean', x: 2860, y: 1200 },
-  // 青衣島 (5!)
-  { id: 'gr_16', char: '魚', meaning: '魚類與海產鮮味', district: 'ocean', x: 3300, y: 255 },
-  { id: 'gr_17', char: '目', meaning: '眼睛與仔細觀看', district: 'ocean', x: 3595, y: 580 },
-  { id: 'gr_18', char: '口', meaning: '嘴巴、叫聲與入口', district: 'ocean', x: 3300, y: 740 },
-  { id: 'gr_19', char: '門', meaning: '大門、開關與通道', district: 'ocean', x: 3595, y: 1220 },
-  { id: 'gr_20', char: '雨', meaning: '雨水與天氣變化', district: 'ocean', x: 3458, y: 1720 },
+  // 放大版青衣島 & 大澳離島漁村 (5!)
+  { id: 'gr_16', char: '魚', meaning: '魚類與海產鮮味', district: 'ocean', x: 3540, y: 2890 },
+  { id: 'gr_17', char: '目', meaning: '眼睛與仔細觀看', district: 'ocean', x: 4040, y: 600 },
+  { id: 'gr_18', char: '口', meaning: '嘴巴、叫聲與入口', district: 'ocean', x: 4540, y: 940 },
+  { id: 'gr_19', char: '門', meaning: '大門、開關與通道', district: 'ocean', x: 4920, y: 1620 },
+  { id: 'gr_20', char: '雨', meaning: '雨水與天氣變化', district: 'ocean', x: 4520, y: 2540 },
 ];
 
 export const RADICAL_MILESTONES: {

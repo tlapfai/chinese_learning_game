@@ -43,7 +43,7 @@ export interface TypoTemplate {
 
 export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['low', 'mid'], item: '熱騰騰的包子', targetBuildingId: 'library', districtName: '校園與住宅區', targetName: '市中心圖書館', timeSec: 95 },
-  { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '油蔴地天主教小學（海泓道）', timeSec: 95 },
+  { grade: ['low', 'mid'], item: '新鮮紅蘋果', targetBuildingId: 'school', districtName: '校園與住宅區', targetName: '油蔴地天主教小學', timeSec: 95 },
   { grade: ['low', 'mid'], item: '聖安娜牛角包', targetBuildingId: 'zoo', districtName: '自然公園與動物園', targetName: '快樂動物園', timeSec: 105 },
   { grade: ['low', 'mid', 'high'], item: '燈塔補給電池箱', targetBuildingId: 'lighthouse', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣海角燈塔', timeSec: 125, seaRoute: true },
   { grade: ['low', 'mid', 'high'], item: '青衣島珍貴文物箱', targetBuildingId: 'culture_museum', districtName: '青衣島（可開船或搭飛機前往！）', targetName: '青衣中華文化館', timeSec: 125, seaRoute: true },

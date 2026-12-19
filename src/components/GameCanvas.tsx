@@ -9,6 +9,7 @@ import {
   detectNearbyPrompt,
   isOnAsphaltRoad,
   moveBoatWithSlide,
+  movePersonWithCollision,
   moveWithWallSlide,
   resolveGlobalVehiclePairs,
   resolveVehicleCollisions,
@@ -568,14 +569,32 @@ export function GameCanvas({
             }
 
             if (activeVeh.speed > 5) {
+              const allowNarrowTrail =
+                activeVeh.typeId === 'bike' || activeVeh.typeId === 'motorcycle';
               const vx = Math.cos(activeVeh.angle) * activeVeh.speed * dt;
               const vy = Math.sin(activeVeh.angle) * activeVeh.speed * dt;
-              const res = moveWithWallSlide(activeVeh.x, activeVeh.y, vx, vy, 16, true);
+              const res = moveWithWallSlide(
+                activeVeh.x,
+                activeVeh.y,
+                vx,
+                vy,
+                16,
+                true,
+                allowNarrowTrail
+              );
               activeVeh.x = res.x;
               activeVeh.y = res.y;
               activeVeh.dirtyUntil = nowMs + 600;
 
-              if (res.hitWall) {
+              if (res.hitNarrowTrail) {
+                activeVeh.speed *= 0.25;
+                if (player.safetyTipCooldown <= 0) {
+                  player.safetyTipCooldown = 3.5;
+                  cbRef.current.onSafetyTip(
+                    '🚶🚲 太平山窄山徑汽車進不去喔！請下車步行或改騎大自行車／電單車！'
+                  );
+                }
+              } else if (res.hitWall) {
                 activeVeh.speed *= 0.38;
                 activeVeh.hp = Math.max(10, activeVeh.hp - 5);
                 if (player.safetyTipCooldown <= 0) {
@@ -646,13 +665,14 @@ export function GameCanvas({
               player.targetX = null;
               player.targetY = null;
               const len = Math.hypot(ix, iy);
-              const res = moveWithWallSlide(
+              const res = movePersonWithCollision(
                 player.x,
                 player.y,
                 (ix / len) * walkSpd * dt,
                 (iy / len) * walkSpd * dt,
                 13,
-                false
+                vehicles,
+                trafficRef.current
               );
               player.x = res.x;
               player.y = res.y;
@@ -667,13 +687,14 @@ export function GameCanvas({
                 player.targetY = null;
               } else {
                 const step = Math.min(dist, walkSpd * dt);
-                const res = moveWithWallSlide(
+                const res = movePersonWithCollision(
                   player.x,
                   player.y,
                   (dx / dist) * step,
                   (dy / dist) * step,
                   13,
-                  false
+                  vehicles,
+                  trafficRef.current
                 );
                 if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
                   player.x = res.x;
@@ -729,7 +750,7 @@ export function GameCanvas({
           const curVeh = player.drivingVehicleUid
             ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
             : null;
-          updatePedestrians(pedestriansRef.current, dt, player, curVeh);
+          updatePedestrians(pedestriansRef.current, dt, player, curVeh, vehicles, trafficRef.current);
 
           // Host-Authoritative Global Vehicle Separation & Robber Simulation!
           // (Guest receives exact robber & prison countdown snapshots from Host!)

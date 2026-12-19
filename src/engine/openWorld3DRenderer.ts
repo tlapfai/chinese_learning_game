@@ -1,23 +1,29 @@
 import * as THREE from 'three';
 import {
+  BRIDGES,
   CITY_ATMS,
   CITY_BUILDINGS,
   CITY_HOUSES,
   CITY_NPCS,
-  COASTLINE_X,
+  CURVED_ROADS,
   DISTRICT_LIST,
+  getTerrainElevation,
   H_ROADS,
   MAIN_ROAD_W,
+  MAINLAND_COAST_SAMPLES,
+  NARROW_TRAIL_GATES,
   OCEAN_ISLANDS,
   PARK_LAKE,
   PARKING_LOTS,
   PHONE_BOOTHS,
   PRISON_CELL,
+  RESERVOIR_LAKE,
   ROAD_LABELS,
   ROUNDABOUT,
   SEA_START_X,
   SUB_ROAD_W,
   TRANSIT_STOPS,
+  VICTORIA_HARBOUR,
   V_ROADS,
   WOODEN_PIERS,
   WORLD_H,
@@ -128,6 +134,7 @@ interface GarageSignHandle {
 }
 
 function getBuildingHeight(b: CityBuilding): number {
+  if (b.height) return b.height;
   if (b.kind === 'lighthouse') return 92;
   if (b.kind === 'airport') return 42;
   if (b.kind === 'school') return 48;
@@ -137,10 +144,18 @@ function getBuildingHeight(b: CityBuilding): number {
   if (b.kind === 'fire') return 44;
   if (b.kind === 'library') return 46;
   if (b.kind === 'museum') return 44;
+  if (b.kind === 'mall') return 58;
+  if (b.kind === 'mtr') return 36;
+  if (b.kind === 'tunnel') return 30;
+  if (b.kind === 'prison_entry') return 30;
+  if (b.kind === 'stadium') return 28;
+  if (b.kind === 'lookout') return 44;
+  if (b.kind === 'campsite') return 18;
+  if (b.kind === 'convenience') return 34;
   if (b.kind === 'house') {
     if (b.houseId === 'house_villa') return 44;
-    if (b.houseId === 'house_market') return 60;
-    if (b.houseId === 'house_park') return 42;
+    if (b.houseId === 'house_market') return 66;
+    if (b.houseId === 'house_park') return 60;
     return 48;
   }
   if (b.kind === 'park' || b.kind === 'botanical' || b.kind === 'zoo') return 14;
@@ -464,15 +479,17 @@ export class OpenWorld3DRenderer {
     shallow.position.set(SEA_START_X + 90, -1.4, WORLD_H / 2);
     this.scene.add(shallow);
 
-    // Animated wave strips
+    // Subtle wave strips across eastern sea & Victoria Harbour
     const waveMat = new THREE.MeshBasicMaterial({
       color: '#e0f2fe',
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.4,
     });
-    for (let wy = 70; wy < WORLD_H; wy += 110) {
-      for (let wx = SEA_START_X + 45; wx < WORLD_W + 180; wx += 145) {
-        const wave = new THREE.Mesh(new THREE.BoxGeometry(52, 0.8, 4.5), waveMat);
+    for (let wy = 110; wy < WORLD_H; wy += 160) {
+      for (let wx = 3050; wx < WORLD_W + 180; wx += 220) {
+        if (wx > 3700 && wx < 5280 && wy > 170 && wy < 1880) continue;
+        if (wx > 4020 && wx < 5280 && wy > 2120 && wy < 3050) continue;
+        const wave = new THREE.Mesh(new THREE.BoxGeometry(58, 0.8, 4.5), waveMat);
         wave.position.set(wx, -0.6, wy);
         wave.userData.baseX = wx;
         wave.userData.phase = wy * 0.03 + wx * 0.01;
@@ -481,7 +498,7 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // Strait label
+    // Strait & Harbour labels
     const straitSign = createSignPlane(
       'sea_strait_label',
       {
@@ -492,22 +509,71 @@ export class OpenWorld3DRenderer {
         height: 96,
         fontSize: 54,
       },
-      190,
-      48,
+      210,
+      52,
       false
     );
     straitSign.rotation.x = -Math.PI / 2;
-    straitSign.position.set(3105, -0.2, 820);
+    straitSign.position.set(3350, -0.1, 740);
     this.scene.add(straitSign);
 
-    // Mainland 4 district ground planes
+    const harbourSign = createSignPlane(
+      'victoria_harbour_label',
+      {
+        text: '維多利亞港',
+        textColor: '#e0f2fe',
+        transparentBg: true,
+        width: 384,
+        height: 96,
+        fontSize: 48,
+      },
+      210,
+      52,
+      false
+    );
+    harbourSign.rotation.x = -Math.PI / 2;
+    harbourSign.position.set(2520, -0.1, 2070);
+    this.scene.add(harbourSign);
+
+    // Indented multi-bay Mainland shoreline shape (x from 0 to getMainlandCoastX(y))
+    const coastShape = new THREE.Shape();
+    coastShape.moveTo(0, 0);
+    for (const pt of MAINLAND_COAST_SAMPLES) {
+      coastShape.lineTo(pt.x, pt.y);
+    }
+    coastShape.lineTo(0, WORLD_H);
+    coastShape.closePath();
+
+    const mainlandGeo = new THREE.ExtrudeGeometry(coastShape, { depth: 2.2, bevelEnabled: false });
+    mainlandGeo.rotateX(Math.PI / 2);
+    const mainlandMesh = new THREE.Mesh(
+      mainlandGeo,
+      new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.9 })
+    );
+    mainlandMesh.position.y = 0.0;
+    mainlandMesh.receiveShadow = true;
+    this.scene.add(mainlandMesh);
+
+    // Cut out Victoria Harbour water channel clearly above mainland base
+    const vhWater = new THREE.Mesh(
+      new THREE.BoxGeometry(VICTORIA_HARBOUR.w + 260, 2.8, VICTORIA_HARBOUR.h),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.28, metalness: 0.22 })
+    );
+    vhWater.position.set(
+      VICTORIA_HARBOUR.x + (VICTORIA_HARBOUR.w + 260) / 2,
+      -0.4,
+      VICTORIA_HARBOUR.y + VICTORIA_HARBOUR.h / 2
+    );
+    this.scene.add(vhWater);
+
+    // District ground planes on Mainland (clipped cleanly within mainland bounds)
     for (const d of DISTRICT_LIST) {
       if (d.id === 'ocean') continue;
       const g = new THREE.Mesh(
-        new THREE.BoxGeometry(d.bounds.w, 2, d.bounds.h),
+        new THREE.BoxGeometry(d.bounds.w, 1.4, d.bounds.h),
         new THREE.MeshStandardMaterial({ color: d.groundColor, roughness: 0.9 })
       );
-      g.position.set(d.bounds.x + d.bounds.w / 2, -1, d.bounds.y + d.bounds.h / 2);
+      g.position.set(d.bounds.x + d.bounds.w / 2, -0.5, d.bounds.y + d.bounds.h / 2);
       g.receiveShadow = true;
       this.scene.add(g);
 
@@ -527,40 +593,24 @@ export class OpenWorld3DRenderer {
       );
       (dLabel.material as THREE.MeshBasicMaterial).opacity = 0.2;
       dLabel.rotation.x = -Math.PI / 2;
-      dLabel.position.set(d.bounds.x + d.bounds.w / 2, 0.2, d.bounds.y + d.bounds.h / 2);
+      dLabel.position.set(d.bounds.x + d.bounds.w / 2, 0.35, d.bounds.y + d.bounds.h / 2);
       this.scene.add(dLabel);
     }
 
-    // Beach promenade + seawall
-    const prom = new THREE.Mesh(
-      new THREE.BoxGeometry(SEA_START_X - COASTLINE_X, 2.2, WORLD_H),
-      new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.88 })
+    // Breakwater deck & lookout on Kai Tak peninsula!
+    const kaiTakTip = new THREE.Mesh(
+      new THREE.BoxGeometry(460, 3.0, 260),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 })
     );
-    prom.position.set(COASTLINE_X + (SEA_START_X - COASTLINE_X) / 2, -0.9, WORLD_H / 2);
-    prom.receiveShadow = true;
-    this.scene.add(prom);
+    kaiTakTip.position.set(2980, 0.5, 1775);
+    kaiTakTip.receiveShadow = true;
+    this.scene.add(kaiTakTip);
 
-    const seawall = new THREE.Mesh(
-      new THREE.BoxGeometry(26, 4.5, WORLD_H),
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.8 })
-    );
-    seawall.position.set(COASTLINE_X + 13, 0.8, WORLD_H / 2);
-    seawall.receiveShadow = true;
-    this.scene.add(seawall);
-
-    const sandEdge = new THREE.Mesh(
-      new THREE.BoxGeometry(28, 2.4, WORLD_H),
-      new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.92 })
-    );
-    sandEdge.position.set(SEA_START_X - 14, -0.8, WORLD_H / 2);
-    sandEdge.receiveShadow = true;
-    this.scene.add(sandEdge);
-
-    // Offshore Island: 青衣島 (elevated lush 3D island!)
+    // Enlarged Offshore Islands: 青衣島 (~25% of mainland!), 赤臘角航空島 & 大澳離島漁村
     for (const isl of OCEAN_ISLANDS) {
       const foam = new THREE.Mesh(
-        new THREE.BoxGeometry(isl.w + 34, 1, isl.h + 34),
-        new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.5 })
+        new THREE.BoxGeometry(isl.w + 38, 1, isl.h + 38),
+        new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.45 })
       );
       foam.position.set(isl.x + isl.w / 2, -1.0, isl.y + isl.h / 2);
       this.scene.add(foam);
@@ -574,44 +624,140 @@ export class OpenWorld3DRenderer {
       sand.castShadow = true;
       this.scene.add(sand);
 
+      const grassColor =
+        isl.id === 'chek_lap_kok' ? '#e2e8f0' : isl.id === 'tai_o' ? '#d9f99d' : '#bbf7d0';
       const grass = new THREE.Mesh(
-        new THREE.BoxGeometry(isl.w - 36, 2.2, isl.h - 36),
-        new THREE.MeshStandardMaterial({ color: '#86efac', roughness: 0.88 })
+        new THREE.BoxGeometry(isl.w - 40, 2.2, isl.h - 40),
+        new THREE.MeshStandardMaterial({ color: grassColor, roughness: 0.88 })
       );
       grass.position.set(isl.x + isl.w / 2, 2.2, isl.y + isl.h / 2);
       grass.receiveShadow = true;
       this.scene.add(grass);
 
-      // Runway / spine road on 青衣島
-      const islandRoad = new THREE.Mesh(
-        new THREE.BoxGeometry(72, 1.2, isl.h - 160),
-        new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 })
-      );
-      islandRoad.position.set(isl.x + 196, 3.2, isl.y + isl.h / 2);
-      islandRoad.receiveShadow = true;
-      this.scene.add(islandRoad);
+      // Wide airport runway on 赤臘角航空島
+      if (isl.id === 'chek_lap_kok') {
+        const runway = new THREE.Mesh(
+          new THREE.BoxGeometry(isl.w - 220, 1.4, 98),
+          new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 })
+        );
+        runway.position.set(isl.x + isl.w / 2, 3.2, isl.y + 420);
+        this.scene.add(runway);
+      }
 
       const islSign = createSignPlane(
         `island_title_${isl.id}`,
         {
           text: `🏝️ ${isl.name}`,
-          subText: '海角燈塔 · 赤臘角機場 · 中華文化館',
+          subText:
+            isl.id === 'tsing_yi'
+              ? '青怡花園 · 青衣城 · 運動場 · 燈塔 · 文化館'
+              : isl.id === 'chek_lap_kok'
+                ? '赤臘角機場 · 青衣貨櫃碼頭'
+                : '大澳海鮮檔 · 離島碼頭',
           bgColor: 'rgba(6, 95, 70, 0.88)',
           borderColor: '#fde047',
           textColor: '#ffffff',
           subTextColor: '#fef08a',
           width: 512,
           height: 128,
-          fontSize: 46,
-          subFontSize: 22,
+          fontSize: 44,
+          subFontSize: 20,
         },
-        240,
-        60,
+        260,
+        64,
         false
       );
       islSign.rotation.x = -Math.PI / 2;
       islSign.position.set(isl.x + isl.w / 2, 4.2, isl.y + 92);
       this.scene.add(islSign);
+    }
+
+    // ===== ELEVATED 3D CROSS-HARBOUR BRIDGES (Boats sail freely UNDERNEATH!) =====
+    const bridgeDeckMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.8 });
+    const bridgeRailMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.45, metalness: 0.35 });
+    const towerMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35, metalness: 0.3 });
+    const cableMat = new THREE.MeshBasicMaterial({ color: '#cbd5e1' });
+    const bDashMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
+
+    for (const br of BRIDGES) {
+      const segs = 12;
+      for (let i = 0; i < segs; i++) {
+        const t0 = i / segs;
+        const t1 = (i + 1) / segs;
+        const tm = (t0 + t1) / 2;
+        const y0 = Math.sin(t0 * Math.PI) * br.deckHeight;
+        const y1 = Math.sin(t1 * Math.PI) * br.deckHeight;
+        const ym = (y0 + y1) / 2;
+
+        if (br.axis === 'h') {
+          const segLen = br.w / segs + 4;
+          const sx = br.x + tm * br.w;
+          const sz = br.y + br.h / 2;
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(segLen, 4, br.h), bridgeDeckMat);
+          deck.position.set(sx, ym + 1.5, sz);
+          deck.rotation.z = Math.atan2(y1 - y0, br.w / segs);
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          this.scene.add(deck);
+
+          const railN = new THREE.Mesh(new THREE.BoxGeometry(segLen, 7, 4), bridgeRailMat);
+          railN.position.set(sx, ym + 6.5, br.y + 3);
+          const railS = railN.clone();
+          railS.position.z = br.y + br.h - 3;
+          this.scene.add(railN, railS);
+
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(segLen * 0.55, 0.5, 3.2), bDashMat);
+          dash.position.set(sx, ym + 3.8, sz);
+          this.scene.add(dash);
+        } else {
+          const segLen = br.h / segs + 4;
+          const sx = br.x + br.w / 2;
+          const sz = br.y + tm * br.h;
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(br.w, 4, segLen), bridgeDeckMat);
+          deck.position.set(sx, ym + 1.5, sz);
+          deck.rotation.x = -Math.atan2(y1 - y0, br.h / segs);
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          this.scene.add(deck);
+
+          const railW = new THREE.Mesh(new THREE.BoxGeometry(4, 7, segLen), bridgeRailMat);
+          railW.position.set(br.x + 3, ym + 6.5, sz);
+          const railE = railW.clone();
+          railE.position.x = br.x + br.w - 3;
+          this.scene.add(railW, railE);
+        }
+      }
+
+      // Twin suspension towers & overhead sign
+      const cx = br.x + br.w / 2;
+      const cz = br.y + br.h / 2;
+      for (const frac of [0.28, 0.72]) {
+        const tx = br.axis === 'h' ? br.x + br.w * frac : cx;
+        const tz = br.axis === 'v' ? br.y + br.h * frac : cz;
+        const p1 = new THREE.Mesh(new THREE.BoxGeometry(14, 128, 14), towerMat);
+        p1.position.set(tx, 60, br.axis === 'h' ? br.y + 4 : tz - br.w / 2 + 4);
+        const p2 = p1.clone();
+        p2.position.z = br.axis === 'h' ? br.y + br.h - 4 : tz + br.w / 2 - 4;
+        const cross = new THREE.Mesh(
+          new THREE.BoxGeometry(br.axis === 'h' ? 10 : br.w + 8, 12, br.axis === 'h' ? br.h + 8 : 10),
+          towerMat
+        );
+        cross.position.set(tx, 108, tz);
+        this.scene.add(p1, p2, cross);
+      }
+
+      if (br.axis === 'h') {
+        const cable = new THREE.Mesh(new THREE.BoxGeometry(br.w * 0.44, 2.5, 2.5), cableMat);
+        cable.position.set(cx, 106, br.y + 4);
+        const cable2 = cable.clone();
+        cable2.position.z = br.y + br.h - 4;
+        this.scene.add(cable, cable2);
+      }
+
+      const brSign = new DynamicLabelSprite(384, 72, false);
+      brSign.update(`🌉 ${br.name}`, '#0c4a6e', '#fde047', '#fef08a', 132, 24);
+      brSign.sprite.position.set(cx, 132, cz);
+      this.scene.add(brSign.sprite);
     }
 
     // 3 Well-spaced 3D Wooden Piers on pilings
@@ -727,16 +873,77 @@ export class OpenWorld3DRenderer {
 
     for (const rx of V_ROADS) {
       const rw = rx === 100 || rx === 1400 || rx === 2700 ? MAIN_ROAD_W : SUB_ROAD_W;
-      const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.8, WORLD_H - 108), asphaltMat);
-      road.position.set(rx, 0.2, 54 + (WORLD_H - 108) / 2);
+      const roadLen = 1900;
+      const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.8, roadLen), asphaltMat);
+      road.position.set(rx, 0.2, 54 + roadLen / 2);
       road.receiveShadow = true;
       this.scene.add(road);
 
-      for (let dz = 120; dz < WORLD_H - 120; dz += 48) {
+      for (let dz = 120; dz < 1900; dz += 48) {
         const dash = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.3, 24), dashMat);
         dash.position.set(rx, 0.72, dz);
         this.scene.add(dash);
       }
+    }
+
+    // ===== 8 SMOOTH CURVED 3D ROADS, TRAMWAY & NARROW MOUNTAIN TRAIL =====
+    const railMat = new THREE.MeshBasicMaterial({ color: '#cbd5e1' });
+    const trailMat = new THREE.MeshStandardMaterial({ color: '#a16207', roughness: 0.92 });
+    const bollardMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.5 });
+
+    for (const cr of CURVED_ROADS) {
+      const pts = cr.sampledPoints;
+      const baseY = cr.id.startsWith('road_tsingyi') ? 3.55 : 0.35;
+      const segMat = cr.isNarrowTrail
+        ? trailMat
+        : cr.color
+          ? new THREE.MeshStandardMaterial({ color: cr.color, roughness: 0.92 })
+          : asphaltMat;
+
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) continue;
+        const ang = Math.atan2(dy, dx);
+        const mx = (a.x + b.x) / 2;
+        const mz = (a.y + b.y) / 2;
+
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 8, 0.9, cr.width), segMat);
+        seg.position.set(mx, baseY, mz);
+        seg.rotation.y = -ang;
+        seg.receiveShadow = true;
+        this.scene.add(seg);
+
+        if (cr.isTramway) {
+          // Dual steel Ding-Ding tram rails!
+          for (const offset of [-11, 11]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(len + 4, 0.4, 2.2), railMat);
+            rail.position.set(mx - Math.sin(ang) * offset, baseY + 0.6, mz + Math.cos(ang) * offset);
+            rail.rotation.y = -ang;
+            this.scene.add(rail);
+          }
+        } else if (!cr.isNarrowTrail && i % 2 === 0) {
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(Math.min(24, len * 0.62), 0.3, 3.0), dashMat);
+          dash.position.set(mx, baseY + 0.58, mz);
+          dash.rotation.y = -ang;
+          this.scene.add(dash);
+        }
+      }
+    }
+
+    // Narrow trail anti-car bollards & warning signs
+    for (const gate of NARROW_TRAIL_GATES) {
+      const b1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 16, 8), bollardMat);
+      b1.position.set(gate.x - 16, 8, gate.y);
+      const b2 = b1.clone();
+      b2.position.x = gate.x + 16;
+      const gSign = new DynamicLabelSprite(320, 64, false);
+      gSign.update('🚶🚲 窄徑禁私家車', '#78350f', '#fde047', '#fef08a', 68, 15);
+      gSign.sprite.position.set(gate.x, 30, gate.y);
+      this.scene.add(b1, b2, gSign.sprite);
     }
 
     // Crosswalks & 3D Traffic Lights
@@ -902,15 +1109,56 @@ export class OpenWorld3DRenderer {
     lakeSign.position.set(PARK_LAKE.x + PARK_LAKE.w / 2, 3.6, PARK_LAKE.y + 52);
     this.scene.add(lakeSign);
 
+    // Country Park Shing Mun Reservoir (城門水塘)
+    const resMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(RESERVOIR_LAKE.w, 1.8, RESERVOIR_LAKE.h),
+      new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.2, metalness: 0.25 })
+    );
+    resMesh.position.set(
+      RESERVOIR_LAKE.x + RESERVOIR_LAKE.w / 2,
+      1.1,
+      RESERVOIR_LAKE.y + RESERVOIR_LAKE.h / 2
+    );
+    this.scene.add(resMesh);
+    const resSign = createSignPlane(
+      'reservoir_label',
+      {
+        text: '城門水塘',
+        textColor: '#ffffff',
+        transparentBg: true,
+        width: 320,
+        height: 84,
+        fontSize: 48,
+      },
+      140,
+      36,
+      false
+    );
+    resSign.rotation.x = -Math.PI / 2;
+    resSign.position.set(
+      RESERVOIR_LAKE.x + RESERVOIR_LAKE.w / 2,
+      2.6,
+      RESERVOIR_LAKE.y + RESERVOIR_LAKE.h / 2
+    );
+    this.scene.add(resSign);
+
     const treeSpots: [number, number][] = [
       [255, 845],
       [520, 1580],
       [625, 1650],
       [1220, 1660],
-      [3295, 560],
-      [3590, 740],
-      [3295, 1340],
-      [3590, 1380],
+      [340, 2180],
+      [780, 2190],
+      [1040, 2820],
+      [620, 2990],
+      [1950, 2740],
+      [2720, 2680],
+      [3860, 480],
+      [3860, 1280],
+      [4680, 480],
+      [5090, 980],
+      [5040, 1580],
+      [4280, 1560],
     ];
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.9 });
     const leafMat1 = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.8 });
@@ -1570,9 +1818,27 @@ export class OpenWorld3DRenderer {
       18
     );
 
-    // 5. Update buildings (dynamic typo signs, mission rings, fire flames, occlusion fade)
+    // 5. Update buildings (viewport-culled dynamic typo signs, mission rings, fire flames, occlusion fade)
+    const bCullX = 1650 * this.zoomMult;
+    const bCullZ = 1280 * this.zoomMult;
     for (const bh of this.buildingHandles) {
       const b = bh.def;
+      const nearCam =
+        Math.abs(b.x + b.w / 2 - this.camFocusX) <= bCullX + b.w &&
+        Math.abs(b.y + b.h / 2 - this.camFocusZ) <= bCullZ + b.h;
+      const isMissionPin =
+        (mission?.type === 'delivery' && mission.targetBuildingId === b.id) ||
+        (mission?.type === 'taxi_clue' && mission.targetBuildingId === b.id);
+      if (!nearCam && !isMissionPin) {
+        bh.signSprite.setVisible(false);
+        bh.subSprite.setVisible(false);
+        bh.doorSprite.setVisible(false);
+        bh.saleBadge.setVisible(false);
+        bh.rentBadge.setVisible(false);
+        continue;
+      }
+      bh.signSprite.setVisible(true);
+      bh.doorSprite.setVisible(true);
       const typoTarget =
         mission?.type === 'typo_patrol'
           ? mission.typoTargets?.find((tt) => tt.buildingId === b.id && !tt.fixed)
@@ -1811,7 +2077,13 @@ export class OpenWorld3DRenderer {
       this.raceInviteGroup.visible = false;
     }
 
-    // 12. Ambient traffic cars
+    // Viewport culling bounds around active camera focus
+    const cullX = 1480 * this.zoomMult;
+    const cullZ = 1150 * this.zoomMult;
+    const inView = (wx: number, wy: number) =>
+      Math.abs(wx - this.camFocusX) <= cullX && Math.abs(wy - this.camFocusZ) <= cullZ;
+
+    // 12. Ambient traffic cars (supports straight roads, curved roads & HK Ding-Ding Tram!)
     const liveTrafficIds = new Set<string>();
     for (const tc of traffic) {
       liveTrafficIds.add(tc.id);
@@ -1819,8 +2091,8 @@ export class OpenWorld3DRenderer {
       if (!th) {
         th = createVehicle3D(
           tc.kind,
-          tc.kind === 'bus' ? 54 : 42,
-          tc.kind === 'bus' ? 24 : 22,
+          tc.kind === 'bus' || tc.kind === 'tram' ? 54 : 42,
+          tc.kind === 'bus' || tc.kind === 'tram' ? 24 : 22,
           tc.color,
           '#f8fafc',
           '#fde047'
@@ -1828,11 +2100,23 @@ export class OpenWorld3DRenderer {
         this.scene.add(th.group);
         this.trafficHandles.set(tc.id, th);
       }
-      const tx = tc.axis === 'h' ? tc.pos : tc.laneCoord;
-      const tz = tc.axis === 'h' ? tc.laneCoord : tc.pos;
+      const tx = tc.x !== undefined ? tc.x : tc.axis === 'h' ? tc.pos : tc.laneCoord;
+      const tz = tc.y !== undefined ? tc.y : tc.axis === 'h' ? tc.laneCoord : tc.pos;
+      const visible = inView(tx, tz);
+      th.group.visible = visible;
+      if (!visible) continue;
       const ang =
-        tc.axis === 'h' ? (tc.dir > 0 ? 0 : Math.PI) : tc.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      th.group.position.set(tx, 0.8, tz);
+        tc.angle !== undefined
+          ? tc.angle
+          : tc.axis === 'h'
+            ? tc.dir > 0
+              ? 0
+              : Math.PI
+            : tc.dir > 0
+              ? Math.PI / 2
+              : -Math.PI / 2;
+      const elev = getTerrainElevation(tx, tz);
+      th.group.position.set(tx, 0.8 + elev, tz);
       th.group.rotation.y = -ang;
     }
     for (const [id, th] of this.trafficHandles) {
@@ -1847,14 +2131,14 @@ export class OpenWorld3DRenderer {
     if (extras.inspector.active) {
       const ins = extras.inspector;
       this.inspectorHandle.group.visible = true;
-      this.inspectorHandle.group.position.set(ins.x, 0.8, ins.y);
+      this.inspectorHandle.group.position.set(ins.x, 0.8 + getTerrainElevation(ins.x, ins.y), ins.y);
       this.inspectorHandle.group.rotation.y = -ins.angle;
       this.inspectorHandle.setSiren(nowMs);
     } else {
       this.inspectorHandle.group.visible = false;
     }
 
-    // 14. Parked & Player/Partner Vehicles + Ocean Boats
+    // 14. Parked & Player/Partner Vehicles + Ocean Boats (with viewport culling & bridge elevation!)
     const liveVehIds = new Set<string>();
     for (const v of vehicles) {
       liveVehIds.add(v.uid);
@@ -1873,17 +2157,23 @@ export class OpenWorld3DRenderer {
         this.scene.add(vh.group);
         this.vehicleHandles.set(v.uid, vh);
       }
+      const isLocalDriving = v.uid === player.drivingVehicleUid;
+      const isPartnerDriving = remote.connected && v.uid === remote.drivingVehicleUid;
+      const showVeh = isLocalDriving || isPartnerDriving || inView(v.x, v.y);
+      vh.group.visible = showVeh;
+      if (!showVeh) continue;
+
       if (customColor) vh.setBodyColor(customColor);
       else vh.setBodyColor(spec.bodyColor);
 
-      const baseY = v.category === 'boat' ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1 : 0.8 + v.jumpZ * 0.9;
+      const elev = v.category === 'boat' ? 0 : getTerrainElevation(v.x, v.y);
+      const baseY =
+        v.category === 'boat' ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1 : 0.8 + elev + v.jumpZ * 0.9;
       vh.group.position.set(v.x, baseY, v.y);
       vh.group.rotation.y = -v.angle;
       vh.setSiren(nowMs);
       vh.setWake(v.speed, nowMs);
 
-      const isLocalDriving = v.uid === player.drivingVehicleUid;
-      const isPartnerDriving = remote.connected && v.uid === remote.drivingVehicleUid;
       const isCoRiding = Boolean(
         (isLocalDriving && remote.connected && remote.passengerVehicleUid === v.uid) ||
           (isPartnerDriving && player.passengerVehicleUid === v.uid)
@@ -1923,7 +2213,8 @@ export class OpenWorld3DRenderer {
       this.autoRideBus.group.visible = isBus;
       this.autoRideTaxi.group.visible = !isBus;
       const activeAuto = isBus ? this.autoRideBus : this.autoRideTaxi;
-      activeAuto.group.position.set(autoRide.x, 0.8, autoRide.y);
+      const autoElev = getTerrainElevation(autoRide.x, autoRide.y);
+      activeAuto.group.position.set(autoRide.x, 0.8 + autoElev, autoRide.y);
       activeAuto.group.rotation.y = -autoRide.angle;
       this.autoRideBadge.setVisible(true);
       this.autoRideBadge.update(
@@ -1934,14 +2225,14 @@ export class OpenWorld3DRenderer {
         88,
         18
       );
-      this.autoRideBadge.sprite.position.set(autoRide.x, 46, autoRide.y);
+      this.autoRideBadge.sprite.position.set(autoRide.x, 46 + autoElev, autoRide.y);
     } else {
       this.autoRideBus.group.visible = false;
       this.autoRideTaxi.group.visible = false;
       this.autoRideBadge.setVisible(false);
     }
 
-    // 16. Pedestrians
+    // 16. Pedestrians (viewport culled)
     while (this.pedHandles.length < pedestrians.length) {
       const p = pedestrians[this.pedHandles.length];
       const ph = createPedestrian3D(p.shirtColor, p.hairColor);
@@ -1951,12 +2242,12 @@ export class OpenWorld3DRenderer {
     for (let i = 0; i < this.pedHandles.length; i++) {
       const ph = this.pedHandles[i];
       const p = pedestrians[i];
-      if (!p) {
+      if (!p || !inView(p.x, p.y)) {
         ph.group.visible = false;
         continue;
       }
       ph.group.visible = true;
-      ph.group.position.set(p.x, 2.4, p.y);
+      ph.group.position.set(p.x, 2.4 + getTerrainElevation(p.x, p.y), p.y);
       ph.bodyGroup.position.y = Math.abs(Math.sin(p.walkPhase)) * 1.8;
       if (p.bubbleText) {
         ph.bubbleSprite.setVisible(true);
@@ -1975,7 +2266,10 @@ export class OpenWorld3DRenderer {
         this.robberHandles.set(r.id, rh);
       }
       const isJailed = r.jailedSec > 0;
-      rh.group.position.set(r.x, isJailed ? 4.4 : 2.4, r.y);
+      const showR = isJailed || inView(r.x, r.y);
+      rh.group.visible = showR;
+      if (!showR) continue;
+      rh.group.position.set(r.x, isJailed ? 4.4 : 2.4 + getTerrainElevation(r.x, r.y), r.y);
       rh.animateWalk(r.walkPhase, isJailed);
 
       if (isJailed) {
@@ -1989,31 +2283,48 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // 18. Remote Co-op Partner Avatar, Shield & Quick Chat Bubble
+    // 18. Remote Co-op Partner Avatar (NOW ALSO MOUNTED ON BICYCLE & MOTORCYCLE!)
     if (remote.connected) {
       this.syncRemoteAvatar(remote);
+      const rVeh = remote.drivingVehicleUid
+        ? vehicles.find((v) => v.uid === remote.drivingVehicleUid) ?? null
+        : null;
+      const remoteRidingOpen = Boolean(rVeh && (rVeh.typeId === 'bike' || rVeh.typeId === 'motorcycle'));
       const showOnFoot = !remote.drivingVehicleUid && !remote.passengerVehicleUid;
+      const showRemoteChar = showOnFoot || remoteRidingOpen;
+      const rElev = getTerrainElevation(remote.x, remote.y);
+
       if (this.remoteCharHandle) {
-        this.remoteCharHandle.group.visible = showOnFoot;
-        if (showOnFoot) {
-          this.remoteCharHandle.group.position.set(remote.x, 2.4, remote.y);
+        this.remoteCharHandle.group.visible = showRemoteChar;
+        if (remoteRidingOpen && rVeh) {
+          this.remoteCharHandle.group.position.set(
+            rVeh.x,
+            0.8 + getTerrainElevation(rVeh.x, rVeh.y) + rVeh.jumpZ * 0.9 + 11,
+            rVeh.y
+          );
+          this.remoteCharHandle.group.rotation.y = Math.PI / 2 - rVeh.angle;
+          this.remoteCharHandle.setRidingPose(rVeh.typeId === 'bike', rVeh.speed, nowMs);
+        } else if (showOnFoot) {
+          this.remoteCharHandle.group.rotation.y = 0;
+          this.remoteCharHandle.resetPose();
+          this.remoteCharHandle.group.position.set(remote.x, 2.4 + rElev, remote.y);
           this.remoteCharHandle.animateWalk(remote.walkPhase, remote.facing);
         }
       }
       this.remoteNameSprite.setVisible(showOnFoot);
       if (showOnFoot) {
         this.remoteNameSprite.update(`🤝 ${remote.name}`, '#0369a1', '#7dd3fc', '#ffffff', 64, 15);
-        this.remoteNameSprite.sprite.position.set(remote.x, 48, remote.y);
+        this.remoteNameSprite.sprite.position.set(remote.x, 48 + rElev, remote.y);
       }
       this.remoteShield.group.visible = remote.shieldActive;
       if (remote.shieldActive) {
-        this.remoteShield.group.position.set(remote.x, 2.4, remote.y);
+        this.remoteShield.group.position.set(remote.x, 2.4 + rElev, remote.y);
         this.remoteShield.ring.rotation.z = t * 1.8;
       }
       if (remote.bubbleText && nowMs < remote.bubbleExpiresAt) {
         this.remoteBubble.setVisible(true);
         this.remoteBubble.update(remote.bubbleText, '#ffffff', '#0284c7', '#0f172a', 108, 22);
-        this.remoteBubble.sprite.position.set(remote.x, 66, remote.y);
+        this.remoteBubble.sprite.position.set(remote.x, (remoteRidingOpen ? 76 : 66) + rElev, remote.y);
       } else {
         this.remoteBubble.setVisible(false);
       }
@@ -2024,37 +2335,55 @@ export class OpenWorld3DRenderer {
       this.remoteBubble.setVisible(false);
     }
 
-    // 19. Local Player Character, Shield, Hunger & Quick Chat Bubble
+    // 19. Local Player Character (NOW CLEARLY MOUNTED ON BICYCLE & MOTORCYCLE!)
     this.syncLocalAvatar(state);
+    const localVeh = player.drivingVehicleUid
+      ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
+      : null;
+    const localRidingOpen = Boolean(
+      localVeh && (localVeh.typeId === 'bike' || localVeh.typeId === 'motorcycle')
+    );
     const localOnFoot =
       !player.drivingVehicleUid &&
       !player.passengerVehicleUid &&
       !autoRide.active &&
       !extras.flightAnim.active;
+    const localVisible = (localOnFoot || localRidingOpen) && !extras.flightAnim.active;
+    const lElev = getTerrainElevation(player.x, player.y);
 
-    const blinkHide = localOnFoot && player.robberImmunitySec > 0 && Math.floor(t * 12) % 2 === 0;
-    this.localCharHandle.group.visible = localOnFoot && !blinkHide;
-    if (localOnFoot) {
-      this.localCharHandle.group.position.set(player.x, 2.4, player.y);
+    const blinkHide = localVisible && player.robberImmunitySec > 0 && Math.floor(t * 12) % 2 === 0;
+    this.localCharHandle.group.visible = localVisible && !blinkHide;
+    if (localRidingOpen && localVeh) {
+      this.localCharHandle.group.position.set(
+        localVeh.x,
+        0.8 + getTerrainElevation(localVeh.x, localVeh.y) + localVeh.jumpZ * 0.9 + 11,
+        localVeh.y
+      );
+      this.localCharHandle.group.rotation.y = Math.PI / 2 - localVeh.angle;
+      this.localCharHandle.setRidingPose(localVeh.typeId === 'bike', localVeh.speed, nowMs);
+    } else if (localOnFoot) {
+      this.localCharHandle.group.rotation.y = 0;
+      this.localCharHandle.resetPose();
+      this.localCharHandle.group.position.set(player.x, 2.4 + lElev, player.y);
       this.localCharHandle.animateWalk(player.walkPhase, player.facing);
     }
 
     this.localShield.group.visible = player.shieldActive && !extras.flightAnim.active;
     if (player.shieldActive) {
-      this.localShield.group.position.set(player.x, 2.4, player.y);
+      this.localShield.group.position.set(player.x, 2.4 + lElev, player.y);
       this.localShield.ring.rotation.z = t * 1.8;
     }
 
     const showHungry = localOnFoot && state.stamina < 25 && !player.shieldActive;
     this.hungryBubble.setVisible(showHungry);
     if (showHungry) {
-      this.hungryBubble.sprite.position.set(player.x, 58 + Math.sin(t * 5) * 3, player.y);
+      this.hungryBubble.sprite.position.set(player.x, 58 + lElev + Math.sin(t * 5) * 3, player.y);
     }
 
     if (player.bubbleText && nowMs < player.bubbleExpiresAt) {
       this.localBubble.setVisible(true);
       this.localBubble.update(player.bubbleText, '#ffffff', '#f59e0b', '#0f172a', 108, 22);
-      this.localBubble.sprite.position.set(player.x, 68, player.y);
+      this.localBubble.sprite.position.set(player.x, (localRidingOpen ? 76 : 68) + lElev, player.y);
     } else {
       this.localBubble.setVisible(false);
     }

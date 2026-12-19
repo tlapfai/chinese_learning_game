@@ -207,6 +207,70 @@ export function createVehicle3D(
     const saddle = makeShadowMesh(new THREE.BoxGeometry(12, 3.8, 9), makeStdMat('#78350f', 0.8, 0.05));
     saddle.position.set(-8.5, 20.5, 0);
     group.add(saddle);
+  } else if (kind === 'motorcycle') {
+    // ===== SPORTY 3D MOTORCYCLE (44 × 22) =====
+    const padMat = new THREE.MeshBasicMaterial({
+      color: '#fb7185',
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(w, 0.8, h), padMat);
+    pad.position.y = 0.8;
+    group.add(pad);
+
+    const rimMat = makeStdMat('#e2e8f0', 0.3, 0.75);
+    const makeMotoWheel = (wx: number) => {
+      const wg = new THREE.Group();
+      const tire = makeShadowMesh(new THREE.TorusGeometry(8.2, 3.1, 10, 20), tireMat);
+      const rim = makeShadowMesh(new THREE.TorusGeometry(5.6, 1.3, 8, 16), rimMat, false, false);
+      wg.add(tire, rim);
+      wg.position.set(wx, 9.6, 0);
+      return wg;
+    };
+    group.add(makeMotoWheel(-w / 2 + 9.5));
+    group.add(makeMotoWheel(w / 2 - 9.5));
+
+    // Chunky sporty chassis + tank + tail
+    const engine = makeShadowMesh(new THREE.BoxGeometry(20, 9.5, 11), darkMat);
+    engine.position.set(-1, 11, 0);
+    const tank = makeShadowMesh(new THREE.BoxGeometry(18, 7.5, 12.5), bodyMat);
+    tank.position.set(4, 17, 0);
+    tank.rotation.z = -0.15;
+    const seat = makeShadowMesh(new THREE.BoxGeometry(16, 4.2, 10.5), makeStdMat('#0f172a', 0.8));
+    seat.position.set(-10, 17.8, 0);
+    const fairing = makeShadowMesh(new THREE.BoxGeometry(10, 10.5, 12), bodyMat);
+    fairing.position.set(w / 2 - 11, 19.5, 0);
+    fairing.rotation.z = -0.3;
+    const visor = makeShadowMesh(new THREE.BoxGeometry(6, 5.5, 9), glassMat, false, false);
+    visor.position.set(w / 2 - 8, 24.5, 0);
+    visor.rotation.z = -0.45;
+    const exhaust = makeShadowMesh(new THREE.CylinderGeometry(1.6, 1.9, 18, 8), rimMat);
+    exhaust.rotation.z = Math.PI / 2 - 0.14;
+    exhaust.position.set(-12, 10, 7.2);
+    const handleBar = makeShadowMesh(new THREE.CylinderGeometry(1.6, 1.6, h + 1, 10), darkMat);
+    handleBar.rotation.x = Math.PI / 2;
+    handleBar.position.set(w / 2 - 13, 23, 0);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.6, 6), headlightMat);
+    hl.position.set(w / 2 - 6, 19.5, 0);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.8, 6.5), taillightMat);
+    tl.position.set(-w / 2 + 3, 18, 0);
+    group.add(engine, tank, seat, fairing, visor, exhaust, handleBar, hl, tl);
+  } else if (kind === 'tram') {
+    // ===== CLASSIC HK DOUBLE-DECKER DING-DING TRAM =====
+    const lower = makeShadowMesh(new THREE.BoxGeometry(w, 13, h - 1), bodyMat);
+    lower.position.set(0, 8, 0);
+    const upper = makeShadowMesh(new THREE.BoxGeometry(w * 0.96, 12.5, h - 1.5), makeStdMat('#15803d', 0.5));
+    upper.position.set(0, 20.5, 0);
+    const winBand1 = makeShadowMesh(new THREE.BoxGeometry(w * 0.88, 5.5, h - 0.8), glassMat, false, false);
+    winBand1.position.set(0, 9.5, 0);
+    const winBand2 = makeShadowMesh(new THREE.BoxGeometry(w * 0.88, 5.5, h - 1.1), glassMat, false, false);
+    winBand2.position.set(0, 20.8, 0);
+    const roof = makeShadowMesh(new THREE.BoxGeometry(w * 0.98, 2.4, h - 1), makeStdMat('#fef3c7', 0.5));
+    roof.position.set(0, 27.6, 0);
+    const pole = makeShadowMesh(new THREE.CylinderGeometry(0.9, 1.2, 10, 8), darkMat, false, false);
+    pole.position.set(0, 33, 0);
+    group.add(lower, upper, winBand1, winBand2, roof, pole);
   } else {
     // ===== LAND MOTOR VEHICLES =====
     const chassisH =
@@ -449,6 +513,8 @@ export interface Character3DHandle {
   group: THREE.Group;
   bodyGroup: THREE.Group;
   animateWalk: (phase: number, facing: number) => void;
+  setRidingPose: (isPedaling: boolean, speed: number, nowMs: number) => void;
+  resetPose: () => void;
   dispose: () => void;
 }
 
@@ -612,6 +678,7 @@ export function createCharacter3D(
     group,
     bodyGroup,
     animateWalk(phase: number, facing: number) {
+      bodyGroup.rotation.x = 0;
       const swing = Math.sin(phase) * 0.55;
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
@@ -619,6 +686,30 @@ export function createCharacter3D(
       rightArm.rotation.x = swing * 0.7;
       bodyGroup.position.y = Math.abs(Math.sin(phase)) * 2.2;
       bodyGroup.rotation.y = facing >= 0 ? 0.32 : -0.32;
+    },
+    setRidingPose(isPedaling: boolean, speed: number, nowMs: number) {
+      // Lean forward holding handlebars, legs bent/pedaling when moving!
+      bodyGroup.rotation.y = 0;
+      bodyGroup.rotation.x = 0.24;
+      bodyGroup.position.y = speed > 15 ? Math.sin(nowMs / 95) * 0.9 : 0;
+      leftArm.rotation.x = -0.95;
+      rightArm.rotation.x = -0.95;
+      if (isPedaling && speed > 12) {
+        const p = (nowMs / 130) * (0.6 + Math.min(1.6, speed / 220));
+        leftLeg.rotation.x = -0.65 + Math.sin(p) * 0.45;
+        rightLeg.rotation.x = -0.65 - Math.sin(p) * 0.45;
+      } else {
+        leftLeg.rotation.x = -0.58;
+        rightLeg.rotation.x = -0.58;
+      }
+    },
+    resetPose() {
+      bodyGroup.rotation.x = 0;
+      bodyGroup.position.y = 0;
+      leftArm.rotation.x = 0;
+      rightArm.rotation.x = 0;
+      leftLeg.rotation.x = 0;
+      rightLeg.rotation.x = 0;
     },
     dispose() {},
   };

@@ -18,6 +18,21 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     desc: '車身放大與私家車同尺寸，清晰醒目又靈活好操控，亦可進噴漆廠改色！',
   },
   {
+    id: 'motorcycle',
+    category: 'land',
+    name: '型格電單車',
+    icon: '🏍️',
+    price: 0,
+    maxSpeed: 430,
+    turnRate: 9.0,
+    width: 44,
+    height: 22,
+    bodyColor: '#e11d48',
+    roofColor: '#1e293b',
+    accentColor: '#facc15',
+    desc: '靈活快速的型格電單車，與大尺寸自行車一樣可暢行太平山窄山徑！',
+  },
+  {
     id: 'sedan',
     category: 'land',
     name: '城市私家車',
@@ -209,7 +224,9 @@ export function getVehicleSpec(typeId: VehicleTypeId): VehicleCatalogItem {
 
 export function createInitialParkedVehicles(): WorldVehicle[] {
   const spawns: [string, VehicleTypeId, number, number, number, DistrictId][] = [
+    // Kowloon Core
     ['v_campus_bike', 'bike', 665, 912, 0, 'campus'],
+    ['v_campus_moto', 'motorcycle', 610, 495, 0, 'campus'],
     ['v_campus_sedan', 'sedan', 960, 880, 0, 'campus'],
     ['v_campus_bus', 'school_bus', 1245, 880, 0, 'campus'],
     ['v_campus_taxi', 'taxi_cab', 850, 498, 0, 'campus'],
@@ -222,10 +239,22 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_civic_ambulance', 'ambulance', 1860, 1795, 0, 'civic'],
     ['v_civic_firetruck', 'fire_truck', 2500, 1795, Math.PI, 'civic'],
     ['v_civic_sedan', 'sedan', 2520, 1365, Math.PI, 'civic'],
-    // Moored boats at well-spaced piers!
-    ['v_pier_north_boat', 'speedboat', 3088, 548, 0, 'ocean'],
-    ['v_pier_south_boat', 'tour_boat', 3088, 1548, 0, 'ocean'],
-    ['v_pier_tsingyi_boat', 'fishing_boat', 3120, 980, Math.PI, 'ocean'],
+    // Enlarged 青衣島 (Bridge approach, 青怡花園, 青衣城, 東岸)
+    ['v_tsingyi_bike', 'bike', 3970, 610, 0, 'ocean'],
+    ['v_tsingyi_moto', 'motorcycle', 4180, 915, 0, 'ocean'],
+    ['v_tsingyi_sedan', 'sedan', 4680, 1555, Math.PI, 'ocean'],
+    ['v_tsingyi_van', 'delivery_van', 4940, 1380, Math.PI / 2, 'ocean'],
+    // 港島摩天區 & 郊野公園
+    ['v_hk_taxi', 'taxi_cab', 1820, 2410, 0, 'hk_island'],
+    ['v_hk_bike', 'bike', 1780, 2575, 0.3, 'hk_island'],
+    ['v_hk_moto', 'motorcycle', 1945, 2590, 0, 'hk_island'],
+    ['v_cp_sedan', 'sedan', 960, 2600, Math.PI, 'country_park'],
+    // Moored boats at well-spaced piers (Mainland, Harbour, 青衣西 & 大澳漁村!)
+    ['v_pier_north_boat', 'speedboat', 3168, 508, 0, 'ocean'],
+    ['v_pier_south_boat', 'tour_boat', 3005, 1438, 0, 'ocean'],
+    ['v_pier_harbour_boat', 'speedboat', 2188, 2070, 0, 'ocean'],
+    ['v_pier_tsingyi_boat', 'fishing_boat', 3505, 1338, Math.PI, 'ocean'],
+    ['v_pier_taio_boat', 'fishing_boat', 3105, 2768, Math.PI, 'ocean'],
   ];
 
   return spawns.map(([uid, typeId, x, y, angle, district]) => {

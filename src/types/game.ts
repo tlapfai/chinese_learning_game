@@ -2,7 +2,14 @@ export type WorldId = 'p1' | 'p2' | 'p3';
 
 export type GradeLevel = 'low' | 'mid' | 'high';
 
-export type DistrictId = 'campus' | 'market' | 'park' | 'civic' | 'ocean';
+export type DistrictId =
+  | 'campus'
+  | 'market'
+  | 'park'
+  | 'civic'
+  | 'ocean'
+  | 'hk_island'
+  | 'country_park';
 
 export type CareerId =
   | 'detective'
@@ -23,9 +30,11 @@ export type FactionId = 'book_club' | 'food_guild' | 'ocean_guard';
 export type RadioChannelId = 'news' | 'riddle' | 'deals';
 export type StationeryItemId = 'magnifier' | 'hourglass' | 'skip_pass';
 export type HornSoundId = 'classic' | 'melody' | 'bell';
+export type InteriorSceneId = 'mtr' | 'tunnel' | 'mall' | 'prison';
 
 export type VehicleTypeId =
   | 'bike'
+  | 'motorcycle'
   | 'sedan'
   | 'delivery_van'
   | 'ice_cream'
@@ -196,6 +205,38 @@ export interface FoodItem {
   desc: string;
 }
 
+export interface CurvedRoadDef {
+  id: string;
+  name: string;
+  width: number;
+  controlPoints: { x: number; y: number }[];
+  sampledPoints: { x: number; y: number }[];
+  closed?: boolean;
+  isNarrowTrail?: boolean;
+  isTramway?: boolean;
+  color?: string;
+}
+
+export interface BridgeDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  axis: 'h' | 'v';
+  deckHeight: number;
+}
+
+export interface NarrowTrailGate {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+}
+
 export type LandmarkKind =
   | 'school'
   | 'library'
@@ -223,7 +264,15 @@ export type LandmarkKind =
   | 'bus_terminal'
   | 'garage'
   | 'museum'
-  | 'lighthouse';
+  | 'lighthouse'
+  | 'mtr'
+  | 'tunnel'
+  | 'mall'
+  | 'prison_entry'
+  | 'stadium'
+  | 'convenience'
+  | 'lookout'
+  | 'campsite';
 
 export interface CityBuilding {
   id: string;
@@ -246,6 +295,9 @@ export interface CityBuilding {
   houseId?: string;
   acquirablePrice?: number;
   factionId?: FactionId;
+  interiorType?: InteriorSceneId;
+  interiorLabel?: string;
+  height?: number;
 }
 
 export interface TransitStopDef {
@@ -341,7 +393,13 @@ export interface TrafficCarEntity {
   dir: 1 | -1;
   speed: number;
   color: string;
-  kind: 'sedan' | 'taxi' | 'bus';
+  kind: 'sedan' | 'taxi' | 'bus' | 'tram';
+  path?: { x: number; y: number }[];
+  segIdx?: number;
+  segT?: number;
+  x?: number;
+  y?: number;
+  angle?: number;
 }
 
 export interface ScatteredPart {
@@ -705,6 +763,7 @@ export type ActiveModal =
   | { type: 'sidejob_ambulance'; patientName: string; symptom: string; correctClinic: '牙醫診所' | '眼科診所' | '內科診所'; streak: number }
   | { type: 'sidejob_icecream'; streak: number }
   | { type: 'house'; houseId: string }
+  | { type: 'interior'; scene: InteriorSceneId; entryBuildingId: string }
   | { type: 'clothing_shop' }
   | { type: 'bank'; sourceName: string }
   | { type: 'garage' }

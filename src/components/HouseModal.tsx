@@ -1,9 +1,13 @@
+import { useEffect, useMemo, useState } from 'react';
 import { DISTRICTS } from '../data/cityMap';
+import { getReadingCardsForGrade } from '../data/readingCards';
 import { FACTION_INFO, GOLDEN_RADICALS, RADICAL_MILESTONES } from '../data/sandboxData';
 import { getVehicleSpec, VEHICLE_CATALOG } from '../data/vehicles';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import type { FactionId, GameState, HouseDef, RemotePlayerState, VehicleTypeId } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
+
+const REST_DURATION_SEC = 20;
 
 interface HouseModalProps {
   house: HouseDef;
@@ -36,6 +40,30 @@ export function HouseModal({
   );
   const radCount = state.collectedRadicalIds.length;
 
+  const cards = useMemo(() => getReadingCardsForGrade(state.gradeLevel), [state.gradeLevel]);
+  const [restingLeft, setRestingLeft] = useState<number | null>(null);
+  const [cardIdx, setCardIdx] = useState(0);
+
+  useEffect(() => {
+    if (restingLeft === null) return;
+    if (restingLeft <= 0) {
+      onRestAtHome();
+      playSFX('magic', state.soundOn);
+      speakCantonese('閱讀休息完畢，體力已補滿百分之百！', state.soundOn);
+      onToast('🛏️ 20 秒閱讀充電完成！體力已補滿 100%！');
+      setRestingLeft(null);
+      onClose();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setRestingLeft((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+      if (restingLeft > 1 && (REST_DURATION_SEC - restingLeft + 1) % 7 === 0) {
+        setCardIdx((i) => (i + 1) % cards.length);
+      }
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [restingLeft, cards.length, onClose, onRestAtHome, onToast, state.soundOn]);
+
   const handleBuy = () => {
     const res = onBuyHouse(house.id, house.price);
     if (res === 'insufficient') {
@@ -43,17 +71,22 @@ export function HouseModal({
       onToast(`🪙 身上現金不足購買「${house.name}」（還差 ${house.price - state.coins} 金幣，可先去香港銀行或 ATM 提款！）`);
     } else if (res === 'bought') {
       playSFX('win', state.soundOn);
-      speakCantonese(`恭喜你買咗${house.name}！以後可以隨時免費返屋企休息補滿體力！`, state.soundOn);
+      speakCantonese(`恭喜你買咗${house.name}！以後可以隨時免費返屋企閱讀休息補滿體力！`, state.soundOn);
       onToast(`🎉 恭喜買下「${house.name}」！小地圖已標示成你的金色房屋！`);
     }
   };
 
-  const handleRest = () => {
-    onRestAtHome();
-    playSFX('magic', state.soundOn);
-    speakCantonese('喺自己屋企瞓咗個好覺，體力即時回復百分之百！', state.soundOn);
-    onToast('🛏️ 免費休息完畢，體力已補滿 100%！');
+  const handleStartRest = () => {
+    setCardIdx(Math.floor(Math.random() * cards.length));
+    setRestingLeft(REST_DURATION_SEC);
+    playSFX('coin', state.soundOn);
   };
+
+  const activeCard = cards[cardIdx % cards.length];
+  const progressPct =
+    restingLeft === null
+      ? 0
+      : Math.round(((REST_DURATION_SEC - restingLeft) / REST_DURATION_SEC) * 100);
 
   return (
     <ModalFrame>
@@ -64,6 +97,66 @@ export function HouseModal({
       />
 
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-amber-50/40 space-y-4">
+        {/* ===== 20-SECOND READING REST MODE ===== */}
+        {restingLeft !== null && activeCard && (
+          <div
+            id="house-reading-rest-panel"
+            className="bg-white border-4 border-emerald-400 rounded-3xl p-5 shadow-xl space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm sm:text-base font-black text-emerald-900">
+                🛏️ 閱讀休息充電中… 剩餘 <span id="rest-countdown" className="text-xl text-rose-600">{restingLeft}</span> 秒
+              </div>
+              <span className="rounded-full bg-sky-100 border border-sky-300 px-3 py-1 text-[11px] font-black text-sky-900">
+                🛡️ 安全保護狀態（不會被偷錢或中斷）
+              </span>
+            </div>
+
+            <div className="w-full h-4 bg-slate-200 rounded-full overflow-hidden border border-slate-300">
+              <div
+                id="rest-progress-bar"
+                className="h-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-700"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 text-center space-y-3">
+              <div className="inline-block rounded-full bg-amber-500 text-white px-3 py-0.5 text-xs font-black">
+                {activeCard.category} · {activeCard.title}
+              </div>
+              <div className="text-2xl sm:text-4xl font-black tracking-wide text-slate-900 leading-snug">
+                {activeCard.bigDisplay}
+              </div>
+              <p className="text-sm sm:text-base font-bold text-slate-700 leading-relaxed">
+                {activeCard.explanation}
+              </p>
+              <div className="bg-white border border-amber-200 rounded-xl px-4 py-2 text-xs sm:text-sm font-black text-indigo-800">
+                {activeCard.example}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  speakCantonese(`${activeCard.title}。${activeCard.explanation} ${activeCard.example}`, state.soundOn)
+                }
+                className="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black px-4 py-2 rounded-xl text-xs sm:text-sm cursor-pointer"
+              >
+                🔊 朗讀學習卡
+              </button>
+              <button
+                id="rest-next-card-btn"
+                type="button"
+                onClick={() => setCardIdx((i) => (i + 1) % cards.length)}
+                className="btn-3d bg-amber-500 hover:bg-amber-400 text-white font-black px-5 py-2 rounded-xl text-xs sm:text-sm cursor-pointer"
+              >
+                📖 換下一張 ({(cardIdx % cards.length) + 1}/{cards.length})
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="bg-white border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -86,7 +179,7 @@ export function HouseModal({
         </div>
 
         {/* Partner House Visit Showcase */}
-        {!isOwned && partnerOwns && (
+        {!isOwned && partnerOwns && restingLeft === null && (
           <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -94,15 +187,15 @@ export function HouseModal({
                   🤝 歡迎作客！這是夥伴「{remotePlayer.name}」的「{house.name}」
                 </div>
                 <div className="text-xs font-bold text-sky-800">
-                  夥伴熱情招待你免費小憩補滿體力，還可以在這裡欣賞夥伴車庫裡珍藏的座駕！
+                  夥伴熱情招待你免費閱讀休息 20 秒補滿體力，還能欣賞車庫裡的愛車！
                 </div>
               </div>
               <button
                 type="button"
-                onClick={handleRest}
+                onClick={handleStartRest}
                 className="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black px-4 py-2 rounded-xl text-xs shrink-0 cursor-pointer"
               >
-                🛋️ 作客休息 100%
+                🛋️ 閱讀休息 20 秒
               </button>
             </div>
             {house.hasParking && (
@@ -147,23 +240,24 @@ export function HouseModal({
             </button>
           </div>
         ) : (
-          <>
-            <div className="bg-white border-2 border-emerald-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-black text-base text-emerald-900">🛏️ 溫馨臥室（免費休息）</div>
-                <div className="text-xs font-bold text-slate-500">
-                  目前體力：{Math.round(state.stamina)}%，回家小睡一下立即補滿 100%！
+          restingLeft === null && (
+            <>
+              <div className="bg-white border-2 border-emerald-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-black text-base text-emerald-900">🛏️ 溫馨臥室（20 秒閱讀充電）</div>
+                  <div className="text-xs font-bold text-slate-500">
+                    目前體力：{Math.round(state.stamina)}%，邊看 20 秒繁體中文學習卡邊補滿 100% 體力！
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  data-testid="house-rest-btn"
+                  onClick={handleStartRest}
+                  className="btn-3d bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-2.5 rounded-2xl text-sm cursor-pointer"
+                >
+                  📖 開始 20 秒閱讀休息
+                </button>
               </div>
-              <button
-                type="button"
-                data-testid="house-rest-btn"
-                onClick={handleRest}
-                className="btn-3d bg-emerald-600 hover:bg-emerald-500 text-white font-black px-5 py-2.5 rounded-2xl text-sm cursor-pointer"
-              >
-                免費補滿體力 ✨
-              </button>
-            </div>
 
             <div className="bg-white border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -287,7 +381,8 @@ export function HouseModal({
                 </div>
               </div>
             )}
-          </>
+            </>
+          )
         )}
       </div>
     </ModalFrame>

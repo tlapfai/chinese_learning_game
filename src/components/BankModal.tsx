@@ -118,7 +118,7 @@ export function BankModal({
         </div>
 
         <div className="bg-white border-2 border-orange-200 rounded-2xl p-3.5 space-y-2.5">
-          <div className="text-xs font-black text-orange-900">💵 辦理提款（買劏房／柏景灣／青怡花園或制服時提款）</div>
+          <div className="text-xs font-black text-orange-900">💵 辦理提款（買深水埗劏房／青怡花園／柏景灣或制服時提款）</div>
           <div className="grid grid-cols-4 gap-2">
             {[10, 20, 50].map((v) => (
               <button
