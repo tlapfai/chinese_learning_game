@@ -52,6 +52,14 @@ import {
 } from './engine/openWorld3DRenderer';
 import { buildFlagQuiz, buildReviewQuiz, buildStandardQuiz } from './engine/quizEngine';
 import { useGameStore } from './store/useGameStore';
+import { getCareerById } from './data/careers';
+import {
+  DISCOVERY_ZONES,
+  PASSPORT_STAMPS,
+  RAIN_WORD_POOL,
+  TOURIST_CLUES,
+} from './data/stageBData';
+import { createSpecialNpcs, getDirectionHint } from './engine/stageBEngine';
 import type {
   ActiveMission,
   ActiveModal,
@@ -68,14 +76,19 @@ import type {
   MissionType,
   MultiplayerMode,
   NearbyPrompt,
+  ParkingTicketAlert,
   PlayerRole,
   PlayerState,
   RemotePlayerState,
+  RivalTreasureEvent,
   RobberEntity,
   SavedHouseVehicle,
+  SpecialNpcEntity,
   StreetRaceState,
   TransitStopDef,
   VehicleTypeId,
+  WeatherKind,
+  WorldEnvState,
   WorldVehicle,
 } from './types/game';
 import { AirportModal } from './components/AirportModal';
@@ -84,7 +97,9 @@ import { AutoShopModal } from './components/AutoShopModal';
 import { BankModal } from './components/BankModal';
 import { CareerModal } from './components/CareerModal';
 import { CityRadioBar } from './components/CityRadioBar';
+import { CivicProjectsModal } from './components/CivicProjectsModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
+import { GachaModal } from './components/GachaModal';
 import { GameCanvas } from './components/GameCanvas';
 import { GraffitiCleanModal } from './components/GraffitiCleanModal';
 import { HouseModal } from './components/HouseModal';
@@ -93,12 +108,15 @@ import { InspectorQuizModal } from './components/InspectorQuizModal';
 import { InteriorLayerModal } from './components/InteriorLayerModal';
 import { MissionCompleteModal } from './components/MissionCompleteModal';
 import { ParentSettingsModal } from './components/ParentSettingsModal';
+import { PassportModal } from './components/PassportModal';
+import { PetShopModal } from './components/PetShopModal';
 import { PokedexModal } from './components/PokedexModal';
 import { QuizModal } from './components/QuizModal';
 import { RadicalAssembleModal } from './components/RadicalAssembleModal';
 import { RestaurantModal } from './components/RestaurantModal';
 import { ShopManageModal } from './components/ShopManageModal';
 import { SideJobModal } from './components/SideJobModal';
+import { SpecialNpcModal } from './components/SpecialNpcModal';
 import { StationeryModal } from './components/StationeryModal';
 import { TransitStopModal } from './components/TransitStopModal';
 import { TypoFixModal } from './components/TypoFixModal';
@@ -175,6 +193,21 @@ export default function App() {
     unlockVehicle,
     recordMastery,
     completeReward,
+    fundCivicProject,
+    mergeCivicProjects,
+    buyHouseUpgrade,
+    buyPet,
+    equipPet,
+    feedPet,
+    buyPetCollar,
+    pullGacha,
+    redeemGachaShard,
+    setActiveTrail,
+    discoverZone,
+    addPassportStamp,
+    setFestivalMode,
+    updateRiddleBestStreak,
+    checkCollectorTitle,
     toggleSound,
     toggleDpad,
     toggleUnlockAllCareers,
@@ -260,6 +293,41 @@ export default function App() {
   );
   const robbersRef = useRef<RobberEntity[]>(createRobbers());
   const inspectorRef = useRef<InspectorEntity>(createInspector());
+  const specialNpcsRef = useRef<SpecialNpcEntity[]>(createSpecialNpcs());
+  const worldEnvRef = useRef<WorldEnvState>({
+    dayTime: 0.42,
+    weather: 'clear',
+    festival: state.festivalMode,
+    rainCards: [],
+    festivalItems: [],
+  });
+  const petPosRef = useRef({ x: 390, y: 440, angle: 0, sniffTimer: 4, barkTimer: 4 });
+  const policeHintRef = useRef<{ x: number; y: number; untilMs: number } | null>(null);
+  const rivalTreasureRef = useRef<RivalTreasureEvent>({
+    active: false,
+    x: 0,
+    y: 0,
+    rivalX: 0,
+    rivalY: 0,
+    label: '限時寶箱',
+  });
+  const parkingAlertRef = useRef<ParkingTicketAlert>({
+    active: false,
+    vehicleUid: '',
+    wardenX: 0,
+    wardenY: 0,
+    timeLeftSec: 0,
+    zoneName: '',
+  });
+  const sprintBoostRef = useRef(0);
+  const envTickCountRef = useRef(0);
+
+  const [skillCooldownSec, setSkillCooldownSec] = useState(0);
+  const [dayTimeUi, setDayTimeUi] = useState(0.42);
+  const [weatherUi, setWeatherUi] = useState<WeatherKind>('clear');
+  const [sprintBoostUi, setSprintBoostUi] = useState(0);
+  const [parkingAlertUi, setParkingAlertUi] = useState<ParkingTicketAlert | null>(null);
+
   const streetRaceRef = useRef<StreetRaceState>({ ...streetRaceUi });
   const lostItemRef = useRef<LostItemState>({ ...lostItemUi });
   const raceInvitePosRef = useRef<{ x: number; y: number } | null>({ x: 560, y: 500 });
@@ -302,6 +370,7 @@ export default function App() {
       modal.type === 'typo_fix' ||
       modal.type === 'graffiti_clean' ||
       modal.type === 'radical_assemble' ||
+      modal.type === 'special_npc' ||
       modal.type === 'sidejob_fire' ||
       modal.type === 'sidejob_ambulance' ||
       modal.type === 'sidejob_icecream';
@@ -481,6 +550,8 @@ export default function App() {
         rp.equipped = msg.equipped;
         rp.ownedHouses = msg.ownedHouses;
         rp.savedHouseVehicles = msg.savedHouseVehicles;
+        rp.activePetId = msg.activePetId ?? null;
+        rp.activeTrail = msg.activeTrail ?? 'none';
         return;
       }
 
@@ -740,9 +811,53 @@ export default function App() {
         playSFX('win', stateRef.current.soundOn);
         showToast(`💸 收到來自夥伴「${msg.fromName}」的銀行轉帳 +🪙 ${msg.amount}！`);
         speakCantonese(`收到夥伴轉帳${msg.amount}個金幣！`, stateRef.current.soundOn);
+        return;
+      }
+
+      if (msg.type === 'civic_sync') {
+        mergeCivicProjects(msg.projects);
+        return;
+      }
+
+      if (msg.type === 'env_sync' && role === 'guest') {
+        worldEnvRef.current.dayTime = msg.dayTime;
+        worldEnvRef.current.weather = msg.weather;
+        worldEnvRef.current.festival = msg.festival;
+        setDayTimeUi(msg.dayTime);
+        setWeatherUi(msg.weather);
+        if (msg.riddleBestStreak !== undefined) updateRiddleBestStreak(msg.riddleBestStreak);
+        return;
+      }
+
+      if (msg.type === 'skill_fx') {
+        if (msg.skill === 'doctor_heal') {
+          setStamina(Math.min(100, stateRef.current.stamina + (msg.value ?? 35)));
+          showToast(`💊 夥伴「${msg.fromName}」施放愛心急救，幫你回復 +${msg.value ?? 35}% 體力！`);
+          playSFX('magic', stateRef.current.soundOn);
+        } else if (msg.skill === 'chef_boost') {
+          sprintBoostRef.current = 10;
+          setSprintBoostUi(10);
+          showToast(`🥧 夥伴「${msg.fromName}」分享港式能量餐，獲得 10 秒衝刺加速！`);
+          playSFX('win', stateRef.current.soundOn);
+        } else if (msg.skill === 'detective_ping') {
+          showToast(`🔍 夥伴偵探「${msg.fromName}」傳來可疑腳印情報！`);
+          playSFX('coin', stateRef.current.soundOn);
+        }
+        return;
+      }
+
+      if (msg.type === 'special_npc_sync' && role === 'guest') {
+        for (const sn of msg.npcs) {
+          const target = specialNpcsRef.current.find((x) => x.id === sn.id);
+          if (target) {
+            target.x = sn.x;
+            target.y = sn.y;
+            target.active = sn.active;
+          }
+        }
       }
     },
-    [addCoins, applyLocalRobbery, showToast, stateRef]
+    [addCoins, applyLocalRobbery, mergeCivicProjects, setStamina, showToast, stateRef, updateRiddleBestStreak]
   );
 
   const handleNetMessageRef = useRef(handleNetMessage);
@@ -761,6 +876,8 @@ export default function App() {
       equipped: st.equipped,
       ownedHouses: st.ownedHouses,
       savedHouseVehicles: st.savedHouseVehicles,
+      activePetId: st.activePetId,
+      activeTrail: st.activeTrail,
     });
   }, [stateRef]);
 
@@ -788,6 +905,10 @@ export default function App() {
               type: 'world_full',
               robbers: serializeRobbersCompact(robbersRef.current),
               vehicles: serializeAllVehiclesFull(vehiclesRef.current),
+            });
+            peerClientRef.current?.sendReliable({
+              type: 'civic_sync',
+              projects: stateRef.current.civicProjects,
             });
           }
         },
@@ -1005,10 +1126,170 @@ export default function App() {
     };
   }, [showWelcome, setRingingPhone, stateRef, showToast, tickShopDividends, rotateFlashSale]);
 
+  // Sync Festival mode changes to worldEnvRef and spawn themed collectibles
+  useEffect(() => {
+    const mode = state.festivalMode;
+    worldEnvRef.current.festival = mode;
+    if (mode === 'cny') {
+      worldEnvRef.current.festivalItems = [
+        { id: 'cny_1', label: '新春利是燈謎', icon: '🧧', x: 640, y: 480, collected: false },
+        { id: 'cny_2', label: '旺角利是燈謎', icon: '🧧', x: 1680, y: 920, collected: false },
+        { id: 'cny_3', label: '青衣利是燈謎', icon: '🧧', x: 4320, y: 920, collected: false },
+      ];
+    } else if (mode === 'midautumn') {
+      worldEnvRef.current.festivalItems = [
+        { id: 'ma_1', label: '海濱拼字燈籠', icon: '🏮', x: 2560, y: 980, collected: false },
+        { id: 'ma_2', label: '公園賞月燈籠', icon: '🏮', x: 780, y: 1320, collected: false },
+        { id: 'ma_3', label: '青衣中秋燈籠', icon: '🏮', x: 4460, y: 1200, collected: false },
+      ];
+    } else if (mode === 'dragonboat') {
+      worldEnvRef.current.festivalItems = [
+        { id: 'db_1', label: '龍舟起點浮標', icon: '🐉', x: 3080, y: 1260, collected: false },
+        { id: 'db_2', label: '龍舟中段浮標', icon: '🐉', x: 3320, y: 1260, collected: false },
+        { id: 'db_3', label: '龍舟終點浮標', icon: '🏆', x: 3560, y: 1260, collected: false },
+      ];
+    } else {
+      worldEnvRef.current.festivalItems = [];
+    }
+  }, [state.festivalMode]);
+
+  // Stage B lightweight 1Hz tick: Day/Night cycle, T3 rain, cooldowns, fog unlock, parking fine, rival chest & 2P reliable sync
+  useEffect(() => {
+    const sbIv = window.setInterval(() => {
+      if (showWelcome) return;
+      envTickCountRef.current += 1;
+      const tick = envTickCountRef.current;
+
+      setSkillCooldownSec((c) => (c > 0 ? Math.max(0, c - 1) : 0));
+      if (sprintBoostRef.current > 0) {
+        sprintBoostRef.current = Math.max(0, sprintBoostRef.current - 1);
+        setSprintBoostUi(sprintBoostRef.current);
+      }
+
+      // Advance Day/Night smoothly (Host authoritative in 2P)
+      if (mpModeRef.current !== 'guest') {
+        const env = worldEnvRef.current;
+        env.dayTime = (env.dayTime + 1 / 240) % 1;
+        setDayTimeUi(env.dayTime);
+
+        // Periodic T3 Rain toggle every ~90s
+        if (tick % 90 === 0) {
+          const nextW: WeatherKind = env.weather === 'clear' && Math.random() < 0.45 ? 't3_rain' : 'clear';
+          env.weather = nextW;
+          setWeatherUi(nextW);
+          if (nextW === 't3_rain') {
+            env.rainCards = RAIN_WORD_POOL.slice(0, 4).map((rw, idx) => ({
+              id: `rain_${tick}_${idx}`,
+              label: `${rw.char}・${rw.word}`,
+              icon: '🌈',
+              char: rw.char,
+              word: rw.word,
+              x: 520 + idx * 540,
+              y: 520 + (idx % 2) * 520,
+              collected: false,
+            }));
+            showToast('🌧️ 三號風球／驟雨！海面起浪、路面微滑，街頭出現彩虹雨傘字卡且快遞 2×小費！');
+          } else {
+            env.rainCards = [];
+          }
+        }
+
+        // Rival Detective street treasure chest every ~75s
+        if (tick % 75 === 0 && !rivalTreasureRef.current.active) {
+          const spots = [
+            { x: 960, y: 780, label: '旺角街頭寶箱' },
+            { x: 1840, y: 1220, label: '市政廣場寶箱' },
+            { x: 4320, y: 1120, label: '青衣海濱寶箱' },
+          ];
+          const sp = spots[Math.floor(Math.random() * spots.length)];
+          rivalTreasureRef.current = {
+            active: true,
+            x: sp.x,
+            y: sp.y,
+            rivalX: sp.x + 260,
+            rivalY: sp.y + 80,
+            label: sp.label,
+          };
+          const rival = specialNpcsRef.current.find((n) => n.kind === 'rival_detective');
+          if (rival) {
+            rival.x = sp.x + 260;
+            rival.y = sp.y + 80;
+          }
+          showToast(`💎 限時懸賞！「${sp.label}」出現，小偵探對手阿朗正衝過去搶奪！`);
+        }
+
+        // Low-frequency reliable sync for 2P (NEVER touches 30Hz fast channel!)
+        if (partnerConnected && mpModeRef.current === 'host') {
+          if (tick % 4 === 0) {
+            peerClientRef.current?.sendReliable({
+              type: 'env_sync',
+              dayTime: env.dayTime,
+              weather: env.weather,
+              festival: env.festival,
+              riddleBestStreak: stateRef.current.riddleBestStreak,
+            });
+          }
+          if (tick % 2 === 0) {
+            peerClientRef.current?.sendReliable({
+              type: 'special_npc_sync',
+              npcs: specialNpcsRef.current.map((n) => ({
+                id: n.id,
+                x: Math.round(n.x),
+                y: Math.round(n.y),
+                active: n.active,
+              })),
+            });
+          }
+        }
+      }
+
+      // Check parking ticket timeout ("牛肉乾" fine)
+      if (parkingAlertRef.current.active && parkingAlertRef.current.timeLeftSec <= 0) {
+        const fine = Math.min(stateRef.current.coins, 25);
+        if (fine > 0) spendCoins(fine);
+        parkingAlertRef.current.active = false;
+        setParkingAlertUi({ ...parkingAlertRef.current });
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast(`📝 違例泊車逾時！收到交通督導員「牛肉乾」罰單 -🪙 ${fine}！`);
+      }
+
+      // Auto-discover fogged remote zones when player walks/drives/flies/sails in
+      const px = playerRef.current.x;
+      const py = playerRef.current.y;
+      for (const z of DISCOVERY_ZONES) {
+        if (
+          !stateRef.current.discoveredZones.includes(z.id) &&
+          px >= z.bounds.x &&
+          px <= z.bounds.x + z.bounds.w &&
+          py >= z.bounds.y &&
+          py <= z.bounds.y + z.bounds.h
+        ) {
+          if (discoverZone(z.id)) {
+            playSFX('win', stateRef.current.soundOn);
+            showToast(`☁️ 雲層迷霧散開！已探索解鎖新區域「${z.icon} ${z.name}」！`);
+          }
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(sbIv);
+  }, [showWelcome, partnerConnected, discoverZone, spendCoins, showToast, stateRef]);
+
   const closeModal = useCallback(() => {
     stopSpeech();
     setModal({ type: 'none' });
   }, []);
+
+  useEffect(() => {
+    if (modal.type === 'none') return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (modal.type === 'arrest_quiz' || modal.type === 'inspector_quiz') return;
+        closeModal();
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [modal.type, closeModal]);
 
   const reviewChars = useMemo(
     () =>
@@ -1092,13 +1373,15 @@ export default function App() {
     (bonusNote?: string) => {
       const m = missionRef.current;
       if (!m) return;
+      const wMult = m.type === 'delivery' && worldEnvRef.current.weather === 't3_rain' ? 2 : 1;
       const summary = completeReward(
         m.title,
         m.type,
         m.rewardCoins,
         m.rewardStars,
         m.id,
-        bonusNote
+        bonusNote,
+        wMult
       );
       setActiveMission(null);
       playSFX('win', stateRef.current.soundOn);
@@ -1110,6 +1393,137 @@ export default function App() {
     },
     [completeReward, setActiveMission, stateRef]
   );
+
+  const handleUseJobSkill = useCallback(() => {
+    if (skillCooldownSec > 0) return;
+    const career = getCareerById(stateRef.current.career);
+    const cd = career.skillCooldownSec ?? 18;
+    const p = playerRef.current;
+    const id = stateRef.current.career;
+
+    if (id === 'police') {
+      const target = robbersRef.current.find((r) => r.jailedSec <= 0);
+      if (!target) {
+        showToast('🚔 2 名條紋衣小偷目前都在監獄裡關押中，市區超安全！');
+        return;
+      }
+      const dir = getDirectionHint(p.x, p.y, target.x, target.y);
+      policeHintRef.current = {
+        x: p.x + (target.x - p.x) * 0.35,
+        y: p.y + (target.y - p.y) * 0.35,
+        untilMs: performance.now() + 6500,
+      };
+      showToast(`👣 巡邏提示：感覺「${dir}方」地面有剛留下的可疑腳印！（小地圖保持隱藏）`);
+      playSFX('magic', stateRef.current.soundOn);
+      setSkillCooldownSec(cd);
+    } else if (id === 'detective') {
+      const nearRad = GOLDEN_RADICALS.find((g) => !stateRef.current.collectedRadicalIds.includes(g.id));
+      const freeRobber = robbersRef.current.find((r) => r.jailedSec <= 0);
+      const tgt = nearRad ?? freeRobber;
+      if (tgt) {
+        policeHintRef.current = { x: tgt.x, y: tgt.y, untilMs: performance.now() + 8000 };
+        const dir = getDirectionHint(p.x, p.y, tgt.x, tgt.y);
+        showToast(`🔍 放大鏡視覺啟動！偵測到「${dir}方」有寶物微光與隱藏線索（8 秒）！`);
+        if (partnerConnected) {
+          peerClientRef.current?.send({
+            type: 'skill_fx',
+            skill: 'detective_ping',
+            fromName: mpModeRef.current === 'host' ? '房主偵探' : '夥伴偵探',
+          });
+        }
+      }
+      playSFX('magic', stateRef.current.soundOn);
+      setSkillCooldownSec(cd);
+    } else if (id === 'doctor') {
+      setStamina(Math.min(100, stateRef.current.stamina + 35));
+      if (partnerConnected) {
+        peerClientRef.current?.send({
+          type: 'skill_fx',
+          skill: 'doctor_heal',
+          fromName: mpModeRef.current === 'host' ? '房主醫生' : '夥伴醫生',
+          value: 35,
+        });
+      }
+      playSFX('win', stateRef.current.soundOn);
+      showToast('💊 愛心急救！自己（與雙人夥伴）立即免費回復 +35% 體力！');
+      setSkillCooldownSec(cd);
+    } else if (id === 'firefighter') {
+      const rw = specialNpcsRef.current.find(
+        (n) => n.kind === 'road_worker' && n.active && Math.hypot(n.x - p.x, n.y - p.y) < 320
+      );
+      if (rw) {
+        rw.clearedUntil = performance.now() + 90000;
+        rw.active = false;
+        addCoins(40);
+        showToast('💦 高壓水槍啟動！迅速清除前方冒煙路障並獲獎金 +40 🪙！');
+      } else {
+        addCoins(20);
+        showToast('💦 高壓水槍演習！清洗街面錯字污漬獲得 +20 🪙 獎勵！');
+      }
+      playSFX('win', stateRef.current.soundOn);
+      setSkillCooldownSec(cd);
+    } else if (id === 'postman') {
+      assignMission('delivery', '郵差順路急件', '📦', false, false);
+      showToast('📦 已啟動「順路急件」！完成快遞可享郵差 +30% 獎金加成！');
+      setSkillCooldownSec(cd);
+    } else if (id === 'chef') {
+      setModal({ type: 'special_npc', npcKind: 'chef_meal', npcId: 'chef_skill', npcName: '港式能量餐挑戰' });
+      setSkillCooldownSec(cd);
+    } else if (id === 'pilot') {
+      const spawnX = Math.min(5200, Math.max(120, p.x + 68));
+      const uid = 'v_pilot_plane_summon';
+      const existingIdx = vehiclesRef.current.findIndex((v) => v.uid === uid);
+      const plane: WorldVehicle = {
+        uid,
+        typeId: 'prop_plane',
+        category: 'land',
+        x: spawnX,
+        y: p.y,
+        angle: 0,
+        speed: 0,
+        fuel: 100,
+        hp: 100,
+        jumpZ: 0,
+        jumpVelZ: 0,
+        district: currentDistrict,
+        spawnX,
+        spawnY: p.y,
+        driverId: null,
+        passengerId: null,
+      };
+      if (existingIdx >= 0) vehiclesRef.current[existingIdx] = plane;
+      else vehiclesRef.current.push(plane);
+      playSFX('magic', stateRef.current.soundOn);
+      showToast('✈️ 起飛巡航！已召喚「小型螺旋槳飛機」在身邊，機師可免費登機體驗！');
+      setSkillCooldownSec(cd);
+    } else if (id === 'engineer') {
+      const activeVeh = p.drivingVehicleUid
+        ? vehiclesRef.current.find((v) => v.uid === p.drivingVehicleUid)
+        : null;
+      const rw = specialNpcsRef.current.find(
+        (n) => n.kind === 'road_worker' && n.active && Math.hypot(n.x - p.x, n.y - p.y) < 320
+      );
+      if (activeVeh) {
+        activeVeh.hp = 100;
+        activeVeh.fuel = 100;
+        setDrivingHp(100);
+        setDrivingFuel(100);
+        showToast('🔧 極速搶修！座駕耐久與油量瞬間免費補滿 100%！');
+      } else if (rw) {
+        rw.clearedUntil = performance.now() + 90000;
+        rw.active = false;
+        addCoins(45);
+        showToast('🔧 極速搶修！成功修復修路點打開捷徑，賺取維修費 +45 🪙！');
+      } else {
+        addCoins(25);
+        showToast('🔧 搶修街頭故障紅綠燈完成！獲得市府維修津貼 +25 🪙！');
+      }
+      playSFX('win', stateRef.current.soundOn);
+      setSkillCooldownSec(cd);
+    } else {
+      showToast('💼 切換至 8 大核心職業（按右上角「職業」）即可使用專屬主動技！');
+    }
+  }, [skillCooldownSec, stateRef, showToast, setStamina, partnerConnected, addCoins, assignMission, currentDistrict]);
 
   const assignNextSideJob = useCallback(
     (kind: 'fire' | 'ambulance' | 'icecream', streak: number) => {
@@ -1608,21 +2022,31 @@ export default function App() {
     [saveVehicleToHouse, stateRef]
   );
 
-  const openNormalShopContent = useCallback((buildingId: string) => {
-    const b = getBuildingById(buildingId);
-    if (!b) return;
-    if (b.menu && b.menu.length > 0) {
-      setModal({ type: 'restaurant', buildingId: b.id });
-    } else if (b.quizBankKey) {
-      setModal({
-        type: 'quiz',
-        title: `${b.name}・中文挑戰站`,
-        bg: 'bg-indigo-600',
-        questions: buildStandardQuiz(b.quizBankKey, 6),
-        mode: 'study',
-      });
-    }
-  }, []);
+  const openNormalShopContent = useCallback(
+    (buildingId: string) => {
+      const b = getBuildingById(buildingId);
+      if (!b) return;
+      if (b.menu && b.menu.length > 0) {
+        setModal({ type: 'restaurant', buildingId: b.id });
+      } else if (b.quizBankKey) {
+        const questions = buildStandardQuiz(b.quizBankKey, 6, stateRef.current.gradeLevel);
+        if (questions.length === 0) {
+          showToast(`📚 「${b.name}」的挑戰題正在準備中，先逛逛其他地標吧！`);
+          return;
+        }
+        setModal({
+          type: 'quiz',
+          title: `${b.name}・中文挑戰站`,
+          bg: 'bg-indigo-600',
+          questions,
+          mode: 'study',
+        });
+      } else {
+        showToast(`📍 你來到了「${b.name}」！附近還有許多好玩的任務與商店喔！`);
+      }
+    },
+    [showToast, stateRef]
+  );
 
   const handleOpenBuilding = useCallback(
     (buildingId: string) => {
@@ -1696,6 +2120,20 @@ export default function App() {
       }
       if (b.kind === 'stationery') {
         setModal({ type: 'stationery_shop' });
+        return;
+      }
+      // Auto-stamp Hong Kong Passport when visiting iconic landmarks!
+      const stampDef = PASSPORT_STAMPS.find((ps) => ps.buildingId === b.id);
+      if (stampDef && addPassportStamp(stampDef.id)) {
+        showToast(`🛂 護照蓋章！「${stampDef.icon} ${stampDef.name}」+20 🪙！`);
+      }
+
+      if (b.kind === 'civic_board') {
+        setModal({ type: 'civic_projects' });
+        return;
+      }
+      if (b.kind === 'pet_shop') {
+        setModal({ type: 'pet_shop' });
         return;
       }
       if (b.kind === 'airport') {
@@ -1962,7 +2400,8 @@ export default function App() {
       const veh = vehiclesRef.current.find((v) => v.uid === prompt.targetId);
       if (!veh) return;
       const spec = getVehicleSpec(veh.typeId);
-      if (!stateRef.current.unlockedVehicles.includes(veh.typeId) && spec.price > 0) {
+      const isPilotPlane = veh.typeId === 'prop_plane' && stateRef.current.career === 'pilot';
+      if (!isPilotPlane && !stateRef.current.unlockedVehicles.includes(veh.typeId) && spec.price > 0) {
         playSFX('bonk', stateRef.current.soundOn);
         showToast(`🔒 「${spec.name}」需要先在城市載具車庫解鎖（🪙 ${spec.price}）！`);
         setModal({ type: 'garage' });
@@ -2031,6 +2470,129 @@ export default function App() {
       setModal({ type: 'transit_stop', stopId: stop.id, mode: stop.mode });
       return;
     }
+    if (prompt.kind === 'rain_card') {
+      const card = worldEnvRef.current.rainCards.find((c) => c.id === prompt.targetId);
+      if (card && !card.collected) {
+        card.collected = true;
+        addCoins(28);
+        playSFX('win', stateRef.current.soundOn);
+        showToast(`🌈 撿到雨天限定字卡「${card.label}」，獲得 +28 🪙！`);
+      }
+      return;
+    }
+
+    if (prompt.kind === 'festival_item') {
+      const item = worldEnvRef.current.festivalItems.find((i) => i.id === prompt.targetId);
+      if (!item || item.collected) return;
+      if (stateRef.current.festivalMode === 'cny') {
+        item.collected = true;
+        setModal({ type: 'special_npc', npcKind: 'cny_riddle', npcId: item.id, npcName: '新春派利是燈謎' });
+      } else if (stateRef.current.festivalMode === 'midautumn') {
+        item.collected = true;
+        setModal({ type: 'special_npc', npcKind: 'midautumn_lantern', npcId: item.id, npcName: '中秋燈籠拼字' });
+      } else {
+        item.collected = true;
+        const left = worldEnvRef.current.festivalItems.filter((i) => !i.collected).length;
+        if (left === 0) {
+          addCoins(75);
+          playSFX('win', stateRef.current.soundOn);
+          showToast('🐉🏆 端午龍舟競速衝線成功！獲得冠軍獎金 +75 🪙！');
+        } else {
+          addCoins(20);
+          playSFX('coin', stateRef.current.soundOn);
+          showToast(`🐉 已通過「${item.label}」！還剩 ${left} 個浮標加油！`);
+        }
+      }
+      return;
+    }
+
+    if (prompt.kind === 'rival_chest') {
+      if (rivalTreasureRef.current.active) {
+        rivalTreasureRef.current.active = false;
+        addCoins(65);
+        playSFX('win', stateRef.current.soundOn);
+        showToast(`💎 搶在小偵探阿朗前面開啟「${rivalTreasureRef.current.label}」！獲得 +65 🪙！`);
+      }
+      return;
+    }
+
+    if (prompt.kind === 'roadwork') {
+      const rw = specialNpcsRef.current.find((n) => n.id === prompt.targetId);
+      if (!rw) return;
+      if (stateRef.current.career === 'engineer' || stateRef.current.career === 'firefighter') {
+        rw.clearedUntil = performance.now() + 90000;
+        rw.active = false;
+        addCoins(45);
+        playSFX('win', stateRef.current.soundOn);
+        showToast('🚧 成功搶修開通修路封路點！獲得市府獎金 +45 🪙！');
+      } else {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast('🚧 前方維修中！換上「工程師」或「消防員」制服即可快速開通賺 +45 🪙！');
+      }
+      return;
+    }
+
+    if (prompt.kind === 'special_npc') {
+      const npc = specialNpcsRef.current.find((n) => n.id === prompt.targetId);
+      if (!npc) return;
+      if (npc.kind === 'informant') {
+        const free = robbersRef.current.find((r) => r.jailedSec <= 0);
+        setStamina(Math.min(100, stateRef.current.stamina + 20));
+        if (free) {
+          const dir = getDirectionHint(playerRef.current.x, playerRef.current.y, free.x, free.y);
+          showToast(`${npc.icon} ${npc.name}請你喝熱奶茶（+20%體力）：「剛才見到條紋衫朝『${dir}方』走去了，快存錢！」`);
+        } else {
+          showToast(`${npc.icon} ${npc.name}：「太棒了！那兩個壞傢伙現在都在警察局監獄裡呢！」`);
+        }
+        npc.cooldownSec = 10;
+        playSFX('coin', stateRef.current.soundOn);
+      } else if (npc.kind === 'cleaner') {
+        addCoins(18);
+        npc.cooldownSec = 18;
+        playSFX('magic', stateRef.current.soundOn);
+        showToast('🧹 清潔阿姐掃出了一張隱藏字卡，送給你 +18 🪙 獎勵！');
+      } else if (npc.kind === 'street_vendor') {
+        if (!spendCoins(15)) {
+          playSFX('bonk', stateRef.current.soundOn);
+          showToast('🪙 醒神凍檸茶需要 🪙 15！');
+          return;
+        }
+        setStamina(Math.min(100, stateRef.current.stamina + 35));
+        sprintBoostRef.current = 10;
+        setSprintBoostUi(10);
+        playSFX('win', stateRef.current.soundOn);
+        showToast('🍋 買了一杯「醒神凍檸茶」！體力 +35% 並獲得 10 秒衝刺加速！');
+      } else if (npc.kind === 'lost_student') {
+        lostItemRef.current = {
+          active: true,
+          pickedUp: true,
+          itemName: npc.itemName ?? '學生手冊',
+          x: npc.x,
+          y: npc.y,
+          returnBuildingId: 'post_office',
+          timeLeftSec: 90,
+        };
+        setLostItemUi({ ...lostItemRef.current });
+        npc.cooldownSec = 25;
+        playSFX('magic', stateRef.current.soundOn);
+        showToast('🎒 幫迷糊學生找到「學生手冊」！快限時送到「郵局總站」領獎金！');
+      } else if (npc.kind === 'tourist') {
+        const clue = TOURIST_CLUES[Math.floor(Math.random() * TOURIST_CLUES.length)];
+        assignMission('taxi_clue', npc.name, npc.icon, false, false);
+        showToast(`📸 攝影師線索：${clue.clue}`);
+        npc.cooldownSec = 15;
+      } else {
+        setModal({
+          type: 'special_npc',
+          npcKind: npc.kind,
+          npcId: npc.id,
+          npcName: npc.name,
+          extra: npc.petSpecies ? { petSpecies: npc.petSpecies } : undefined,
+        });
+      }
+      return;
+    }
+
     if (prompt.kind === 'building') {
       handleOpenBuilding(prompt.targetId);
     }
@@ -2295,6 +2857,16 @@ export default function App() {
           }
         }}
         onNetSyncTick={handleFastNetSyncTick}
+        specialNpcsRef={specialNpcsRef}
+        worldEnvRef={worldEnvRef}
+        petPosRef={petPosRef}
+        policeHintRef={policeHintRef}
+        rivalTreasureRef={rivalTreasureRef}
+        parkingAlertRef={parkingAlertRef}
+        sprintBoostRef={sprintBoostRef}
+        onJobSkillKey={handleUseJobSkill}
+        onParkingAlertChange={(a) => setParkingAlertUi({ ...a })}
+        onRivalStoleChest={() => showToast('😅 哎呀！小偵探對手阿朗搶先開走街頭寶箱了，下次衝快一點！')}
         cameraPresetCycleRef={cameraPresetCycleRef}
         onCameraPresetChange={(preset) => {
           setCameraPreset(preset);
@@ -2335,11 +2907,19 @@ export default function App() {
         roomCode={roomCode}
         partnerConnected={partnerConnected}
         cameraPresetLabel={CAMERA_PRESETS[cameraPreset].label}
+        skillCooldownSec={skillCooldownSec}
+        dayTime={dayTimeUi}
+        weather={weatherUi}
+        sprintBoostSec={sprintBoostUi}
+        parkingAlert={parkingAlertUi}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
         onCycleCameraPreset={() => {
           cameraPresetCycleRef.current?.();
         }}
+        onUseJobSkill={handleUseJobSkill}
+        onOpenPassport={() => setModal({ type: 'passport' })}
+        onOpenCivicProjects={() => setModal({ type: 'civic_projects' })}
         onActionPress={handleSpaceAction}
         onStartSideJob={handleStartSideJob}
         onHonkHorn={handleHonkHorn}
@@ -2557,6 +3137,8 @@ export default function App() {
           state={state}
           remotePlayer={remotePlayerRef.current}
           onBuyHouse={buyHouse}
+          onBuyHouseUpgrade={buyHouseUpgrade}
+          onRooftopGardenBonus={() => addCoins(10)}
           onRestAtHome={restAtHome}
           onSaveVehicleToSlot={handleSaveVehicleToHouseSlot}
           onToast={showToast}
@@ -2709,9 +3291,90 @@ export default function App() {
           onOpenBank={() => setModal({ type: 'bank', sourceName: '商場 ATM 提款機' })}
           onOpenClothing={() => setModal({ type: 'clothing_shop' })}
           onOpenStationery={() => setModal({ type: 'stationery_shop' })}
+          onOpenGacha={() => setModal({ type: 'gacha' })}
+          onOpenPetShop={() => setModal({ type: 'pet_shop' })}
           onEatFood={eatFood}
           onToast={showToast}
           onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'civic_projects' && (
+        <CivicProjectsModal
+          state={state}
+          onFundProject={(id, cost) => {
+            const res = fundCivicProject(id, cost);
+            if (res === 'bought' && partnerConnected) {
+              peerClientRef.current?.sendReliable({
+                type: 'civic_sync',
+                projects: stateRef.current.civicProjects,
+              });
+            }
+            return res;
+          }}
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'pet_shop' && (
+        <PetShopModal
+          state={state}
+          onBuyPet={buyPet}
+          onEquipPet={equipPet}
+          onFeedPet={feedPet}
+          onBuyCollar={buyPetCollar}
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'gacha' && (
+        <GachaModal
+          state={state}
+          onPull={pullGacha}
+          onRedeemShard={redeemGachaShard}
+          onSetTrail={setActiveTrail}
+          onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'passport' && (
+        <PassportModal state={state} onClose={closeModal} />
+      )}
+
+      {modal.type === 'special_npc' && (
+        <SpecialNpcModal
+          npcKind={modal.npcKind}
+          npcName={modal.npcName}
+          extra={modal.extra}
+          state={state}
+          onSuccessReward={(coins, msg, streak, chefBoost) => {
+            if (coins > 0) addCoins(coins);
+            if (streak !== undefined) updateRiddleBestStreak(streak);
+            if (chefBoost) {
+              setStamina(Math.min(100, stateRef.current.stamina + 45));
+              sprintBoostRef.current = 10;
+              setSprintBoostUi(10);
+              if (partnerConnected) {
+                peerClientRef.current?.send({
+                  type: 'skill_fx',
+                  skill: 'chef_boost',
+                  fromName: mpModeRef.current === 'host' ? '房主大廚' : '夥伴大廚',
+                });
+              }
+            }
+            if (modal.npcKind === 'traffic_warden') {
+              parkingAlertRef.current.active = false;
+              setParkingAlertUi({ ...parkingAlertRef.current });
+            }
+            const targetNpc = specialNpcsRef.current.find((n) => n.id === modal.npcId);
+            if (targetNpc) targetNpc.cooldownSec = 20;
+            showToast(msg);
+            closeModal();
+          }}
+          onCancel={closeModal}
         />
       )}
 
@@ -2732,7 +3395,13 @@ export default function App() {
       {modal.type === 'garage' && (
         <VehicleShopModal
           state={state}
-          onUnlockVehicle={unlockVehicle}
+          onUnlockVehicle={(id, price) => {
+            const res = unlockVehicle(id, price);
+            if (res === 'bought' && checkCollectorTitle()) {
+              showToast('👑 恭喜集齊 5 大香港典藏載具！榮獲「香港典藏車神」稱號並獎勵 +300 🪙！');
+            }
+            return res;
+          }}
           onSummonVehicle={handleSummonVehicle}
           onToast={showToast}
           onClose={closeModal}
@@ -2770,6 +3439,27 @@ export default function App() {
         <ParentSettingsModal
           state={state}
           onChangeGrade={(g) => setGradeLevel(g)}
+          onSetFestival={setFestivalMode}
+          onSetEnvPreview={(dt, w) => {
+            worldEnvRef.current.dayTime = dt;
+            worldEnvRef.current.weather = w;
+            setDayTimeUi(dt);
+            setWeatherUi(w);
+            if (w === 't3_rain') {
+              worldEnvRef.current.rainCards = RAIN_WORD_POOL.slice(0, 4).map((rw, idx) => ({
+                id: `rain_prev_${Date.now()}_${idx}`,
+                label: `${rw.char}・${rw.word}`,
+                icon: '🌈',
+                char: rw.char,
+                word: rw.word,
+                x: 520 + idx * 540,
+                y: 520 + (idx % 2) * 520,
+                collected: false,
+              }));
+            } else {
+              worldEnvRef.current.rainCards = [];
+            }
+          }}
           onToggleArrow={handleToggleArrow}
           onToggleUnlockAllCareers={toggleUnlockAllCareers}
           onToggleDpad={toggleDpad}

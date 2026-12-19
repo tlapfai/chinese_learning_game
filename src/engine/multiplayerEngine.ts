@@ -328,6 +328,8 @@ export type ReliableNetMessage =
       equipped: EquippedGear;
       ownedHouses: string[];
       savedHouseVehicles: SavedHouseVehicle[];
+      activePetId?: import('../types/game').PetId | null;
+      activeTrail?: import('../types/game').DrivingTrailId;
     }
   | {
       type: 'world_full';
@@ -368,6 +370,27 @@ export type ReliableNetMessage =
       type: 'bank_transfer';
       amount: number;
       fromName: string;
+    }
+  | {
+      type: 'civic_sync';
+      projects: import('../types/game').CivicProjectId[];
+    }
+  | {
+      type: 'env_sync';
+      dayTime: number;
+      weather: import('../types/game').WeatherKind;
+      festival: import('../types/game').FestivalMode;
+      riddleBestStreak?: number;
+    }
+  | {
+      type: 'skill_fx';
+      skill: 'doctor_heal' | 'chef_boost' | 'detective_ping' | 'dragonboat_finish';
+      fromName: string;
+      value?: number;
+    }
+  | {
+      type: 'special_npc_sync';
+      npcs: { id: string; x: number; y: number; active: boolean }[];
     };
 
 export type NetMessage = FastNetPacket | ReliableNetMessage;

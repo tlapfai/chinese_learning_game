@@ -25,6 +25,11 @@ import {
 } from '../engine/openWorldEngine';
 import { drawOpenWorldMiniMap } from '../engine/miniMapRenderer';
 import {
+  detectStageBPrompt,
+  updatePetCompanion,
+  updateSpecialNpcs,
+} from '../engine/stageBEngine';
+import {
   OpenWorld3DRenderer,
   type CameraPreset,
 } from '../engine/openWorld3DRenderer';
@@ -40,11 +45,15 @@ import type {
   LostItemState,
   MultiplayerMode,
   NearbyPrompt,
+  ParkingTicketAlert,
   PlayerRole,
   PlayerState,
   RemotePlayerState,
+  RivalTreasureEvent,
   RobberEntity,
+  SpecialNpcEntity,
   StreetRaceState,
+  WorldEnvState,
   WorldVehicle,
 } from '../types/game';
 import type { DpadState } from './HUD';
@@ -65,6 +74,13 @@ interface GameCanvasProps {
   lostItemRef: MutableRefObject<LostItemState>;
   raceInvitePosRef: MutableRefObject<{ x: number; y: number } | null>;
   flightAnimRef: MutableRefObject<FlightAnimState>;
+  specialNpcsRef?: MutableRefObject<SpecialNpcEntity[]>;
+  worldEnvRef?: MutableRefObject<WorldEnvState>;
+  petPosRef?: MutableRefObject<{ x: number; y: number; angle: number; sniffTimer: number; barkTimer: number }>;
+  policeHintRef?: MutableRefObject<{ x: number; y: number; untilMs: number } | null>;
+  rivalTreasureRef?: MutableRefObject<RivalTreasureEvent>;
+  parkingAlertRef?: MutableRefObject<ParkingTicketAlert>;
+  sprintBoostRef?: MutableRefObject<number>;
   paused: boolean;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
@@ -98,6 +114,9 @@ interface GameCanvasProps {
   onHonkKey: () => void;
   onSideJobKey: () => void;
   onRadioCycleKey: () => void;
+  onJobSkillKey?: () => void;
+  onParkingAlertChange?: (alert: ParkingTicketAlert) => void;
+  onRivalStoleChest?: () => void;
   onNetSyncTick: () => void;
   cameraPresetCycleRef?: MutableRefObject<(() => void) | null>;
   onCameraPresetChange?: (preset: CameraPreset) => void;
@@ -140,6 +159,13 @@ export function GameCanvas({
   lostItemRef,
   raceInvitePosRef,
   flightAnimRef,
+  specialNpcsRef,
+  worldEnvRef,
+  petPosRef,
+  policeHintRef,
+  rivalTreasureRef,
+  parkingAlertRef,
+  sprintBoostRef,
   paused,
   miniMapCanvasRef,
   dpadRef,
@@ -173,6 +199,9 @@ export function GameCanvas({
   onHonkKey,
   onSideJobKey,
   onRadioCycleKey,
+  onJobSkillKey,
+  onParkingAlertChange,
+  onRivalStoleChest,
   onNetSyncTick,
   cameraPresetCycleRef,
   onCameraPresetChange,
@@ -185,6 +214,26 @@ export function GameCanvas({
   onNetSyncTickRef.current = onNetSyncTick;
   const onCameraPresetChangeRef = useRef(onCameraPresetChange);
   onCameraPresetChangeRef.current = onCameraPresetChange;
+  const jobSkillKeyRef = useRef(onJobSkillKey);
+  jobSkillKeyRef.current = onJobSkillKey;
+  const stageBRefs = useRef({
+    specialNpcsRef,
+    worldEnvRef,
+    petPosRef,
+    policeHintRef,
+    rivalTreasureRef,
+    parkingAlertRef,
+    sprintBoostRef,
+  });
+  stageBRefs.current = {
+    specialNpcsRef,
+    worldEnvRef,
+    petPosRef,
+    policeHintRef,
+    rivalTreasureRef,
+    parkingAlertRef,
+    sprintBoostRef,
+  };
 
   const cbRef = useRef({
     onDistrictChange,
@@ -212,6 +261,8 @@ export function GameCanvas({
     onDeliveryTimerTick,
     onDeliveryTimeout,
     onSafetyTip,
+    onParkingAlertChange,
+    onRivalStoleChest,
   });
   cbRef.current = {
     onDistrictChange,
@@ -239,6 +290,8 @@ export function GameCanvas({
     onDeliveryTimerTick,
     onDeliveryTimeout,
     onSafetyTip,
+    onParkingAlertChange,
+    onRivalStoleChest,
   };
 
   const keysRef = useRef<Record<string, boolean>>({});
@@ -282,6 +335,10 @@ export function GameCanvas({
           e.preventDefault();
           spaceActionRef.current();
         }
+        return;
+      }
+      if (k === 'f' && !e.repeat && !pausedRef.current) {
+        jobSkillKeyRef.current?.();
         return;
       }
       if (k === 'm' && !pausedRef.current) {
@@ -421,7 +478,16 @@ export function GameCanvas({
         }
       }
 
-      updateAmbientTraffic(trafficRef.current, dt, vehicles);
+      const curDriven = player.drivingVehicleUid
+        ? vehicles.find((v) => v.uid === player.drivingVehicleUid) ?? null
+        : null;
+      const sirenPos =
+        curDriven &&
+        ((curDriven.typeId === 'patrol_car' && st.career === 'police') ||
+          (curDriven.typeId === 'ambulance' && st.career === 'doctor'))
+          ? { x: curDriven.x, y: curDriven.y }
+          : null;
+      updateAmbientTraffic(trafficRef.current, dt, vehicles, sirenPos);
 
       if (!pausedRef.current) {
         player.robberImmunitySec = Math.max(0, player.robberImmunitySec - dt);
@@ -488,8 +554,15 @@ export function GameCanvas({
 
             if (moveX !== 0 || moveY !== 0) {
               const targetAngle = Math.atan2(moveY, moveX);
+              const envRain = stageBRefs.current.worldEnvRef?.current.weather === 't3_rain';
+              const pilotBoost = st.career === 'pilot' ? 1.25 : 1;
+              const rainFactor = envRain ? (st.career === 'pilot' ? 0.94 : 0.82) : 1;
+              const maxBoatSpd = spec.maxSpeed * pilotBoost * rainFactor;
               activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
-              activeVeh.speed = Math.min(spec.maxSpeed, activeVeh.speed + 460 * dt);
+              activeVeh.speed = Math.min(maxBoatSpd, activeVeh.speed + 460 * dt);
+              if (envRain) {
+                activeVeh.angle += Math.sin(nowMs / 240) * (st.career === 'pilot' ? 0.15 : 0.45) * dt;
+              }
             } else {
               activeVeh.speed = Math.max(0, activeVeh.speed - 380 * dt);
             }
@@ -533,12 +606,17 @@ export function GameCanvas({
             const raceBoostMult = race.active && race.boostSec > 0 ? 1.25 : 1;
             const lowFuelMult = activeVeh.typeId !== 'bike' && activeVeh.fuel <= 1 ? 0.45 : 1;
             const lowHpMult = activeVeh.hp <= 15 ? 0.65 : 1;
+            const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
+            const sprintMult = (stageBRefs.current.sprintBoostRef?.current ?? 0) > 0 ? 1.24 : 1;
+            const postmanBikeMult = st.career === 'postman' && activeVeh.typeId === 'bike' ? 1.28 : 1;
             const maxSpd =
               (onRoad ? spec.maxSpeed : spec.maxSpeed * 0.58) *
               turboMult *
               raceBoostMult *
               lowFuelMult *
-              lowHpMult;
+              lowHpMult *
+              sprintMult *
+              postmanBikeMult;
 
             let moveX = ix;
             let moveY = iy;
@@ -565,7 +643,8 @@ export function GameCanvas({
                 activeVeh.fuel = Math.max(0, activeVeh.fuel - 0.85 * dt);
               }
             } else {
-              activeVeh.speed = Math.max(0, activeVeh.speed - 650 * dt);
+              const envRain = stageBRefs.current.worldEnvRef?.current.weather === 't3_rain';
+              activeVeh.speed = Math.max(0, activeVeh.speed - (envRain ? 440 : 650) * dt);
             }
 
             if (activeVeh.speed > 5) {
@@ -580,7 +659,8 @@ export function GameCanvas({
                 vy,
                 16,
                 true,
-                allowNarrowTrail
+                allowNarrowTrail,
+                hasCivicPed && allowNarrowTrail
               );
               activeVeh.x = res.x;
               activeVeh.y = res.y;
@@ -657,8 +737,10 @@ export function GameCanvas({
           } else {
             // ===== WALKING MODE =====
             const careerBoost = st.career === 'driver' || st.career === 'pilot' ? 1.2 : 1;
+            const sprintMult = (stageBRefs.current.sprintBoostRef?.current ?? 0) > 0 ? 1.32 : 1;
             const hungryPenalty = liveStaminaRef.current < 25 ? 0.72 : 1;
-            const walkSpd = 228 * careerBoost * hungryPenalty;
+            const walkSpd = 228 * careerBoost * sprintMult * hungryPenalty;
+            const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
             let moving = false;
 
             if (ix !== 0 || iy !== 0) {
@@ -672,7 +754,8 @@ export function GameCanvas({
                 (iy / len) * walkSpd * dt,
                 13,
                 vehicles,
-                trafficRef.current
+                trafficRef.current,
+                hasCivicPed
               );
               player.x = res.x;
               player.y = res.y;
@@ -694,7 +777,8 @@ export function GameCanvas({
                   (dy / dist) * step,
                   13,
                   vehicles,
-                  trafficRef.current
+                  trafficRef.current,
+                  hasCivicPed
                 );
                 if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
                   player.x = res.x;
@@ -710,10 +794,11 @@ export function GameCanvas({
 
             player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;
 
+            const drainMult = st.career === 'doctor' ? 0.5 : 1;
             if (moving) {
-              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.85 * dt);
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.85 * drainMult * dt);
             } else {
-              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.08 * dt);
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 0.08 * drainMult * dt);
             }
             staminaAccumRef.current += dt;
             if (staminaAccumRef.current >= 0.6) {
@@ -853,7 +938,48 @@ export function GameCanvas({
             }
           }
 
-          const prompt = detectNearbyPrompt(
+          const sb = stageBRefs.current;
+          if (
+            sb.specialNpcsRef &&
+            sb.worldEnvRef &&
+            sb.parkingAlertRef &&
+            sb.rivalTreasureRef
+          ) {
+            updateSpecialNpcs(
+              sb.specialNpcsRef.current,
+              dt,
+              nowMs,
+              player,
+              vehicles,
+              sb.worldEnvRef.current,
+              sb.parkingAlertRef.current,
+              sb.rivalTreasureRef.current,
+              () => cbRef.current.onRivalStoleChest?.(),
+              (nextAlert) => {
+                const prev = sb.parkingAlertRef!.current;
+                sb.parkingAlertRef!.current = nextAlert;
+                if (
+                  prev.active !== nextAlert.active ||
+                  Math.ceil(prev.timeLeftSec) !== Math.ceil(nextAlert.timeLeftSec)
+                ) {
+                  cbRef.current.onParkingAlertChange?.(nextAlert);
+                }
+              }
+            );
+          }
+          if (sb.petPosRef && st.activePetId && st.ownedPets?.[st.activePetId]) {
+            updatePetCompanion(
+              sb.petPosRef.current,
+              dt,
+              player,
+              robbers,
+              st.collectedRadicalIds,
+              st.ownedPets[st.activePetId],
+              (msg) => cbRef.current.onSafetyTip(msg)
+            );
+          }
+
+          let prompt = detectNearbyPrompt(
             player,
             localRole,
             remote,
@@ -869,6 +995,24 @@ export function GameCanvas({
             lostItem,
             raceInvitePosRef.current
           );
+          if (
+            (!prompt || (prompt.kind !== 'robber_arrest' && prompt.kind !== 'exit_car' && prompt.kind !== 'dock_boat')) &&
+            sb.specialNpcsRef &&
+            sb.worldEnvRef &&
+            sb.parkingAlertRef &&
+            sb.rivalTreasureRef
+          ) {
+            const sbPrompt = detectStageBPrompt(
+              player,
+              sb.specialNpcsRef.current,
+              sb.worldEnvRef.current,
+              sb.parkingAlertRef.current,
+              sb.rivalTreasureRef.current
+            );
+            if (sbPrompt && (!prompt || sbPrompt.kind === 'rival_chest' || sbPrompt.kind === 'rain_card' || sbPrompt.kind === 'festival_item' || sbPrompt.kind === 'roadwork' || sb.parkingAlertRef.current.active)) {
+              prompt = sbPrompt;
+            }
+          }
           const promptKey = prompt ? `${prompt.kind}:${prompt.targetId}:${prompt.label}` : '';
           if (promptKey !== lastPromptKeyRef.current) {
             lastPromptKeyRef.current = promptKey;
@@ -923,6 +1067,7 @@ export function GameCanvas({
         cbRef.current.onDistrictChange(curDist);
       }
 
+      const sb = stageBRefs.current;
       renderer3D.render(
         st,
         player,
@@ -941,6 +1086,12 @@ export function GameCanvas({
           raceInvitePos: raceInvitePosRef.current,
           flightAnim: flight,
           remotePlayer: remote,
+          specialNpcs: sb.specialNpcsRef?.current,
+          worldEnv: sb.worldEnvRef?.current,
+          petPos: sb.petPosRef?.current,
+          policeHintPos: sb.policeHintRef?.current,
+          rivalTreasure: sb.rivalTreasureRef?.current,
+          parkingAlert: sb.parkingAlertRef?.current,
         },
         nowMs,
         dt

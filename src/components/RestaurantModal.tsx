@@ -30,9 +30,10 @@ export function RestaurantModal({
   const pct = Math.round(state.stamina);
   const needFree = canClaimFreeBiscuit(state);
   const chefExtra = state.career === 'chef' ? 15 : 0;
+  const chefMult = state.career === 'chef' ? 0.75 : 1;
   const isFlashSale = state.flashSaleBuildingId === building.id;
   const factionMult = getFactionDiscountMultiplier(state.factionRep, building.factionId);
-  const totalMult = (isFlashSale ? 0.5 : 1) * factionMult;
+  const totalMult = (isFlashSale ? 0.5 : 1) * factionMult * chefMult;
   const ownedShop = state.ownedShops[building.id];
 
   const barColor =

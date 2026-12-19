@@ -4,11 +4,18 @@ import { FLASH_SALE_CANDIDATES, RADICAL_MILESTONES } from '../data/sandboxData';
 import { computeHonorLevel, resolveRewardCompletion } from '../engine/economyEngine';
 import type {
   CareerId,
+  CivicProjectId,
+  DiscoveryZoneId,
+  DrivingTrailId,
   FactionId,
+  FestivalMode,
   GameState,
   GradeLevel,
+  HouseUpgradeId,
   MissionCompletionSummary,
   MissionType,
+  OwnedPetState,
+  PetId,
   RadioChannelId,
   SavedHouseVehicle,
   StationeryItemId,
@@ -16,11 +23,31 @@ import type {
   VehicleTypeId,
   WardrobeSlot,
 } from '../types/game';
+import { GACHA_POOL, COLLECTOR_VEHICLE_IDS } from '../data/stageBData';
 
 const STORAGE_KEY = 'city_word_adventure_stage2_v3';
 
+const DEFAULT_DISCOVERED_ZONES: DiscoveryZoneId[] = [
+  'campus',
+  'market',
+  'park',
+  'civic',
+  'tsingyi',
+];
+
+const ALL_DISCOVERY_ZONES: DiscoveryZoneId[] = [
+  'campus',
+  'market',
+  'park',
+  'civic',
+  'tsingyi',
+  'cheklapkok_taio',
+  'hk_island_park',
+];
+
 const DEFAULT_VEHICLES: VehicleTypeId[] = [
   'bike',
+  'motorcycle',
   'sedan',
   'delivery_van',
   'ice_cream',
@@ -46,6 +73,7 @@ export function createDefaultState(): GameState {
     totalClears: 0,
     arrestCount: 0,
     career: 'detective',
+    careerExp: { detective: 0 },
     ownedUniforms: ['detective'],
     soundOn: true,
     unlockAllCareers: false,
@@ -55,6 +83,7 @@ export function createDefaultState(): GameState {
     unlockedVehicles: [...DEFAULT_VEHICLES],
     vehicleCustoms: {},
     ownedHouses: [],
+    houseUpgrades: {},
     savedHouseVehicles: [],
     ownedShops: {},
     inventory: { magnifier: 1, hourglass: 1, skip_pass: 0 },
@@ -62,6 +91,19 @@ export function createDefaultState(): GameState {
     cleanedGraffitiIds: [],
     collectedRadicalIds: [],
     claimedRadicalMilestones: [],
+    civicProjects: [],
+    ownedPets: {},
+    activePetId: null,
+    gachaOwnedIds: [],
+    gachaShards: 0,
+    gachaPity: 0,
+    activeTrail: 'none',
+    discoveredZones: [...DEFAULT_DISCOVERED_ZONES],
+    passportStamps: ['campus_school'],
+    festivalMode: 'none',
+    riddleBestStreak: 0,
+    collectorTitleUnlocked: false,
+    chefMealsCount: 0,
     whistleStars: 0,
     radioChannel: 'news',
     flashSaleBuildingId: 'fruit_stand',
@@ -84,6 +126,14 @@ function loadSavedState(): GameState {
       ? (p.career as CareerId)
       : 'detective';
     const stars = Number.isFinite(p.stars) ? Math.max(0, Math.floor(p.stars as number)) : 0;
+    const totalClears = Number.isFinite(p.totalClears)
+      ? Math.max(0, Math.floor(p.totalClears as number))
+      : 0;
+    const discoveredZones: DiscoveryZoneId[] = Array.isArray(p.discoveredZones)
+      ? (Array.from(new Set([...DEFAULT_DISCOVERED_ZONES, ...p.discoveredZones])) as DiscoveryZoneId[])
+      : totalClears >= 3
+        ? [...ALL_DISCOVERY_ZONES]
+        : [...DEFAULT_DISCOVERED_ZONES];
 
     return {
       ...def,
@@ -99,13 +149,12 @@ function loadSavedState(): GameState {
       stamina: Number.isFinite(p.stamina)
         ? Math.max(0, Math.min(100, p.stamina as number))
         : 100,
-      totalClears: Number.isFinite(p.totalClears)
-        ? Math.max(0, Math.floor(p.totalClears as number))
-        : 0,
+      totalClears,
       arrestCount: Number.isFinite(p.arrestCount)
         ? Math.max(0, Math.floor(p.arrestCount as number))
         : 0,
       career: validCareer,
+      careerExp: p.careerExp && typeof p.careerExp === 'object' ? p.careerExp : {},
       ownedUniforms: Array.isArray(p.ownedUniforms)
         ? (Array.from(new Set(['detective', ...p.ownedUniforms])) as CareerId[])
         : def.ownedUniforms,
@@ -119,6 +168,7 @@ function loadSavedState(): GameState {
       vehicleCustoms:
         p.vehicleCustoms && typeof p.vehicleCustoms === 'object' ? p.vehicleCustoms : {},
       ownedHouses: Array.isArray(p.ownedHouses) ? p.ownedHouses : [],
+      houseUpgrades: p.houseUpgrades && typeof p.houseUpgrades === 'object' ? p.houseUpgrades : {},
       savedHouseVehicles: Array.isArray(p.savedHouseVehicles) ? p.savedHouseVehicles : [],
       ownedShops: p.ownedShops && typeof p.ownedShops === 'object' ? p.ownedShops : {},
       inventory: {
@@ -134,6 +184,28 @@ function loadSavedState(): GameState {
       claimedRadicalMilestones: Array.isArray(p.claimedRadicalMilestones)
         ? p.claimedRadicalMilestones
         : [],
+      civicProjects: Array.isArray(p.civicProjects) ? (p.civicProjects as CivicProjectId[]) : [],
+      ownedPets: p.ownedPets && typeof p.ownedPets === 'object' ? p.ownedPets : {},
+      activePetId: p.activePetId ?? null,
+      gachaOwnedIds: Array.isArray(p.gachaOwnedIds) ? p.gachaOwnedIds : [],
+      gachaShards: Number.isFinite(p.gachaShards) ? Math.max(0, Math.floor(p.gachaShards as number)) : 0,
+      gachaPity: Number.isFinite(p.gachaPity) ? Math.max(0, Math.floor(p.gachaPity as number)) : 0,
+      activeTrail: (p.activeTrail as DrivingTrailId) ?? 'none',
+      discoveredZones,
+      passportStamps: Array.isArray(p.passportStamps) ? p.passportStamps : ['campus_school'],
+      festivalMode:
+        p.festivalMode === 'cny' ||
+        p.festivalMode === 'midautumn' ||
+        p.festivalMode === 'dragonboat'
+          ? p.festivalMode
+          : 'none',
+      riddleBestStreak: Number.isFinite(p.riddleBestStreak)
+        ? Math.max(0, Math.floor(p.riddleBestStreak as number))
+        : 0,
+      collectorTitleUnlocked: Boolean(p.collectorTitleUnlocked),
+      chefMealsCount: Number.isFinite(p.chefMealsCount)
+        ? Math.max(0, Math.floor(p.chefMealsCount as number))
+        : 0,
       whistleStars: Number.isFinite(p.whistleStars)
         ? Math.max(0, Math.min(5, Math.floor(p.whistleStars as number)))
         : 0,
@@ -210,7 +282,9 @@ export function useGameStore() {
   const applyRobberSnatch = useCallback((): { lost: number } => {
     const cur = stateRef.current;
     if (cur.coins <= 0) return { lost: 0 };
-    const lost = Math.min(cur.coins, Math.max(5, Math.round(cur.coins * 0.25)));
+    const ratio = cur.career === 'detective' ? 0.12 : 0.25;
+    const minLoss = cur.career === 'detective' ? 3 : 5;
+    const lost = Math.min(cur.coins, Math.max(minLoss, Math.round(cur.coins * ratio)));
     commit({ ...cur, coins: cur.coins - lost });
     return { lost };
   }, [commit]);
@@ -654,7 +728,8 @@ export function useGameStore() {
       baseCoins: number,
       starsEarned: number,
       missionId?: string,
-      bonusNote?: string
+      bonusNote?: string,
+      weatherMultiplier = 1
     ): MissionCompletionSummary => {
       const outcome = resolveRewardCompletion(
         stateRef.current,
@@ -663,13 +738,267 @@ export function useGameStore() {
         baseCoins,
         starsEarned,
         missionId,
-        bonusNote
+        bonusNote,
+        weatherMultiplier
       );
       commit(outcome.nextState);
       return outcome.summary;
     },
     [commit]
   );
+
+  // ===== STAGE B ACTIONS =====
+  const addCareerExp = useCallback(
+    (careerId: CareerId, delta: number) => {
+      const cur = stateRef.current;
+      const prev = cur.careerExp[careerId] ?? 0;
+      commit({
+        ...cur,
+        careerExp: { ...cur.careerExp, [careerId]: Math.max(0, prev + delta) },
+      });
+    },
+    [commit]
+  );
+
+  const fundCivicProject = useCallback(
+    (projectId: CivicProjectId, cost: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.civicProjects.includes(projectId)) return 'owned';
+      if (cur.coins < cost) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        civicProjects: [...cur.civicProjects, projectId],
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const mergeCivicProjects = useCallback(
+    (projects: CivicProjectId[]) => {
+      const cur = stateRef.current;
+      const merged = Array.from(new Set([...cur.civicProjects, ...projects])) as CivicProjectId[];
+      if (merged.length === cur.civicProjects.length) return;
+      commit({ ...cur, civicProjects: merged });
+    },
+    [commit]
+  );
+
+  const buyHouseUpgrade = useCallback(
+    (houseId: string, upgradeId: HouseUpgradeId, cost: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      const list = cur.houseUpgrades[houseId] ?? [];
+      if (list.includes(upgradeId)) return 'owned';
+      if (cur.coins < cost) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        houseUpgrades: {
+          ...cur.houseUpgrades,
+          [houseId]: [...list, upgradeId],
+        },
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const buyPet = useCallback(
+    (petId: PetId, price: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.ownedPets[petId]) return 'owned';
+      if (cur.coins < price) return 'insufficient';
+      const entry: OwnedPetState = { id: petId, level: 1, happiness: 100, hasCollar: false };
+      commit({
+        ...cur,
+        coins: cur.coins - price,
+        ownedPets: { ...cur.ownedPets, [petId]: entry },
+        activePetId: petId,
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const equipPet = useCallback(
+    (petId: PetId | null) => {
+      const cur = stateRef.current;
+      commit({ ...cur, activePetId: petId });
+    },
+    [commit]
+  );
+
+  const feedPet = useCallback(
+    (petId: PetId, cost: number): boolean => {
+      const cur = stateRef.current;
+      const pet = cur.ownedPets[petId];
+      if (!pet || cur.coins < cost) return false;
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        ownedPets: {
+          ...cur.ownedPets,
+          [petId]: {
+            ...pet,
+            happiness: 100,
+            level: Math.min(5, pet.level + 1),
+          },
+        },
+      });
+      return true;
+    },
+    [commit]
+  );
+
+  const buyPetCollar = useCallback(
+    (petId: PetId, cost: number): 'owned' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      const pet = cur.ownedPets[petId];
+      if (!pet) return 'insufficient';
+      if (pet.hasCollar) return 'owned';
+      if (cur.coins < cost) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        ownedPets: {
+          ...cur.ownedPets,
+          [petId]: { ...pet, hasCollar: true },
+        },
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const pullGacha = useCallback(
+    (cost: number): { ok: boolean; itemId?: string; isDuplicate?: boolean; usedPity?: boolean } => {
+      const cur = stateRef.current;
+      if (cur.coins < cost) return { ok: false };
+      const unowned = GACHA_POOL.filter((g) => !cur.gachaOwnedIds.includes(g.id));
+      let usedPity = false;
+      let picked = GACHA_POOL[Math.floor(Math.random() * GACHA_POOL.length)];
+      if (unowned.length > 0 && cur.gachaPity >= 9) {
+        picked = unowned[Math.floor(Math.random() * unowned.length)];
+        usedPity = true;
+      } else {
+        const roll = Math.random();
+        const rarePool = GACHA_POOL.filter((g) => g.rarity === 'rare');
+        const commonPool = GACHA_POOL.filter((g) => g.rarity === 'common');
+        picked =
+          roll < 0.35 && rarePool.length > 0
+            ? rarePool[Math.floor(Math.random() * rarePool.length)]
+            : commonPool[Math.floor(Math.random() * commonPool.length)] ?? GACHA_POOL[0];
+      }
+      const isDuplicate = cur.gachaOwnedIds.includes(picked.id);
+      const nextOwned = isDuplicate ? cur.gachaOwnedIds : [...cur.gachaOwnedIds, picked.id];
+      const nextShards = isDuplicate ? cur.gachaShards + 1 : cur.gachaShards;
+      const nextPity = isDuplicate ? cur.gachaPity + 1 : 0;
+      const nextTrail =
+        picked.kind === 'trail' && picked.trailId && !isDuplicate ? picked.trailId : cur.activeTrail;
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        gachaOwnedIds: nextOwned,
+        gachaShards: nextShards,
+        gachaPity: nextPity,
+        activeTrail: nextTrail,
+      });
+      return { ok: true, itemId: picked.id, isDuplicate, usedPity };
+    },
+    [commit]
+  );
+
+  const redeemGachaShard = useCallback(
+    (itemId: string, shardCost = 3): boolean => {
+      const cur = stateRef.current;
+      if (cur.gachaOwnedIds.includes(itemId) || cur.gachaShards < shardCost) return false;
+      const item = GACHA_POOL.find((g) => g.id === itemId);
+      commit({
+        ...cur,
+        gachaShards: cur.gachaShards - shardCost,
+        gachaOwnedIds: [...cur.gachaOwnedIds, itemId],
+        activeTrail: item?.kind === 'trail' && item.trailId ? item.trailId : cur.activeTrail,
+      });
+      return true;
+    },
+    [commit]
+  );
+
+  const setActiveTrail = useCallback(
+    (trail: DrivingTrailId) => {
+      commit({ ...stateRef.current, activeTrail: trail });
+    },
+    [commit]
+  );
+
+  const discoverZone = useCallback(
+    (zoneId: DiscoveryZoneId): boolean => {
+      const cur = stateRef.current;
+      if (cur.discoveredZones.includes(zoneId)) return false;
+      commit({
+        ...cur,
+        discoveredZones: [...cur.discoveredZones, zoneId],
+      });
+      return true;
+    },
+    [commit]
+  );
+
+  const addPassportStamp = useCallback(
+    (stampId: string): boolean => {
+      const cur = stateRef.current;
+      if (cur.passportStamps.includes(stampId)) return false;
+      commit({
+        ...cur,
+        passportStamps: [...cur.passportStamps, stampId],
+        coins: cur.coins + 20,
+      });
+      return true;
+    },
+    [commit]
+  );
+
+  const setFestivalMode = useCallback(
+    (mode: FestivalMode) => {
+      commit({ ...stateRef.current, festivalMode: mode });
+    },
+    [commit]
+  );
+
+  const updateRiddleBestStreak = useCallback(
+    (streak: number) => {
+      const cur = stateRef.current;
+      if (streak <= cur.riddleBestStreak) return;
+      commit({ ...cur, riddleBestStreak: streak });
+    },
+    [commit]
+  );
+
+  const checkCollectorTitle = useCallback((): boolean => {
+    const cur = stateRef.current;
+    if (cur.collectorTitleUnlocked) return false;
+    const hasAll = COLLECTOR_VEHICLE_IDS.every((id) => cur.unlockedVehicles.includes(id));
+    if (!hasAll) return false;
+    commit({ ...cur, collectorTitleUnlocked: true, coins: cur.coins + 300 });
+    return true;
+  }, [commit]);
+
+  const addChefMeal = useCallback(() => {
+    const cur = stateRef.current;
+    commit({ ...cur, chefMealsCount: Math.min(5, cur.chefMealsCount + 1) });
+  }, [commit]);
+
+  const consumeChefMeal = useCallback((): boolean => {
+    const cur = stateRef.current;
+    if (cur.chefMealsCount <= 0) return false;
+    commit({
+      ...cur,
+      chefMealsCount: cur.chefMealsCount - 1,
+      stamina: Math.min(100, cur.stamina + 45),
+    });
+    return true;
+  }, [commit]);
 
   const toggleSound = useCallback(() => {
     const cur = stateRef.current;
@@ -732,6 +1061,24 @@ export function useGameStore() {
     unlockVehicle,
     recordMastery,
     completeReward,
+    addCareerExp,
+    fundCivicProject,
+    mergeCivicProjects,
+    buyHouseUpgrade,
+    buyPet,
+    equipPet,
+    feedPet,
+    buyPetCollar,
+    pullGacha,
+    redeemGachaShard,
+    setActiveTrail,
+    discoverZone,
+    addPassportStamp,
+    setFestivalMode,
+    updateRiddleBestStreak,
+    checkCollectorTitle,
+    addChefMeal,
+    consumeChefMeal,
     toggleSound,
     toggleDpad,
     toggleUnlockAllCareers,

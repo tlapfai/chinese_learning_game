@@ -34,9 +34,10 @@ export const AutoShopModal: React.FC<AutoShopModalProps> = ({
   const spec = getVehicleSpec(selectedType);
   const custom = state.vehicleCustoms[selectedType] ?? { speedLevel: 0, hornSound: 'classic' };
 
-  const repairCost = 20;
-  const paintCost = 35;
-  const speedCost = 80;
+  const isEngineer = state.career === 'engineer';
+  const repairCost = isEngineer ? 0 : 20;
+  const paintCost = isEngineer ? Math.round(35 * 0.7) : 35;
+  const speedCost = isEngineer ? Math.round(80 * 0.7) : 80;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm">

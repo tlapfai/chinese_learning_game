@@ -305,21 +305,52 @@ export const BRIDGES: BridgeDef[] = [
   },
 ];
 
-export function isOnBridge(x: number, y: number, pad = 0): boolean {
+// Second southern pedestrian/bike cross-harbour shortcut bridge (unlocked permanently by Civic Project)
+export const CIVIC_PED_BRIDGE: BridgeDef = {
+  id: 'bridge_civic_ped',
+  name: '青衣南步行捷徑橋',
+  x: 2740,
+  y: 1520,
+  w: 990,
+  h: 52,
+  axis: 'h',
+  deckHeight: 28,
+};
+
+export function isOnBridge(x: number, y: number, pad = 0, includeCivicPed = false): boolean {
   for (const br of BRIDGES) {
     if (x >= br.x - pad && x <= br.x + br.w + pad && y >= br.y - pad && y <= br.y + br.h + pad) {
       return true;
     }
   }
+  if (
+    includeCivicPed &&
+    x >= CIVIC_PED_BRIDGE.x - pad &&
+    x <= CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w + pad &&
+    y >= CIVIC_PED_BRIDGE.y - pad &&
+    y <= CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h + pad
+  ) {
+    return true;
+  }
   return false;
 }
 
-export function getTerrainElevation(x: number, y: number): number {
+export function getTerrainElevation(x: number, y: number, includeCivicPed = false): number {
   for (const br of BRIDGES) {
     if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
       const t = br.axis === 'h' ? (x - br.x) / br.w : (y - br.y) / br.h;
       return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * br.deckHeight;
     }
+  }
+  if (
+    includeCivicPed &&
+    x >= CIVIC_PED_BRIDGE.x &&
+    x <= CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w &&
+    y >= CIVIC_PED_BRIDGE.y &&
+    y <= CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h
+  ) {
+    const t = (x - CIVIC_PED_BRIDGE.x) / CIVIC_PED_BRIDGE.w;
+    return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * CIVIC_PED_BRIDGE.deckHeight;
   }
   return 0;
 }
@@ -644,6 +675,47 @@ export const CITY_HOUSES: HouseDef[] = [
       slots: [
         { x: 4875, y: 786 },
         { x: 4980, y: 786 },
+      ],
+    },
+  },
+  {
+    id: 'house_peak_mansion',
+    buildingId: 'house_peak_mansion_bld',
+    name: '山頂海景獨立屋',
+    district: 'hk_island',
+    price: 7500,
+    styleLabel: '終極 3 格山頂車庫',
+    desc: '俯瞰整個維多利亞港的港島山頂超級豪宅！附設 3 格私人豪華車庫，歡迎雙人夥伴參觀！',
+    hasParking: true,
+    parkingZone: {
+      x: 2540,
+      y: 2520,
+      w: 240,
+      h: 92,
+      slots: [
+        { x: 2585, y: 2566 },
+        { x: 2660, y: 2566 },
+        { x: 2735, y: 2566 },
+      ],
+    },
+  },
+  {
+    id: 'house_yacht_club',
+    buildingId: 'house_yacht_club_bld',
+    name: '私人遊艇會泊位',
+    district: 'ocean',
+    price: 9000,
+    styleLabel: '終極遊艇會＋2 格車庫',
+    desc: '坐落於青衣島南岸海濱的尊貴遊艇會私人泊位，亦可停泊陸地愛車！',
+    hasParking: true,
+    parkingZone: {
+      x: 4720,
+      y: 1620,
+      w: 210,
+      h: 88,
+      slots: [
+        { x: 4775, y: 1664 },
+        { x: 4875, y: 1664 },
       ],
     },
   },
@@ -1664,6 +1736,79 @@ export const CITY_BUILDINGS: CityBuilding[] = [
       { name: '蝦醬炒飯', price: 18, stamina: 72, desc: '大澳特產香味十足！' },
       { name: '海鮮大滿貫', price: 26, stamina: 100, desc: '體力瞬間回滿 100%！' },
     ],
+  },
+  // ================= Stage B 新增地標與終極物業 =================
+  {
+    id: 'civic_board',
+    name: '全城公建規劃處',
+    shortSign: '公建規劃處',
+    district: 'civic',
+    kind: 'civic_board',
+    x: 1930,
+    y: 1200,
+    w: 170,
+    h: 112,
+    doorX: 2015,
+    doorY: 1328,
+    roofColor: '#0284c7',
+    trimColor: '#e0f2fe',
+    signBg: '#0369a1',
+    icon: '🏗️',
+  },
+  {
+    id: 'pet_shop',
+    name: '香港識字寵物店',
+    shortSign: '識字寵物店',
+    district: 'market',
+    kind: 'pet_shop',
+    x: 1510,
+    y: 620,
+    w: 164,
+    h: 116,
+    doorX: 1592,
+    doorY: 752,
+    roofColor: '#f59e0b',
+    trimColor: '#fef3c7',
+    signBg: '#d97706',
+    icon: '🐾',
+  },
+  {
+    id: 'house_peak_mansion_bld',
+    name: '山頂海景獨立屋',
+    shortSign: '山頂獨立屋',
+    district: 'hk_island',
+    kind: 'house',
+    houseId: 'house_peak_mansion',
+    x: 2560,
+    y: 2350,
+    w: 220,
+    h: 140,
+    doorX: 2670,
+    doorY: 2506,
+    roofColor: '#fef3c7',
+    trimColor: '#f59e0b',
+    signBg: '#b45309',
+    icon: '🏰',
+    height: 68,
+  },
+  {
+    id: 'house_yacht_club_bld',
+    name: '私人遊艇會泊位',
+    shortSign: '私人遊艇會',
+    district: 'ocean',
+    kind: 'house',
+    houseId: 'house_yacht_club',
+    x: 4720,
+    y: 1440,
+    w: 220,
+    h: 140,
+    doorX: 4830,
+    doorY: 1596,
+    roofColor: '#0f172a',
+    trimColor: '#eab308',
+    signBg: '#0369a1',
+    icon: '🛥️',
+    height: 50,
   },
 ];
 

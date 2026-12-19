@@ -98,7 +98,26 @@ export function QuizModal({
     );
   }
 
-  if (!currentQ) return null;
+  if (!currentQ) {
+    return (
+      <ModalFrame>
+        <div className="p-6 text-center bg-gradient-to-b from-amber-50 to-white space-y-4">
+          <div className="text-5xl">📚</div>
+          <h2 className="text-xl font-black text-slate-900">{title}</h2>
+          <p className="text-sm font-bold text-slate-600">
+            這個挑戰站的題庫正在整理中，請先返回開放世界地圖繼續探險！
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-3d bg-sky-600 hover:bg-sky-500 text-white font-black text-base px-7 py-2.5 rounded-2xl cursor-pointer"
+          >
+            返回開放世界地圖 🗺️
+          </button>
+        </div>
+      </ModalFrame>
+    );
+  }
 
   const advanceQuestion = (nextScore: number, nextHadMistake: boolean) => {
     const nextIdx = idx + 1;

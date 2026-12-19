@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { playSFX } from '../engine/audioEngine';
-import type { GameState, GradeLevel } from '../types/game';
+import type { FestivalMode, GameState, GradeLevel, WeatherKind } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface ParentSettingsModalProps {
   state: GameState;
   onChangeGrade: (grade: GradeLevel) => void;
+  onSetFestival?: (mode: FestivalMode) => void;
+  onSetEnvPreview?: (dayTime: number, weather: WeatherKind) => void;
   onToggleArrow: () => void;
   onToggleUnlockAllCareers: () => void;
   onToggleDpad: () => void;
@@ -18,6 +20,8 @@ interface ParentSettingsModalProps {
 export function ParentSettingsModal({
   state,
   onChangeGrade,
+  onSetFestival,
+  onSetEnvPreview,
   onToggleArrow,
   onToggleUnlockAllCareers,
   onToggleDpad,
@@ -58,7 +62,7 @@ export function ParentSettingsModal({
 
   return (
     <ModalFrame maxWidthClass="max-w-lg">
-      <ModalHeader bgClass="bg-slate-800" title="⚙️ 年級難度與遊戲設定" onClose={onClose} />
+      <ModalHeader bgClass="bg-slate-800" title="⚙️ 年級難度、節日與遊戲設定" onClose={onClose} />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-slate-50 space-y-3">
         {/* Grade Level Selector */}
         <div className="bg-white border-2 border-indigo-200 rounded-2xl p-3.5">
@@ -91,6 +95,93 @@ export function ParentSettingsModal({
           </div>
         </div>
 
+        {/* Stage B: Festival Pop-up Toggle */}
+        {onSetFestival && (
+          <div className="bg-white border-2 border-rose-200 rounded-2xl p-3.5">
+            <div className="font-black text-sm text-slate-800 mb-1">🎉 節日快閃活動開關（預設關閉）</div>
+            <div className="text-[11px] font-bold text-slate-500 mb-2">
+              隨時開啟體驗派利是燈謎、中秋燈籠拼字或端午划龍舟競速！
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ['none', '🚫 關閉節日'],
+                  ['cny', '🧧 農曆新年'],
+                  ['midautumn', '🏮 中秋節'],
+                  ['dragonboat', '🐉 端午節龍舟'],
+                ] as const
+              ).map(([fm, label]) => (
+                <button
+                  key={fm}
+                  type="button"
+                  data-testid={`festival-btn-${fm}`}
+                  onClick={() => {
+                    onSetFestival(fm);
+                    playSFX('magic', state.soundOn);
+                    onToast(`🎉 節日主題已切換為「${label}」！`);
+                  }}
+                  className={`btn-3d py-2 rounded-xl font-black text-xs cursor-pointer ${
+                    state.festivalMode === fm
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-rose-50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Stage B: Quick Day/Night & T3 Rain Weather Preview */}
+        {onSetEnvPreview && (
+          <div className="bg-white border-2 border-sky-200 rounded-2xl p-3.5">
+            <div className="font-black text-sm text-slate-800 mb-2">🌗 體驗晝夜光影與港式天氣</div>
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSetEnvPreview(0.42, 'clear');
+                  onToast('☀️ 已切換為晴朗白天！');
+                }}
+                className="btn-3d bg-sky-100 hover:bg-sky-200 text-sky-900 py-1.5 rounded-xl font-black text-[11px] cursor-pointer"
+              >
+                ☀️ 白天
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetEnvPreview(0.66, 'clear');
+                  onToast('🌇 已切換為維港黃昏！');
+                }}
+                className="btn-3d bg-orange-100 hover:bg-orange-200 text-orange-900 py-1.5 rounded-xl font-black text-[11px] cursor-pointer"
+              >
+                🌇 黃昏
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetEnvPreview(0.84, 'clear');
+                  onToast('🌙 已切換為霓虹夜市夜晚！');
+                }}
+                className="btn-3d bg-indigo-900 text-amber-200 py-1.5 rounded-xl font-black text-[11px] cursor-pointer"
+              >
+                🌙 夜晚
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetEnvPreview(0.45, 't3_rain');
+                  onToast('🌧️ 三號風球／驟雨來襲！街頭出現彩虹雨傘字卡且快遞小費雙倍！');
+                }}
+                className="btn-3d bg-slate-600 text-sky-100 py-1.5 rounded-xl font-black text-[11px] cursor-pointer"
+              >
+                🌧️ 風球
+              </button>
+            </div>
+          </div>
+        )}
+
         {toggleRow(
           'parent-toggle-arrow',
           '🧭 任務動態指引箭頭',
@@ -102,7 +193,7 @@ export function ParentSettingsModal({
         {toggleRow(
           'parent-unlock-careers',
           '💼 一鍵解鎖全部 8 種城市職業',
-          '立即體驗全部職業專屬實心造型與被動技能',
+          '立即體驗全部職業專屬實心造型與主動技能',
           state.unlockAllCareers,
           () => {
             onToggleUnlockAllCareers();

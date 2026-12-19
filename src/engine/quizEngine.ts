@@ -2,7 +2,31 @@ import { FLAGS_POOL, HK_FUN_RAW } from '../data/flags';
 import { ALCHEMY_POOL, MONSTER_POOL, P1_QUIZ_RAW, STROKE_POOL } from '../data/p1Quiz';
 import { P2_QUIZ_RAW } from '../data/p2Quiz';
 import { P3_QUIZ_RAW } from '../data/p3Quiz';
-import type { AlchemyItem, QuizQuestion, RawQuizTuple, StrokeItem } from '../types/game';
+import type { AlchemyItem, GradeLevel, QuizQuestion, RawQuizTuple, StrokeItem } from '../types/game';
+
+/**
+ * Maps semantic building quizBankKey values from cityMap.ts to topic-matched
+ * P1 (low) / P2 (mid) / P3 (high) question bank keys so pressing Space/E at
+ * any building ALWAYS opens real Traditional Chinese questions.
+ */
+export const QUIZ_BANK_ALIASES: Record<string, { low: string[]; mid: string[]; high: string[] }> = {
+  school: { low: ['p1_library', 'p1_fountain'], mid: ['p2_museum', 'p2_wongtaisin'], high: ['p3_jao', 'p3_palace'] },
+  library: { low: ['p1_library'], mid: ['p2_museum', 'p2_avenue'], high: ['p3_jao', 'p3_palace'] },
+  park: { low: ['p1_fountain', 'p1_peak'], mid: ['p2_wetland', 'p2_ngongping'], high: ['p3_lionrock', 'p3_stanley'] },
+  bakery: { low: ['p1_cafe'], mid: ['p2_avenue', 'p2_museum'], high: ['p3_stanley', 'p3_taio'] },
+  flower: { low: ['p1_fountain', 'p1_peak'], mid: ['p2_wetland', 'p2_wongtaisin'], high: ['p3_lionrock', 'p3_chekung'] },
+  bookstore: { low: ['p1_library'], mid: ['p2_museum'], high: ['p3_jao', 'p3_palace'] },
+  pharmacy: { low: ['p1_cafe', 'p1_fountain'], mid: ['p2_wongtaisin', 'p2_museum'], high: ['p3_chekung', 'p3_icc'] },
+  zoo: { low: ['p1_zoo'], mid: ['p2_wetland'], high: ['p3_lionrock', 'p3_taio'] },
+  botanical: { low: ['p1_peak', 'p1_zoo'], mid: ['p2_wetland', 'p2_ngongping'], high: ['p3_lionrock', 'p3_stanley'] },
+  police: { low: ['p1_mtr', 'p1_fountain'], mid: ['p2_tsingma', 'p2_kaitak'], high: ['p3_icc', 'p3_tram'] },
+  post: { low: ['p1_mtr', 'p1_harbour'], mid: ['p2_airport', 'p2_kaitak'], high: ['p3_tram', 'p3_icc'] },
+  hospital: { low: ['p1_cafe', 'p1_library'], mid: ['p2_wongtaisin', 'p2_museum'], high: ['p3_chekung', 'p3_palace'] },
+  bus: { low: ['p1_mtr', 'p1_harbour'], mid: ['p2_tsingma', 'p2_kaitak'], high: ['p3_tram', 'p3_icc'] },
+  fire: { low: ['p1_harbour', 'p1_mtr'], mid: ['p2_tsingma', 'p2_airport'], high: ['p3_icc', 'p3_lionrock'] },
+  culture: { low: ['p1_library', 'p1_fountain'], mid: ['p2_museum', 'p2_wongtaisin'], high: ['p3_palace', 'p3_jao'] },
+  ocean: { low: ['p1_ocean', 'p1_harbour'], mid: ['p2_tsingma', 'p2_airport'], high: ['p3_taio', 'p3_stanley'] },
+};
 
 export function shuffle<T>(arr: readonly T[]): T[] {
   const a = [...arr];
@@ -35,10 +59,32 @@ export const QUIZ_BANKS: Record<string, QuizQuestion[]> = Object.fromEntries([
 
 export const HK_FUN_BANK: QuizQuestion[] = parseBank(HK_FUN_RAW);
 
-export function buildStandardQuiz(bankKey: string, count = 10): QuizQuestion[] {
-  const bank = QUIZ_BANKS[bankKey] ?? [];
-  return shuffle(bank)
-    .slice(0, Math.min(count, bank.length))
+export function resolveQuizBankPool(bankKey: string, gradeLevel: GradeLevel = 'low'): QuizQuestion[] {
+  if (QUIZ_BANKS[bankKey] && QUIZ_BANKS[bankKey].length > 0) {
+    return QUIZ_BANKS[bankKey];
+  }
+  const alias = QUIZ_BANK_ALIASES[bankKey];
+  if (alias) {
+    const keys = alias[gradeLevel] ?? alias.low;
+    const combined = keys.flatMap((k) => QUIZ_BANKS[k] ?? []);
+    if (combined.length > 0) return combined;
+  }
+  const prefix = gradeLevel === 'high' ? 'p3_' : gradeLevel === 'mid' ? 'p2_' : 'p1_';
+  const gradePool = Object.entries(QUIZ_BANKS)
+    .filter(([k]) => k.startsWith(prefix))
+    .flatMap(([, qs]) => qs);
+  if (gradePool.length > 0) return gradePool;
+  return Object.values(QUIZ_BANKS).flat();
+}
+
+export function buildStandardQuiz(
+  bankKey: string,
+  count = 10,
+  gradeLevel: GradeLevel = 'low'
+): QuizQuestion[] {
+  const pool = resolveQuizBankPool(bankKey, gradeLevel);
+  return shuffle(pool)
+    .slice(0, Math.min(count, pool.length))
     .map((q) => ({ ...q, options: shuffle(q.options) }));
 }
 

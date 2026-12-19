@@ -2,6 +2,7 @@ import {
   BRIDGES,
   CITY_ATMS,
   CITY_BUILDINGS,
+  CIVIC_PED_BRIDGE,
   CURVED_ROADS,
   DISTRICT_LIST,
   H_ROADS,
@@ -16,6 +17,7 @@ import {
   WORLD_H,
   WORLD_W,
 } from '../data/cityMap';
+import { DISCOVERY_ZONES } from '../data/stageBData';
 import type {
   ActiveMission,
   ActiveSideJob,
@@ -104,6 +106,15 @@ export function drawOpenWorldMiniMap(
   ctx.fillStyle = '#e2e8f0';
   for (const br of BRIDGES) {
     ctx.fillRect(br.x * sx, br.y * sy, Math.max(2, br.w * sx), Math.max(2, br.h * sy));
+  }
+  if (state.civicProjects?.includes('civic_ped_bridge')) {
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(
+      CIVIC_PED_BRIDGE.x * sx,
+      CIVIC_PED_BRIDGE.y * sy,
+      Math.max(3, CIVIC_PED_BRIDGE.w * sx),
+      Math.max(2, CIVIC_PED_BRIDGE.h * sy)
+    );
   }
 
   // Wooden Piers
@@ -250,6 +261,20 @@ export function drawOpenWorldMiniMap(
     ctx.arc(target.x * sx, target.y * sy, pulse, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+
+  // Soft exploration cloud fog over undiscovered remote zones
+  if (state.discoveredZones) {
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    for (const z of DISCOVERY_ZONES) {
+      if (!state.discoveredZones.includes(z.id)) {
+        ctx.fillRect(z.bounds.x * sx, z.bounds.y * sy, z.bounds.w * sx, z.bounds.h * sy);
+        ctx.fillStyle = 'rgba(71, 85, 105, 0.75)';
+        ctx.font = '900 7px "Noto Sans TC", sans-serif';
+        ctx.fillText('☁️ 未探索', (z.bounds.x + z.bounds.w / 2) * sx, (z.bounds.y + z.bounds.h / 2) * sy);
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+      }
+    }
   }
 
   // Co-op Partner dot

@@ -2,6 +2,7 @@ import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
+import { getCareerMasteryLevel } from '../engine/economyEngine';
 import {
   QUICK_CHAT_BUBBLES,
   type PeerConnStatus,
@@ -17,7 +18,9 @@ import type {
   LostItemState,
   MultiplayerMode,
   NearbyPrompt,
+  ParkingTicketAlert,
   StreetRaceState,
+  WeatherKind,
 } from '../types/game';
 
 export interface DpadState {
@@ -50,9 +53,17 @@ interface HUDProps {
   roomCode: string;
   partnerConnected: boolean;
   cameraPresetLabel: string;
+  skillCooldownSec?: number;
+  dayTime?: number;
+  weather?: WeatherKind;
+  sprintBoostSec?: number;
+  parkingAlert?: ParkingTicketAlert | null;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
   onCycleCameraPreset: () => void;
+  onUseJobSkill?: () => void;
+  onOpenPassport?: () => void;
+  onOpenCivicProjects?: () => void;
   onActionPress: () => void;
   onStartSideJob: () => void;
   onHonkHorn: () => void;
@@ -101,9 +112,17 @@ export function HUD({
   roomCode,
   partnerConnected,
   cameraPresetLabel,
+  skillCooldownSec = 0,
+  dayTime = 0.42,
+  weather = 'clear',
+  sprintBoostSec = 0,
+  parkingAlert = null,
   miniMapCanvasRef,
   dpadRef,
   onCycleCameraPreset,
+  onUseJobSkill,
+  onOpenPassport,
+  onOpenCivicProjects,
   onActionPress,
   onStartSideJob,
   onHonkHorn,
@@ -126,6 +145,17 @@ export function HUD({
   const [chatOpen, setChatOpen] = useState(false);
 
   const career = getCareerById(state.career);
+  const masteryLv = getCareerMasteryLevel(state.careerExp?.[state.career] ?? 0);
+  const isNight = dayTime >= 0.72 || dayTime < 0.18;
+  const isDusk = dayTime >= 0.62 && dayTime < 0.72;
+  const envBadgeText =
+    weather === 't3_rain'
+      ? '🌧️ 三號風球 2×小費'
+      : isNight
+        ? '🌙 夜市亮燈'
+        : isDusk
+          ? '🌇 維港黃昏'
+          : '☀️ 晴朗白天';
   const district = DISTRICTS[currentDistrict];
   const staminaPct = Math.round(Math.max(0, Math.min(100, state.stamina)));
   const staminaBarColor =
@@ -173,7 +203,7 @@ export function HUD({
             <span className="text-xl leading-none">{career.icon}</span>
             <div className="text-left leading-tight">
               <div className="text-[10px] font-black text-indigo-700">
-                {GRADE_LABEL[state.gradeLevel]}・{career.name}
+                {GRADE_LABEL[state.gradeLevel]}・{career.name} Lv.{masteryLv}
               </div>
               <div
                 id="hudDistrictName"
@@ -183,6 +213,19 @@ export function HUD({
               </div>
             </div>
           </button>
+
+          <div
+            id="hud-env-pill"
+            className={`text-[10px] font-black px-2 py-1 rounded-xl border ${
+              weather === 't3_rain'
+                ? 'bg-slate-700 border-sky-400 text-sky-100'
+                : isNight
+                  ? 'bg-indigo-950 border-amber-400 text-amber-200'
+                  : 'bg-sky-50 border-sky-300 text-sky-900'
+            }`}
+          >
+            {envBadgeText}
+          </div>
 
           <div
             className="flex items-center gap-1 bg-yellow-100 border border-yellow-400 rounded-xl px-2 py-1"
@@ -263,6 +306,52 @@ export function HUD({
 
         {/* Right Quick Action Bar */}
         <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end">
+          {onUseJobSkill && career.activeSkillName && (
+            <button
+              id="hud-job-skill-btn"
+              type="button"
+              onClick={onUseJobSkill}
+              disabled={skillCooldownSec > 0}
+              className={`btn-3d font-black rounded-2xl px-2.5 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 ${
+                skillCooldownSec > 0
+                  ? 'bg-slate-600 text-slate-300 border-slate-400 cursor-not-allowed'
+                  : 'bg-indigo-600 hover:bg-indigo-500 text-white border-amber-300 cursor-pointer'
+              }`}
+              title={`按 F 鍵施放職業技能：${career.activeSkillDesc ?? ''}`}
+            >
+              <span>{career.activeSkillIcon ?? '⚡'}</span>
+              <span className="hidden sm:inline">
+                {skillCooldownSec > 0 ? `${Math.ceil(skillCooldownSec)}s` : `${career.activeSkillName} (F)`}
+              </span>
+            </button>
+          )}
+
+          {onOpenPassport && (
+            <button
+              id="hud-passport-btn"
+              type="button"
+              onClick={onOpenPassport}
+              className="btn-3d bg-teal-600 text-white font-black rounded-2xl px-2.5 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-teal-300 cursor-pointer"
+              title="香港打卡護照與探索迷霧進度"
+            >
+              <span>🛂</span>
+              <span className="hidden xl:inline">護照</span>
+            </button>
+          )}
+
+          {onOpenCivicProjects && (
+            <button
+              id="hud-civic-btn"
+              type="button"
+              onClick={onOpenCivicProjects}
+              className="btn-3d bg-sky-700 text-white font-black rounded-2xl px-2.5 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 border-sky-300 cursor-pointer"
+              title="投資全城永久公共建設"
+            >
+              <span>🏗️</span>
+              <span className="hidden xl:inline">公建</span>
+            </button>
+          )}
+
           {state.whistleStars > 0 && (
             <button
               id="hud-whistle-stars"
@@ -372,8 +461,21 @@ export function HUD({
         </div>
       </header>
 
-      {/* Left Stack: 2P Room Badge + Active Mission / Side-Job / Race / Lost Item */}
+      {/* Left Stack: 2P Room Badge + Parking Ticket Alert + Sprint Boost + Active Mission */}
       <div className="pointer-events-none fixed top-24 sm:top-20 left-2.5 z-20 flex flex-col gap-2 max-w-sm">
+        {parkingAlert?.active && (
+          <div
+            id="hud-parking-alert"
+            className="pointer-events-auto rounded-2xl border-2 border-yellow-300 bg-rose-700/95 px-3 py-2 text-xs font-black text-white shadow-xl animate-pulse"
+          >
+            🚨 交通督導員派牛肉乾倒數 {Math.ceil(parkingAlert.timeLeftSec)} 秒！（{parkingAlert.zoneName}）快開走車輛或按空白鍵答題求情！
+          </div>
+        )}
+        {sprintBoostSec > 0 && (
+          <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-orange-600/95 px-2.5 py-1 text-[11px] font-black text-white w-fit">
+            <span>⚡ 衝刺加速中 {Math.ceil(sprintBoostSec)}s</span>
+          </div>
+        )}
         {mpMode !== 'solo' && (
           <div
             id="hud-mp-badge"

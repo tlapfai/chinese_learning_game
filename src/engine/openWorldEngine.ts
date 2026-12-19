@@ -99,9 +99,14 @@ export function isOnAsphaltRoad(x: number, y: number): boolean {
   return false;
 }
 
-export function isWalkableTerrain(x: number, y: number, allowPiers = true): boolean {
+export function isWalkableTerrain(
+  x: number,
+  y: number,
+  allowPiers = true,
+  includeCivicPed = false
+): boolean {
   if (x < 42 || x > WORLD_W - 42 || y < 42 || y > WORLD_H - 42) return false;
-  if (isOnBridge(x, y, -4)) return true;
+  if (isOnBridge(x, y, -4, includeCivicPed)) return true;
   if (isPointInMainland(x, y)) return true;
   if (allowPiers) {
     for (const pier of WOODEN_PIERS) {
@@ -144,9 +149,10 @@ export function collidesWithWorldObstacle(
   y: number,
   radius = 13,
   isLandVehicle = false,
-  allowNarrowTrail = true
+  allowNarrowTrail = true,
+  includeCivicPed = false
 ): boolean {
-  if (!isWalkableTerrain(x, y, !isLandVehicle)) return true;
+  if (!isWalkableTerrain(x, y, !isLandVehicle, includeCivicPed)) return true;
 
   // Block wide 4-wheeled cars from entering narrow mountain trail (walk / big bike / motorcycle allowed!)
   if (isLandVehicle && !allowNarrowTrail && isOnNarrowTrail(x, y, 2)) {
@@ -194,7 +200,8 @@ export function moveWithWallSlide(
   dy: number,
   radius: number,
   isLandVehicle = false,
-  allowNarrowTrail = true
+  allowNarrowTrail = true,
+  includeCivicPed = false
 ): { x: number; y: number; hitWall: boolean; hitNarrowTrail: boolean } {
   let nx = x;
   let ny = y;
@@ -202,7 +209,7 @@ export function moveWithWallSlide(
   let hitNarrowTrail = false;
 
   if (dx !== 0) {
-    if (!collidesWithWorldObstacle(nx + dx, ny, radius, isLandVehicle, allowNarrowTrail)) {
+    if (!collidesWithWorldObstacle(nx + dx, ny, radius, isLandVehicle, allowNarrowTrail, includeCivicPed)) {
       nx += dx;
     } else {
       hitWall = true;
@@ -212,7 +219,7 @@ export function moveWithWallSlide(
     }
   }
   if (dy !== 0) {
-    if (!collidesWithWorldObstacle(nx, ny + dy, radius, isLandVehicle, allowNarrowTrail)) {
+    if (!collidesWithWorldObstacle(nx, ny + dy, radius, isLandVehicle, allowNarrowTrail, includeCivicPed)) {
       ny += dy;
     } else {
       hitWall = true;
@@ -544,7 +551,8 @@ export function movePersonWithCollision(
   dy: number,
   radius: number,
   vehicles: WorldVehicle[],
-  ambientTraffic: TrafficCarEntity[]
+  ambientTraffic: TrafficCarEntity[],
+  includeCivicPed = false
 ): { x: number; y: number; hitWall: boolean; hitVehicle: boolean } {
   let nx = x;
   let ny = y;
@@ -552,7 +560,7 @@ export function movePersonWithCollision(
   let hitVehicle = false;
 
   if (dx !== 0) {
-    if (collidesWithWorldObstacle(nx + dx, ny, radius, false, true)) {
+    if (collidesWithWorldObstacle(nx + dx, ny, radius, false, true, includeCivicPed)) {
       hitWall = true;
     } else if (collidesWithAnyVehicle(nx + dx, ny, radius, vehicles, ambientTraffic)) {
       hitVehicle = true;
@@ -561,7 +569,7 @@ export function movePersonWithCollision(
     }
   }
   if (dy !== 0) {
-    if (collidesWithWorldObstacle(nx, ny + dy, radius, false, true)) {
+    if (collidesWithWorldObstacle(nx, ny + dy, radius, false, true, includeCivicPed)) {
       hitWall = true;
     } else if (collidesWithAnyVehicle(nx, ny + dy, radius, vehicles, ambientTraffic)) {
       hitVehicle = true;
@@ -868,7 +876,8 @@ export function createAmbientTraffic(): TrafficCarEntity[] {
 export function updateAmbientTraffic(
   cars: TrafficCarEntity[],
   dt: number,
-  vehicles?: WorldVehicle[]
+  vehicles?: WorldVehicle[],
+  sirenPos?: { x: number; y: number } | null
 ): void {
   for (const c of cars) {
     if (c.path && c.path.length >= 2) {
@@ -876,8 +885,11 @@ export function updateAmbientTraffic(
       const idx = c.segIdx ?? 0;
       const curX = c.x ?? c.path[idx].x;
       const curY = c.y ?? c.path[idx].y;
-      let blockedAhead = false;
-      if (vehicles) {
+      const yieldToSiren = Boolean(
+        sirenPos && Math.hypot(curX - sirenPos.x, curY - sirenPos.y) < 195
+      );
+      let blockedAhead = yieldToSiren;
+      if (vehicles && !blockedAhead) {
         const ang = c.angle ?? 0;
         const lx = curX + Math.cos(ang) * 44;
         const ly = curY + Math.sin(ang) * 44;
@@ -923,9 +935,12 @@ export function updateAmbientTraffic(
 
     const cx = c.axis === 'h' ? c.pos : c.laneCoord;
     const cy = c.axis === 'h' ? c.laneCoord : c.pos;
-    // Pause NPC traffic briefly if a player vehicle is directly ahead so they don't plow through!
-    let blockedAhead = false;
-    if (vehicles) {
+    // Pause NPC traffic briefly if a player vehicle is directly ahead or siren vehicle is near!
+    const yieldToSiren = Boolean(
+      sirenPos && Math.hypot(cx - sirenPos.x, cy - sirenPos.y) < 195
+    );
+    let blockedAhead = yieldToSiren;
+    if (vehicles && !blockedAhead) {
       const lookX = cx + (c.axis === 'h' ? c.dir * 42 : 0);
       const lookY = cy + (c.axis === 'v' ? c.dir * 42 : 0);
       for (const v of vehicles) {
@@ -1744,6 +1759,10 @@ export function detectNearbyPrompt(
         label = '🔧 進入「潮流修車噴漆廠」（改裝／換色消星）';
       } else if (b.kind === 'airport') {
         label = `✈️ 進入「${b.name}」（搭飛機 🪙100）`;
+      } else if (b.kind === 'civic_board') {
+        label = `🏗️ 進入「${b.name}」（投資全城公共建設）`;
+      } else if (b.kind === 'pet_shop') {
+        label = `🐾 進入「${b.name}」（領養識字寵物）`;
       } else if (b.interiorType) {
         label = `${b.icon} 進入「${b.name}」（${b.interiorLabel ?? '室內空間'}）`;
       } else if (shopState && shopState.pendingRent > 0) {

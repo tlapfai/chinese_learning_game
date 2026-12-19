@@ -12,15 +12,17 @@ export type DistrictId =
   | 'country_park';
 
 export type CareerId =
+  | 'police'
   | 'detective'
-  | 'chef'
-  | 'driver'
+  | 'doctor'
   | 'firefighter'
   | 'postman'
+  | 'chef'
+  | 'pilot'
+  | 'engineer'
+  | 'driver'
   | 'banker'
-  | 'police'
-  | 'librarian'
-  | 'pilot';
+  | 'librarian';
 
 export type WardrobeSlot = 'hat' | 'cape' | 'acc' | 'outfit';
 export type TransitMode = 'bus' | 'taxi';
@@ -31,6 +33,119 @@ export type RadioChannelId = 'news' | 'riddle' | 'deals';
 export type StationeryItemId = 'magnifier' | 'hourglass' | 'skip_pass';
 export type HornSoundId = 'classic' | 'melody' | 'bell';
 export type InteriorSceneId = 'mtr' | 'tunnel' | 'mall' | 'prison';
+
+// ===== STAGE B: LONG-TERM, WEATHER, FESTIVAL, PET & SPECIAL NPC TYPES =====
+export type CivicProjectId =
+  | 'civic_ped_bridge'
+  | 'civic_school_park'
+  | 'civic_ferris_wheel'
+  | 'civic_luxury_prison';
+
+export type HouseUpgradeId = 'multi_garage' | 'rooftop_garden' | 'trophy_room';
+export type PetId = 'shiba' | 'cat' | 'parrot' | 'mini_dino';
+export type DrivingTrailId = 'none' | 'stars' | 'rainbow' | 'neon' | 'sakura';
+export type WeatherKind = 'clear' | 't3_rain';
+export type FestivalMode = 'none' | 'cny' | 'midautumn' | 'dragonboat';
+
+export type DiscoveryZoneId =
+  | 'campus'
+  | 'market'
+  | 'park'
+  | 'civic'
+  | 'tsingyi'
+  | 'cheklapkok_taio'
+  | 'hk_island_park';
+
+export type SpecialNpcKind =
+  | 'informant'
+  | 'traffic_warden'
+  | 'lost_student'
+  | 'riddle_master'
+  | 'stray_pet'
+  | 'tourist'
+  | 'street_vendor'
+  | 'road_worker'
+  | 'cleaner'
+  | 'tycoon'
+  | 'rival_detective';
+
+export interface OwnedPetState {
+  id: PetId;
+  level: number;
+  happiness: number;
+  hasCollar: boolean;
+}
+
+export interface SpecialNpcEntity {
+  id: string;
+  kind: SpecialNpcKind;
+  name: string;
+  icon: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  walkPhase: number;
+  color: string;
+  bubbleText: string | null;
+  active: boolean;
+  cooldownSec: number;
+  petSpecies?: '花貓' | '柴犬' | '公園小猴';
+  route?: { x: number; y: number }[];
+  waypointIdx?: number;
+  stoppedSec?: number;
+  clearedUntil?: number;
+  targetBuildingId?: string;
+  clue?: string;
+  itemName?: string;
+}
+
+export interface WorldCollectibleItem {
+  id: string;
+  label: string;
+  icon: string;
+  char?: string;
+  word?: string;
+  x: number;
+  y: number;
+  collected: boolean;
+}
+
+export interface WorldEnvState {
+  dayTime: number; // 0..1 (0.22..0.62 day, 0.62..0.72 dusk, else night)
+  weather: WeatherKind;
+  festival: FestivalMode;
+  rainCards: WorldCollectibleItem[];
+  festivalItems: WorldCollectibleItem[];
+}
+
+export interface ParkingTicketAlert {
+  active: boolean;
+  vehicleUid: string;
+  wardenX: number;
+  wardenY: number;
+  timeLeftSec: number;
+  zoneName: string;
+}
+
+export interface RivalTreasureEvent {
+  active: boolean;
+  x: number;
+  y: number;
+  rivalX: number;
+  rivalY: number;
+  label: string;
+}
+
+export interface ActiveDeliveryStackItem {
+  id: string;
+  itemName: string;
+  targetBuildingId: string;
+  targetName: string;
+  rewardCoins: number;
+  timeLeftSec: number;
+}
 
 export type VehicleTypeId =
   | 'bike'
@@ -46,7 +161,13 @@ export type VehicleTypeId =
   | 'fire_truck'
   | 'speedboat'
   | 'fishing_boat'
-  | 'tour_boat';
+  | 'tour_boat'
+  // Collector HK Vehicles (Stage B)
+  | 'hk_tram'
+  | 'vintage_bus'
+  | 'red_minibus'
+  | 'luxury_yacht'
+  | 'prop_plane';
 
 export interface VehicleCatalogItem {
   id: VehicleTypeId;
@@ -63,6 +184,8 @@ export interface VehicleCatalogItem {
   accentColor: string;
   desc: string;
   sideJobKind?: 'fire' | 'ambulance' | 'icecream';
+  isCollector?: boolean;
+  isAircraft?: boolean;
 }
 
 export interface VehicleCustomization {
@@ -120,6 +243,8 @@ export interface RemotePlayerState {
   bubbleExpiresAt: number;
   ownedHouses: string[];
   savedHouseVehicles: SavedHouseVehicle[];
+  activePetId?: PetId | null;
+  activeTrail?: DrivingTrailId;
 }
 
 export interface SavedHouseVehicle {
@@ -272,7 +397,10 @@ export type LandmarkKind =
   | 'stadium'
   | 'convenience'
   | 'lookout'
-  | 'campsite';
+  | 'campsite'
+  | 'civic_board'
+  | 'pet_shop'
+  | 'gacha_kiosk';
 
 export interface CityBuilding {
   id: string;
@@ -619,6 +747,12 @@ export interface CareerDef {
   reqClears: number;
   perk: string;
   style: CareerStyle;
+  isCoreStageB?: boolean;
+  shopPrice?: number;
+  activeSkillName?: string;
+  activeSkillIcon?: string;
+  activeSkillDesc?: string;
+  skillCooldownSec?: number;
 }
 
 export interface WardrobeItem {
@@ -662,6 +796,7 @@ export interface GameState {
   totalClears: number;
   arrestCount: number;
   career: CareerId;
+  careerExp: Partial<Record<CareerId, number>>;
   ownedUniforms: CareerId[];
   soundOn: boolean;
   unlockAllCareers: boolean;
@@ -671,6 +806,7 @@ export interface GameState {
   unlockedVehicles: VehicleTypeId[];
   vehicleCustoms: Partial<Record<VehicleTypeId, VehicleCustomization>>;
   ownedHouses: string[];
+  houseUpgrades: Record<string, HouseUpgradeId[]>;
   savedHouseVehicles: SavedHouseVehicle[];
   ownedShops: Record<string, OwnedShopState>;
   inventory: Record<StationeryItemId, number>;
@@ -678,6 +814,19 @@ export interface GameState {
   cleanedGraffitiIds: string[];
   collectedRadicalIds: string[];
   claimedRadicalMilestones: number[];
+  civicProjects: CivicProjectId[];
+  ownedPets: Record<string, OwnedPetState>;
+  activePetId: PetId | null;
+  gachaOwnedIds: string[];
+  gachaShards: number;
+  gachaPity: number;
+  activeTrail: DrivingTrailId;
+  discoveredZones: DiscoveryZoneId[];
+  passportStamps: string[];
+  festivalMode: FestivalMode;
+  riddleBestStreak: number;
+  collectorTitleUnlocked: boolean;
+  chefMealsCount: number;
   whistleStars: number; // 0..5 polite inspector stars
   radioChannel: RadioChannelId;
   flashSaleBuildingId: string;
@@ -718,6 +867,11 @@ export interface PlayerState {
 export interface NearbyPrompt {
   kind:
     | 'npc'
+    | 'special_npc'
+    | 'roadwork'
+    | 'rain_card'
+    | 'festival_item'
+    | 'rival_chest'
     | 'building'
     | 'atm'
     | 'vehicle'
@@ -764,6 +918,17 @@ export type ActiveModal =
   | { type: 'sidejob_icecream'; streak: number }
   | { type: 'house'; houseId: string }
   | { type: 'interior'; scene: InteriorSceneId; entryBuildingId: string }
+  | { type: 'civic_projects' }
+  | { type: 'pet_shop' }
+  | { type: 'gacha' }
+  | { type: 'passport' }
+  | {
+      type: 'special_npc';
+      npcKind: SpecialNpcKind | 'chef_meal' | 'doctor_care' | 'cny_riddle' | 'midautumn_lantern';
+      npcId: string;
+      npcName: string;
+      extra?: Record<string, unknown>;
+    }
   | { type: 'clothing_shop' }
   | { type: 'bank'; sourceName: string }
   | { type: 'garage' }

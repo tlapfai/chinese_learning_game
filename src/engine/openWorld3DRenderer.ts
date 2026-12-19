@@ -5,6 +5,7 @@ import {
   CITY_BUILDINGS,
   CITY_HOUSES,
   CITY_NPCS,
+  CIVIC_PED_BRIDGE,
   CURVED_ROADS,
   DISTRICT_LIST,
   getTerrainElevation,
@@ -30,6 +31,7 @@ import {
   WORLD_W,
 } from '../data/cityMap';
 import { FACTION_GRAFFITI, FACTION_INFO, GOLDEN_RADICALS, STUNT_RAMPS } from '../data/sandboxData';
+import { DISCOVERY_ZONES } from '../data/stageBData';
 import { getVehicleSpec } from '../data/vehicles';
 import type {
   ActiveMission,
@@ -40,12 +42,17 @@ import type {
   GameState,
   InspectorEntity,
   LostItemState,
+  ParkingTicketAlert,
   PedestrianEntity,
+  PetId,
   PlayerState,
   RemotePlayerState,
+  RivalTreasureEvent,
   RobberEntity,
+  SpecialNpcEntity,
   StreetRaceState,
   TrafficCarEntity,
+  WorldEnvState,
   WorldVehicle,
 } from '../types/game';
 import { formatCountdown } from './miniMapRenderer';
@@ -56,8 +63,10 @@ import {
   createGuideArrow3D,
   createNpc3D,
   createPedestrian3D,
+  createPet3D,
   createQuizShield3D,
   createRobber3D,
+  createSpecialNpc3D,
   createVehicle3D,
   type Airplane3DHandle,
   type Character3DHandle,
@@ -86,6 +95,13 @@ export interface Stage2WorldExtras {
   raceInvitePos: { x: number; y: number } | null;
   flightAnim: FlightAnimState;
   remotePlayer: RemotePlayerState;
+  specialNpcs?: SpecialNpcEntity[];
+  worldEnv?: WorldEnvState;
+  petPos?: { x: number; y: number; angle: number };
+  policeHintPos?: { x: number; y: number; untilMs: number } | null;
+  detectiveVisionUntilMs?: number;
+  rivalTreasure?: RivalTreasureEvent | null;
+  parkingAlert?: ParkingTicketAlert | null;
 }
 
 interface BuildingHandle {
@@ -174,10 +190,26 @@ export class OpenWorld3DRenderer {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpNdc = new THREE.Vector2();
+
+  // Stage B dynamic 3D systems
+  private readonly civicGroups = new Map<string, THREE.Group>();
+  private ferrisWheelRotor: THREE.Group | null = null;
+  private rainLines: THREE.LineSegments | null = null;
+  private readonly fogPlanes = new Map<string, THREE.Mesh>();
+  private readonly specialNpcHandles = new Map<string, { group: THREE.Group; badge: DynamicLabelSprite }>();
+  private readonly collectibleSprites = new Map<string, DynamicLabelSprite>();
+  private rivalChestGroup: THREE.Group | null = null;
+  private localPetMesh: THREE.Group | null = null;
+  private localPetId: PetId | null = null;
+  private policeHintGroup: THREE.Group | null = null;
+  private trailPool: THREE.Mesh[] = [];
+  private trailIdx = 0;
+  private trailAccum = 0;
 
   private cameraPreset: CameraPreset = 'standard';
   private zoomMult = 1.0;
@@ -272,9 +304,9 @@ export class OpenWorld3DRenderer {
     canvas.style.height = '100%';
     container.appendChild(canvas);
 
-    // Bright daytime Hong Kong lighting
-    const hemi = new THREE.HemisphereLight('#e0f2fe', '#94a3b8', 1.15);
-    this.scene.add(hemi);
+    // Bright daytime Hong Kong lighting (smoothly modulated by Stage B Day/Night cycle)
+    this.hemiLight = new THREE.HemisphereLight('#e0f2fe', '#94a3b8', 1.15);
+    this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fffbeb', 1.25);
     this.sunLight.position.set(520, 760, 480);
@@ -300,6 +332,7 @@ export class OpenWorld3DRenderer {
     this.buildBuildings();
     this.buildStreetProps();
     this.buildNpcs();
+    this.buildStageBProps();
 
     // Dynamic singletons
     this.inspectorHandle = createVehicle3D('patrol_car', 46, 24, '#1e3a8a', '#fde047', '#facc15');
@@ -2452,7 +2485,384 @@ export class OpenWorld3DRenderer {
       this.guideArrow.group.visible = false;
     }
 
+    this.updateStageBVisuals(state, player, extras, nowMs, dt, t);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private buildStageBProps(): void {
+    // 1. Civic Project: Southern Pedestrian/Bike Shortcut Bridge
+    const pedBridge = new THREE.Group();
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(CIVIC_PED_BRIDGE.w, 6, CIVIC_PED_BRIDGE.h),
+      new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.6 })
+    );
+    deck.position.set(CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w / 2, 26, CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h / 2);
+    const railMat = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 });
+    const railN = new THREE.Mesh(new THREE.BoxGeometry(CIVIC_PED_BRIDGE.w, 8, 4), railMat);
+    railN.position.set(CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w / 2, 33, CIVIC_PED_BRIDGE.y + 2);
+    const railS = railN.clone();
+    railS.position.z = CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h - 2;
+    const pedSign = new DynamicLabelSprite(384, 72, false);
+    pedSign.update('🌉 青衣南步行捷徑橋', '#0c4a6e', '#fde047', '#fef08a', 120, 22);
+    pedSign.sprite.position.set(CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w / 2, 62, CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h / 2);
+    pedBridge.add(deck, railN, railS, pedSign.sprite);
+    pedBridge.visible = false;
+    this.scene.add(pedBridge);
+    this.civicGroups.set('civic_ped_bridge', pedBridge);
+
+    // 2. Civic Project: School Outdoor Reading Pavilion & Playground
+    const schoolPark = new THREE.Group();
+    const gazebo = new THREE.Mesh(
+      new THREE.CylinderGeometry(34, 34, 6, 8),
+      new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.7 })
+    );
+    gazebo.position.set(420, 6, 405);
+    const gRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(42, 26, 8),
+      new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.5 })
+    );
+    gRoof.position.set(420, 44, 405);
+    const gSign = new DynamicLabelSprite(384, 72, false);
+    gSign.update('📖 小學戶外圖書樂園', '#991b1b', '#fde047', '#ffffff', 110, 20);
+    gSign.sprite.position.set(420, 74, 405);
+    schoolPark.add(gazebo, gRoof, gSign.sprite);
+    schoolPark.visible = false;
+    this.scene.add(schoolPark);
+    this.civicGroups.set('civic_school_park', schoolPark);
+
+    // 3. Civic Project: Rotating 3D Victoria Harbour Ferris Wheel
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(2660, 0, 1120);
+    const legMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.4 });
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(10, 140, 10), legMat);
+    legL.position.set(-22, 70, 0);
+    legL.rotation.z = -0.18;
+    const legR = legL.clone();
+    legR.position.x = 22;
+    legR.rotation.z = 0.18;
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 128, 0);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(82, 5, 10, 28),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    rotor.add(rim);
+    const podColors = ['#ef4444', '#facc15', '#10b981', '#ec4899', '#8b5cf6', '#f97316'];
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(2, 82, 2), legMat);
+      spoke.position.set(Math.cos(ang) * 41, Math.sin(ang) * 41, 0);
+      spoke.rotation.z = ang - Math.PI / 2;
+      const pod = new THREE.Mesh(
+        new THREE.BoxGeometry(12, 12, 12),
+        new THREE.MeshBasicMaterial({ color: podColors[i % podColors.length] })
+      );
+      pod.position.set(Math.cos(ang) * 82, Math.sin(ang) * 82, 0);
+      rotor.add(spoke, pod);
+    }
+    const fwSign = new DynamicLabelSprite(384, 72, false);
+    fwSign.update('🎡 維港海濱摩天輪', '#0f172a', '#38bdf8', '#fde047', 110, 22);
+    fwSign.sprite.position.set(0, 228, 0);
+    wheelGroup.add(legL, legR, rotor, fwSign.sprite);
+    wheelGroup.visible = false;
+    this.scene.add(wheelGroup);
+    this.civicGroups.set('civic_ferris_wheel', wheelGroup);
+    this.ferrisWheelRotor = rotor;
+
+    // 4. Civic Project: Luxury Twin Prison Dome
+    const luxPrison = new THREE.Group();
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(42, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.25, metalness: 0.7 })
+    );
+    dome.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 54, PRISON_CELL.y + PRISON_CELL.h / 2);
+    const lSign = new DynamicLabelSprite(384, 72, false);
+    lSign.update('👑 豪華雙人模範監倉', '#1e3a8a', '#facc15', '#fef08a', 115, 22);
+    lSign.sprite.position.set(PRISON_CELL.x + PRISON_CELL.w / 2, 108, PRISON_CELL.y + PRISON_CELL.h / 2);
+    luxPrison.add(dome, lSign.sprite);
+    luxPrison.visible = false;
+    this.scene.add(luxPrison);
+    this.civicGroups.set('civic_luxury_prison', luxPrison);
+
+    // 5. 3D T3 Rain Streak Field (follows camera focus)
+    const rainCount = 340;
+    const rainPositions = new Float32Array(rainCount * 6);
+    for (let i = 0; i < rainCount; i++) {
+      const rx = (Math.random() - 0.5) * 1400;
+      const ry = Math.random() * 420;
+      const rz = (Math.random() - 0.5) * 1100;
+      rainPositions[i * 6] = rx;
+      rainPositions[i * 6 + 1] = ry;
+      rainPositions[i * 6 + 2] = rz;
+      rainPositions[i * 6 + 3] = rx - 8;
+      rainPositions[i * 6 + 4] = ry - 26;
+      rainPositions[i * 6 + 5] = rz + 6;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    this.rainLines = new THREE.LineSegments(
+      rainGeo,
+      new THREE.LineBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.62 })
+    );
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // 6. Soft translucent Exploration Fog Planes over undiscovered remote zones
+    for (const z of DISCOVERY_ZONES) {
+      if (z.id !== 'cheklapkok_taio' && z.id !== 'hk_island_park') continue;
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(z.bounds.w, z.bounds.h),
+        new THREE.MeshBasicMaterial({
+          color: '#e2e8f0',
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        })
+      );
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(z.bounds.x + z.bounds.w / 2, 165, z.bounds.y + z.bounds.h / 2);
+      plane.visible = false;
+      this.scene.add(plane);
+      this.fogPlanes.set(z.id, plane);
+    }
+
+    // 7. Rival Detective Treasure Chest
+    const chest = new THREE.Group();
+    const cBox = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 18, 18),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.5, roughness: 0.3 })
+    );
+    cBox.position.y = 10;
+    const cBadge = new DynamicLabelSprite(256, 60, false);
+    cBadge.update('💎 限時寶箱！', '#78350f', '#fde047', '#fef08a', 76, 18);
+    cBadge.sprite.position.y = 36;
+    chest.add(cBox, cBadge.sprite);
+    chest.visible = false;
+    this.scene.add(chest);
+    this.rivalChestGroup = chest;
+
+    // 8. Police / Detective ground hint ring (3D ONLY — NEVER on mini-map!)
+    const hint = new THREE.Group();
+    const hRing = new THREE.Mesh(
+      new THREE.RingGeometry(24, 34, 24),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+    );
+    hRing.rotation.x = -Math.PI / 2;
+    hRing.position.y = 4.5;
+    const hLabel = new DynamicLabelSprite(256, 60, false);
+    hLabel.update('👣 可疑腳印方向', '#0c4a6e', '#38bdf8', '#e0f2fe', 78, 16);
+    hLabel.sprite.position.y = 26;
+    hint.add(hRing, hLabel.sprite);
+    hint.visible = false;
+    this.scene.add(hint);
+    this.policeHintGroup = hint;
+
+    // 9. Lightweight Driving Trail Sparkle Pool
+    const trailGeo = new THREE.SphereGeometry(4.5, 6, 6);
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(
+        trailGeo,
+        new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0 })
+      );
+      m.visible = false;
+      this.scene.add(m);
+      this.trailPool.push(m);
+    }
+  }
+
+  private updateStageBVisuals(
+    state: GameState,
+    player: PlayerState,
+    extras: Stage2WorldExtras,
+    nowMs: number,
+    dt: number,
+    t: number
+  ): void {
+    // 1. Day/Night & Weather Lighting Cycle
+    const env = extras.worldEnv;
+    const dayTime = env?.dayTime ?? 0.42;
+    const isRain = env?.weather === 't3_rain';
+    const isNight = dayTime >= 0.72 || dayTime < 0.18;
+    const isDusk = dayTime >= 0.62 && dayTime < 0.72;
+
+    if (isRain) {
+      (this.scene.background as THREE.Color).set('#475569');
+      (this.scene.fog as THREE.Fog).color.set('#64748b');
+      this.sunLight.intensity = 0.65;
+      this.sunLight.color.set('#cbd5e1');
+      this.hemiLight.intensity = 0.85;
+    } else if (isNight) {
+      (this.scene.background as THREE.Color).set('#0f172a');
+      (this.scene.fog as THREE.Fog).color.set('#1e293b');
+      this.sunLight.intensity = 0.45;
+      this.sunLight.color.set('#93c5fd');
+      this.hemiLight.intensity = 0.72;
+    } else if (isDusk) {
+      (this.scene.background as THREE.Color).set('#fb923c');
+      (this.scene.fog as THREE.Fog).color.set('#fdba74');
+      this.sunLight.intensity = 0.95;
+      this.sunLight.color.set('#fed7aa');
+      this.hemiLight.intensity = 0.95;
+    } else {
+      (this.scene.background as THREE.Color).set('#7dd3fc');
+      (this.scene.fog as THREE.Fog).color.set('#bae6fd');
+      this.sunLight.intensity = 1.25;
+      this.sunLight.color.set('#fffbeb');
+      this.hemiLight.intensity = 1.15;
+    }
+
+    // 2. Rain Streak Animation
+    if (this.rainLines) {
+      this.rainLines.visible = isRain;
+      if (isRain) {
+        this.rainLines.position.set(this.camFocusX, 0, this.camFocusZ);
+        const attr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < attr.count; i += 2) {
+          let y = attr.getY(i) - 420 * dt;
+          if (y < 0) y = 420;
+          attr.setY(i, y);
+          attr.setY(i + 1, y - 26);
+        }
+        attr.needsUpdate = true;
+      }
+    }
+
+    // 3. Toggle Permanent Civic Projects & Animate Ferris Wheel
+    this.civicGroups.forEach((grp, id) => {
+      grp.visible = Boolean(state.civicProjects?.includes(id as import('../types/game').CivicProjectId));
+    });
+    if (this.ferrisWheelRotor && this.civicGroups.get('civic_ferris_wheel')?.visible) {
+      this.ferrisWheelRotor.rotation.z = t * 0.28;
+    }
+
+    // 4. Toggle Exploration Fog Cloud Planes
+    this.fogPlanes.forEach((plane, zoneId) => {
+      plane.visible = !state.discoveredZones?.includes(zoneId as import('../types/game').DiscoveryZoneId);
+    });
+
+    // 5. Render Special NPCs (viewport culled)
+    const cullX = 1650 * this.zoomMult;
+    const cullZ = 1280 * this.zoomMult;
+    if (extras.specialNpcs) {
+      for (const npc of extras.specialNpcs) {
+        let handle = this.specialNpcHandles.get(npc.id);
+        if (!handle) {
+          const group = createSpecialNpc3D(npc.kind, npc.color);
+          const badge = new DynamicLabelSprite(320, 64, false);
+          badge.sprite.position.set(0, 44, 0);
+          group.add(badge.sprite);
+          this.scene.add(group);
+          handle = { group, badge };
+          this.specialNpcHandles.set(npc.id, handle);
+        }
+        const near =
+          Math.abs(npc.x - this.camFocusX) <= cullX &&
+          Math.abs(npc.y - this.camFocusZ) <= cullZ;
+        handle.group.visible = npc.active && near;
+        if (handle.group.visible) {
+          const elev = getTerrainElevation(npc.x, npc.y, state.civicProjects?.includes('civic_ped_bridge'));
+          handle.group.position.set(npc.x, elev + Math.abs(Math.sin(npc.walkPhase)) * 2.5, npc.y);
+          handle.badge.update(`${npc.icon} ${npc.name}`, '#0f172a', '#fde047', '#ffffff', 76, 15);
+        }
+      }
+    }
+
+    // 6. Active Pet Companion
+    const wantPet = state.activePetId ?? null;
+    if (wantPet !== this.localPetId) {
+      if (this.localPetMesh) {
+        this.scene.remove(this.localPetMesh);
+        this.localPetMesh = null;
+      }
+      this.localPetId = wantPet;
+      if (wantPet) {
+        this.localPetMesh = createPet3D(wantPet);
+        this.scene.add(this.localPetMesh);
+      }
+    }
+    if (this.localPetMesh && extras.petPos) {
+      const pElev = getTerrainElevation(
+        extras.petPos.x,
+        extras.petPos.y,
+        state.civicProjects?.includes('civic_ped_bridge')
+      );
+      this.localPetMesh.position.set(
+        extras.petPos.x,
+        pElev + (wantPet === 'parrot' ? 16 + Math.sin(t * 7) * 3 : Math.abs(Math.sin(t * 8)) * 2),
+        extras.petPos.y
+      );
+      this.localPetMesh.rotation.y = -extras.petPos.angle;
+    }
+
+    // 7. Rival Chest
+    if (this.rivalChestGroup) {
+      this.rivalChestGroup.visible = Boolean(extras.rivalTreasure?.active);
+      if (extras.rivalTreasure?.active) {
+        this.rivalChestGroup.position.set(extras.rivalTreasure.x, Math.sin(t * 4) * 3, extras.rivalTreasure.y);
+      }
+    }
+
+    // 8. Rain & Festival Collectibles
+    const allItems = [...(env?.rainCards ?? []), ...(env?.festivalItems ?? [])];
+    const activeIds = new Set<string>();
+    for (const item of allItems) {
+      if (item.collected) continue;
+      activeIds.add(item.id);
+      let sp = this.collectibleSprites.get(item.id);
+      if (!sp) {
+        sp = new DynamicLabelSprite(256, 64, false);
+        sp.update(`${item.icon} ${item.label}`, '#1e3a8a', '#fde047', '#ffffff', 64, 16);
+        this.scene.add(sp.sprite);
+        this.collectibleSprites.set(item.id, sp);
+      }
+      sp.setVisible(true);
+      sp.sprite.position.set(item.x, 22 + Math.sin(t * 5 + item.x) * 4, item.y);
+    }
+    this.collectibleSprites.forEach((sp, id) => {
+      if (!activeIds.has(id)) sp.setVisible(false);
+    });
+
+    // 9. Police / Detective Ground Hint Ring
+    if (this.policeHintGroup) {
+      const ph = extras.policeHintPos;
+      const showHint = Boolean(ph && nowMs < ph.untilMs);
+      this.policeHintGroup.visible = showHint;
+      if (showHint && ph) {
+        this.policeHintGroup.position.set(ph.x, 0, ph.y);
+        this.policeHintGroup.rotation.y = t * 1.4;
+      }
+    }
+
+    // 10. Driving Trail FX Sparkles (from Gacha!)
+    if (player.drivingVehicleUid && state.activeTrail && state.activeTrail !== 'none') {
+      this.trailAccum += dt;
+      if (this.trailAccum >= 0.08) {
+        this.trailAccum = 0;
+        const m = this.trailPool[this.trailIdx % this.trailPool.length];
+        this.trailIdx++;
+        const palette =
+          state.activeTrail === 'rainbow'
+            ? ['#ef4444', '#facc15', '#10b981', '#38bdf8', '#a855f7'][this.trailIdx % 5]
+            : state.activeTrail === 'neon'
+              ? '#22d3ee'
+              : state.activeTrail === 'sakura'
+                ? '#f472b6'
+                : '#fde047';
+        (m.material as THREE.MeshBasicMaterial).color.set(palette);
+        (m.material as THREE.MeshBasicMaterial).opacity = 0.85;
+        m.position.set(player.x, 8, player.y);
+        m.scale.setScalar(1);
+        m.visible = true;
+      }
+    }
+    for (const m of this.trailPool) {
+      if (!m.visible) continue;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, mat.opacity - dt * 1.6);
+      m.position.y += dt * 14;
+      m.scale.multiplyScalar(0.97);
+      if (mat.opacity <= 0.02) m.visible = false;
+    }
   }
 
   public dispose(): void {

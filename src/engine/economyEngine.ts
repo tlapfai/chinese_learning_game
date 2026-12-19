@@ -61,6 +61,23 @@ export function canClaimFreeBiscuit(state: GameState): boolean {
   return state.coins < 8 && state.bankBalance < 8 && state.stamina < 25;
 }
 
+export const CAREER_EXP_THRESHOLDS = [0, 3, 7, 13, 20] as const;
+
+export function getCareerMasteryLevel(exp = 0): 1 | 2 | 3 | 4 | 5 {
+  if (exp >= 20) return 5;
+  if (exp >= 13) return 4;
+  if (exp >= 7) return 3;
+  if (exp >= 3) return 2;
+  return 1;
+}
+
+export function getCareerNextThreshold(exp = 0): number {
+  for (const t of CAREER_EXP_THRESHOLDS) {
+    if (exp < t) return t;
+  }
+  return 20;
+}
+
 export function resolveRewardCompletion(
   prevState: GameState,
   title: string,
@@ -68,10 +85,32 @@ export function resolveRewardCompletion(
   baseCoins: number,
   starsEarned: number,
   missionId?: string,
-  bonusNote?: string
+  bonusNote?: string,
+  weatherMultiplier = 1
 ): { nextState: GameState; summary: MissionCompletionSummary } {
-  const careerBonus = getCareerClearBonus(prevState.career, missionType, baseCoins);
-  const coinsEarned = baseCoins + careerBonus;
+  const curExp = prevState.careerExp?.[prevState.career] ?? 0;
+  const masteryLv = getCareerMasteryLevel(curExp);
+  const rawCareerBonus = getCareerClearBonus(prevState.career, missionType, baseCoins);
+  const careerBonus = Math.round(rawCareerBonus * (1 + (masteryLv - 1) * 0.08));
+  const luxuryPrisonBonus =
+    missionType === 'arrest' && prevState.civicProjects?.includes('civic_luxury_prison') ? 20 : 0;
+  const effectiveBase =
+    missionType === 'delivery' ? Math.round(baseCoins * weatherMultiplier) : baseCoins;
+  const coinsEarned = effectiveBase + careerBonus + luxuryPrisonBonus;
+
+  const isMatchingJob =
+    (prevState.career === 'police' && missionType === 'arrest') ||
+    (prevState.career === 'detective' && (missionType === 'typo_patrol' || missionType === 'radical_hunt')) ||
+    (prevState.career === 'postman' && (missionType === 'delivery' || missionType === 'event')) ||
+    (prevState.career === 'firefighter' && missionType === 'sidejob') ||
+    (prevState.career === 'chef' && missionType === 'sidejob') ||
+    (prevState.career === 'doctor' && missionType === 'sidejob') ||
+    (prevState.career === 'pilot' && missionType === 'delivery') ||
+    (prevState.career === 'engineer' && missionType === 'event');
+  const expGain = isMatchingJob ? 2 : 1;
+  const nextExp = curExp + expGain;
+  const nextLv = getCareerMasteryLevel(nextExp);
+  const nextCareerExp = { ...(prevState.careerExp ?? {}), [prevState.career]: nextExp };
 
   const nextStars = prevState.stars + starsEarned;
   const nextHonorLevel = computeHonorLevel(nextStars);
@@ -79,7 +118,7 @@ export function resolveRewardCompletion(
   const nextTotalClears = prevState.totalClears + 1;
   const nextArrestCount =
     missionType === 'arrest' ? prevState.arrestCount + 1 : prevState.arrestCount;
-  const nextStamina = Math.max(10, Math.round(prevState.stamina - 4));
+  const nextStamina = Math.max(10, Math.round(prevState.stamina - (prevState.career === 'doctor' ? 2 : 4)));
 
   const rate = getBankInterestRate(prevState.career);
   const interestRatePct = Math.round(rate * 100);
@@ -104,10 +143,13 @@ export function resolveRewardCompletion(
       ? [...prevState.completedMissionIds, missionId]
       : prevState.completedMissionIds;
 
-  const careerLabel =
-    careerBonus > 0
-      ? `制服加成 +${careerBonus} 🪙${bonusNote ? ` · ${bonusNote}` : ''}`
-      : bonusNote;
+  const notes: string[] = [];
+  if (careerBonus > 0) notes.push(`Lv.${masteryLv} 制服加成 +${careerBonus} 🪙`);
+  if (luxuryPrisonBonus > 0) notes.push(`豪華監倉獎勵 +${luxuryPrisonBonus} 🪙`);
+  if (weatherMultiplier > 1 && missionType === 'delivery') notes.push('三號風球 2×快遞小費！');
+  if (nextLv > masteryLv) notes.push(`🎖️ 職業熟練度升至 Lv.${nextLv}！`);
+  if (bonusNote) notes.push(bonusNote);
+  const careerLabel = notes.length > 0 ? notes.join(' · ') : undefined;
 
   const nextState: GameState = {
     ...prevState,
@@ -119,6 +161,7 @@ export function resolveRewardCompletion(
     stamina: nextStamina,
     totalClears: nextTotalClears,
     arrestCount: nextArrestCount,
+    careerExp: nextCareerExp,
     completedMissionIds: nextCompleted,
   };
 

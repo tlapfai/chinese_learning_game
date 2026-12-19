@@ -18,7 +18,7 @@ export function VehicleShopModal({
   onToast,
   onClose,
 }: VehicleShopModalProps) {
-  const landVehicles = VEHICLE_CATALOG.filter((v) => v.category === 'land');
+  const landVehicles = VEHICLE_CATALOG.filter((v) => v.category === 'land' && !v.isCollector);
   const boats = VEHICLE_CATALOG.filter((v) => v.category === 'boat');
 
   const handleSelect = (id: VehicleTypeId, name: string, price: number) => {
@@ -105,10 +105,52 @@ export function VehicleShopModal({
           })}
         </div>
 
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs sm:text-sm font-black text-amber-900">
+              🏆 香港典藏載具圖鑑（{VEHICLE_CATALOG.filter((v) => v.isCollector && state.unlockedVehicles.includes(v.id)).length} / 5）
+            </span>
+            {state.collectorTitleUnlocked && (
+              <span className="bg-amber-400 text-amber-950 px-2.5 py-0.5 rounded-full text-[10px] font-black">
+                👑 已獲「香港典藏車神」稱號！
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {VEHICLE_CATALOG.filter((v) => v.isCollector).map((v) => {
+              const owned = state.unlockedVehicles.includes(v.id);
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => handleSelect(v.id, v.name, v.price)}
+                  className={`btn-3d rounded-xl border-2 p-2.5 text-left flex items-center justify-between gap-2 cursor-pointer ${
+                    owned ? 'bg-white border-emerald-400' : 'bg-white border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  <div>
+                    <div className="font-black text-xs text-slate-900">
+                      {v.icon} {v.name}
+                    </div>
+                    <div className="text-[10px] font-bold text-slate-500">{v.desc}</div>
+                  </div>
+                  <span
+                    className={`text-[10px] font-black px-2 py-1 rounded-lg shrink-0 ${
+                      owned ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'
+                    }`}
+                  >
+                    {owned ? (v.category === 'boat' ? '已擁有' : '召喚') : `🪙 ${v.price}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="bg-sky-50 border-2 border-sky-200 rounded-2xl p-3">
           <div className="text-xs font-black text-sky-900 mb-2">⚓ 海濱碼頭停泊船隻一覽（步行至東側木造碼頭即可登船）</div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {boats.map((b) => (
+            {boats.filter((b) => !b.isCollector).map((b) => (
               <div key={b.id} className="bg-white rounded-xl border border-sky-200 p-2.5 text-xs">
                 <div className="font-black text-slate-900">
                   {b.icon} {b.name}

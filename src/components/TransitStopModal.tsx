@@ -26,7 +26,8 @@ export function TransitStopModal({
 }: TransitStopModalProps) {
   const fromStop = TRANSIT_STOPS.find((s) => s.id === currentStopId) ?? TRANSIT_STOPS[0];
   const isBus = mode === 'bus';
-  const fare = career === 'driver' ? 0 : isBus ? 2 : 5;
+  const isFree = career === 'driver' || career === 'postman';
+  const fare = isFree ? 0 : isBus ? 2 : 5;
 
   const handlePick = (st: TransitStopDef) => {
     if (coins < fare) {
@@ -47,7 +48,7 @@ export function TransitStopModal({
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-slate-50 space-y-3.5">
         <div className="bg-white border-2 border-amber-300 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs sm:text-sm font-black text-slate-700 flex-1">
-            請認出正確的繁體中文站名並付費上車（車費：{fare === 0 ? '車長免費' : `🪙 ${fare}`}｜目前現金：🪙 {coins}）
+            請認出正確的繁體中文站名並付費上車（車費：{fare === 0 ? (career === 'postman' ? '郵差免費' : '車長免費') : `🪙 ${fare}`}｜目前現金：🪙 {coins}）
           </div>
           <button
             type="button"

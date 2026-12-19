@@ -12,6 +12,8 @@ interface InteriorLayerModalProps {
   onOpenBank: () => void;
   onOpenClothing: () => void;
   onOpenStationery: () => void;
+  onOpenGacha?: () => void;
+  onOpenPetShop?: () => void;
   onEatFood: (price: number, staminaGain: number) => boolean;
   onToast: (msg: string) => void;
   onClose: () => void;
@@ -34,11 +36,13 @@ export function InteriorLayerModal({
   onOpenBank,
   onOpenClothing,
   onOpenStationery,
+  onOpenGacha,
+  onOpenPetShop,
   onEatFood,
   onToast,
   onClose,
 }: InteriorLayerModalProps) {
-  const mtrFee = state.career === 'driver' ? 0 : 10;
+  const mtrFee = state.career === 'driver' || state.career === 'postman' ? 0 : 10;
 
   if (scene === 'mtr') {
     return (
@@ -163,6 +167,30 @@ export function InteriorLayerModal({
               <div className="font-black text-sm">商場 ATM 提款機</div>
               <div className="text-[11px] opacity-90">安全存款／提款／轉帳</div>
             </button>
+            {onOpenGacha && (
+              <button
+                type="button"
+                data-testid="mall-gacha-btn"
+                onClick={onOpenGacha}
+                className="btn-3d bg-fuchsia-600 hover:bg-fuchsia-500 text-white rounded-2xl p-4 text-left cursor-pointer"
+              >
+                <div className="text-2xl mb-1">🎰</div>
+                <div className="font-black text-sm">漢字盲盒扭蛋機</div>
+                <div className="text-[11px] opacity-90">海報／車漆／光點尾跡</div>
+              </button>
+            )}
+            {onOpenPetShop && (
+              <button
+                type="button"
+                data-testid="mall-petshop-btn"
+                onClick={onOpenPetShop}
+                className="btn-3d bg-amber-500 hover:bg-amber-400 text-white rounded-2xl p-4 text-left cursor-pointer"
+              >
+                <div className="text-2xl mb-1">🐾</div>
+                <div className="font-black text-sm">識字寵物專櫃</div>
+                <div className="text-[11px] opacity-90">柴犬／花貓／鸚鵡／小恐龍</div>
+              </button>
+            )}
           </div>
         </div>
       </ModalFrame>
@@ -170,9 +198,14 @@ export function InteriorLayerModal({
   }
 
   // scene === 'prison'
+  const isLuxuryPrison = state.civicProjects?.includes('civic_luxury_prison');
   return (
     <ModalFrame>
-      <ModalHeader bgClass="bg-slate-800" title="🔒 警局監獄內部（第二層羈押室）" onClose={onClose} />
+      <ModalHeader
+        bgClass={isLuxuryPrison ? 'bg-blue-800' : 'bg-slate-800'}
+        title={isLuxuryPrison ? '👑 豪華雙人模範監獄內部（+20 🪙 津貼）' : '🔒 警局監獄內部（第二層羈押室）'}
+        onClose={onClose}
+      />
       <div className="p-4 sm:p-5 bg-slate-100 space-y-4">
         <div className="bg-blue-900 text-blue-100 rounded-2xl p-3 text-xs sm:text-sm font-bold">
           全城永遠只有 2 名條紋衣神秘人。穿上警察制服在街上抓捕並答對中文題，即可押送進這裡關押整整 <strong>2 分鐘</strong>！

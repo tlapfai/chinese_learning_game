@@ -256,7 +256,7 @@ export function createVehicle3D(
     const tl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.8, 6.5), taillightMat);
     tl.position.set(-w / 2 + 3, 18, 0);
     group.add(engine, tank, seat, fairing, visor, exhaust, handleBar, hl, tl);
-  } else if (kind === 'tram') {
+  } else if (kind === 'tram' || kind === 'hk_tram') {
     // ===== CLASSIC HK DOUBLE-DECKER DING-DING TRAM =====
     const lower = makeShadowMesh(new THREE.BoxGeometry(w, 13, h - 1), bodyMat);
     lower.position.set(0, 8, 0);
@@ -271,6 +271,71 @@ export function createVehicle3D(
     const pole = makeShadowMesh(new THREE.CylinderGeometry(0.9, 1.2, 10, 8), darkMat, false, false);
     pole.position.set(0, 33, 0);
     group.add(lower, upper, winBand1, winBand2, roof, pole);
+  } else if (kind === 'prop_plane') {
+    // ===== MINI PROPELLER AIRCRAFT (Stage B Collector & Pilot!) =====
+    const fuselage = makeShadowMesh(new THREE.BoxGeometry(w * 0.86, 11, 13), bodyMat);
+    fuselage.position.set(0, 14, 0);
+    const wings = makeShadowMesh(new THREE.BoxGeometry(16, 2.2, h), makeStdMat('#ffffff', 0.4));
+    wings.position.set(4, 15.5, 0);
+    const tail = makeShadowMesh(new THREE.BoxGeometry(10, 11, 2.6), accentMat);
+    tail.position.set(-w * 0.36, 21, 0);
+    const tailWing = makeShadowMesh(new THREE.BoxGeometry(8, 2, 22), makeStdMat('#ffffff', 0.4));
+    tailWing.position.set(-w * 0.36, 17, 0);
+    const canopy = makeShadowMesh(new THREE.BoxGeometry(16, 7, 10.5), glassMat, false, false);
+    canopy.position.set(2, 21, 0);
+    const prop = makeShadowMesh(new THREE.BoxGeometry(2, 20, 3.2), darkMat, false, false);
+    prop.position.set(w * 0.45, 14, 0);
+    prop.name = 'spinner_prop';
+    const wGeo = new THREE.CylinderGeometry(4, 4, 3, 10);
+    wGeo.rotateX(Math.PI / 2);
+    const lw = makeShadowMesh(wGeo, tireMat);
+    lw.position.set(6, 4.5, 11);
+    const rw = lw.clone();
+    rw.position.z = -11;
+    group.add(fuselage, wings, tail, tailWing, canopy, prop, lw, rw);
+  } else if (kind === 'luxury_yacht') {
+    // ===== LUXURY VICTORIA HARBOUR YACHT =====
+    const hull = makeShadowMesh(new THREE.BoxGeometry(w * 0.92, 9, h - 2), bodyMat);
+    hull.position.set(-2, 5.5, 0);
+    const bow = makeShadowMesh(new THREE.ConeGeometry(h * 0.46, 18, 4), bodyMat);
+    bow.rotation.z = -Math.PI / 2;
+    bow.rotation.x = Math.PI / 4;
+    bow.position.set(w * 0.46, 5.5, 0);
+    const deck1 = makeShadowMesh(new THREE.BoxGeometry(w * 0.68, 9, h * 0.72), roofMat);
+    deck1.position.set(-4, 13.5, 0);
+    const deck2 = makeShadowMesh(new THREE.BoxGeometry(w * 0.42, 7.5, h * 0.56), makeStdMat('#ffffff', 0.35));
+    deck2.position.set(-8, 21, 0);
+    const goldStripe = makeShadowMesh(new THREE.BoxGeometry(w * 0.92, 1.8, h - 1.2), accentMat, false, false);
+    goldStripe.position.set(-2, 8.2, 0);
+    const glass = makeShadowMesh(new THREE.BoxGeometry(w * 0.48, 4, h * 0.76), glassMat, false, false);
+    glass.position.set(1, 14.5, 0);
+    group.add(hull, bow, deck1, deck2, goldStripe, glass);
+  } else if (kind === 'vintage_bus') {
+    // ===== RETRO HK DOUBLE-DECKER BUS =====
+    const lower = makeShadowMesh(new THREE.BoxGeometry(w, 12.5, h - 1), bodyMat);
+    lower.position.set(0, 8, 0);
+    const stripe = makeShadowMesh(new THREE.BoxGeometry(w + 0.5, 2.2, h - 0.5), makeStdMat('#fef3c7', 0.5), false, false);
+    stripe.position.set(0, 14.2, 0);
+    const upper = makeShadowMesh(new THREE.BoxGeometry(w * 0.98, 11.5, h - 1.4), bodyMat);
+    upper.position.set(0, 20.5, 0);
+    const roof = makeShadowMesh(new THREE.BoxGeometry(w * 0.96, 2.2, h - 1.8), makeStdMat('#fef3c7', 0.5));
+    roof.position.set(0, 27, 0);
+    const win1 = makeShadowMesh(new THREE.BoxGeometry(w * 0.88, 5, h - 0.7), glassMat, false, false);
+    win1.position.set(0, 10, 0);
+    const win2 = makeShadowMesh(new THREE.BoxGeometry(w * 0.88, 5, h - 1.0), glassMat, false, false);
+    win2.position.set(0, 20.8, 0);
+    group.add(lower, stripe, upper, roof, win1, win2);
+  } else if (kind === 'red_minibus') {
+    // ===== HK RED MINIBUS =====
+    const lower = makeShadowMesh(new THREE.BoxGeometry(w, 10, h - 1), bodyMat);
+    lower.position.set(0, 7.5, 0);
+    const redRoof = makeShadowMesh(new THREE.BoxGeometry(w * 0.96, 8.5, h - 1.5), roofMat);
+    redRoof.position.set(-1, 16, 0);
+    const winBand = makeShadowMesh(new THREE.BoxGeometry(w * 0.86, 5.2, h - 0.8), glassMat, false, false);
+    winBand.position.set(0, 15.6, 0);
+    const destBoard = makeShadowMesh(new THREE.BoxGeometry(2, 3.6, 12), makeStdMat('#facc15', 0.4), false, false);
+    destBoard.position.set(w * 0.48, 16.5, 0);
+    group.add(lower, redRoof, winBand, destBoard);
   } else {
     // ===== LAND MOTOR VEHICLES =====
     const chassisH =
@@ -1066,4 +1131,102 @@ export function createGuideArrow3D(): { group: THREE.Group; arrow: THREE.Mesh; l
 
   group.visible = false;
   return { group, arrow, label };
+}
+
+export function createPet3D(petId: import('../types/game').PetId): THREE.Group {
+  const g = new THREE.Group();
+  const bodyColor =
+    petId === 'shiba'
+      ? '#d97706'
+      : petId === 'cat'
+        ? '#f59e0b'
+        : petId === 'parrot'
+          ? '#10b981'
+          : '#06b6d4';
+  const accentColor =
+    petId === 'shiba'
+      ? '#fef3c7'
+      : petId === 'cat'
+        ? '#78350f'
+        : petId === 'parrot'
+          ? '#facc15'
+          : '#fde047';
+  const mat = makeStdMat(bodyColor, 0.55);
+  const accMat = makeStdMat(accentColor, 0.5);
+  const eyeMat = makeStdMat('#0f172a', 0.6);
+
+  if (petId === 'parrot') {
+    const body = makeShadowMesh(new THREE.SphereGeometry(5.5, 10, 10), mat);
+    body.position.y = 14;
+    const beak = makeShadowMesh(new THREE.ConeGeometry(2.1, 4.5, 6), accMat);
+    beak.rotation.z = -Math.PI / 2;
+    beak.position.set(5.8, 15, 0);
+    const wingL = makeShadowMesh(new THREE.BoxGeometry(6, 2, 7), accMat);
+    wingL.position.set(-1, 14, 5.5);
+    const wingR = wingL.clone();
+    wingR.position.z = -5.5;
+    g.add(body, beak, wingL, wingR);
+  } else {
+    const torso = makeShadowMesh(
+      new THREE.BoxGeometry(petId === 'mini_dino' ? 14 : 11, 7.5, 7.5),
+      mat
+    );
+    torso.position.y = 7.5;
+    const head = makeShadowMesh(new THREE.BoxGeometry(8, 7.2, 7.6), mat);
+    head.position.set(6, 12.5, 0);
+    const earL = makeShadowMesh(new THREE.ConeGeometry(2.2, 4.2, 4), accMat);
+    earL.position.set(5.2, 17.5, 2.5);
+    const earR = earL.clone();
+    earR.position.z = -2.5;
+    const tail = makeShadowMesh(new THREE.BoxGeometry(6, 2.4, 2.4), accMat);
+    tail.position.set(-8, 10, 0);
+    tail.rotation.z = 0.5;
+    const eL = new THREE.Mesh(new THREE.SphereGeometry(1, 6, 6), eyeMat);
+    eL.position.set(10, 13.5, 2.2);
+    const eR = eL.clone();
+    eR.position.z = -2.2;
+    g.add(torso, head, earL, earR, tail, eL, eR);
+  }
+  return g;
+}
+
+export function createSpecialNpc3D(kind: import('../types/game').SpecialNpcKind, color: string): THREE.Group {
+  const g = new THREE.Group();
+  const mat = makeStdMat(color, 0.6);
+  const darkMat = makeStdMat('#0f172a', 0.7);
+  const skinMat = makeStdMat('#fde68a', 0.55);
+
+  if (kind === 'stray_pet') {
+    const body = makeShadowMesh(new THREE.BoxGeometry(11, 7, 7), mat);
+    body.position.y = 6.5;
+    const head = makeShadowMesh(new THREE.SphereGeometry(4.5, 10, 10), mat);
+    head.position.set(6, 10, 0);
+    g.add(body, head);
+    return g;
+  }
+
+  // Humanoid NPC
+  const body = makeShadowMesh(new THREE.BoxGeometry(12, 14, 9), mat);
+  body.position.y = 12;
+  const head = makeShadowMesh(new THREE.SphereGeometry(6.2, 12, 10), skinMat);
+  head.position.y = 25;
+  const hat = makeShadowMesh(new THREE.CylinderGeometry(6.8, 6.8, 3, 10), darkMat);
+  hat.position.y = 30.5;
+  g.add(body, head, hat);
+
+  if (kind === 'road_worker') {
+    const coneMat = makeStdMat('#f97316', 0.5);
+    for (const ox of [-22, 22]) {
+      const cone = makeShadowMesh(new THREE.ConeGeometry(5, 12, 8), coneMat);
+      cone.position.set(ox, 6, 16);
+      g.add(cone);
+    }
+  } else if (kind === 'street_vendor') {
+    const cart = makeShadowMesh(new THREE.BoxGeometry(24, 15, 16), makeStdMat('#ef4444', 0.45));
+    cart.position.set(0, 9, 14);
+    const canopy = makeShadowMesh(new THREE.BoxGeometry(28, 3, 20), makeStdMat('#fef08a', 0.5));
+    canopy.position.set(0, 26, 14);
+    g.add(cart, canopy);
+  }
+  return g;
 }

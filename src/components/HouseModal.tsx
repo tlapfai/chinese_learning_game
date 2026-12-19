@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { DISTRICTS } from '../data/cityMap';
 import { getReadingCardsForGrade } from '../data/readingCards';
 import { FACTION_INFO, GOLDEN_RADICALS, RADICAL_MILESTONES } from '../data/sandboxData';
+import { HOUSE_UPGRADES } from '../data/stageBData';
 import { getVehicleSpec, VEHICLE_CATALOG } from '../data/vehicles';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
-import type { FactionId, GameState, HouseDef, RemotePlayerState, VehicleTypeId } from '../types/game';
+import type { FactionId, GameState, HouseDef, HouseUpgradeId, RemotePlayerState, VehicleTypeId } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 const REST_DURATION_SEC = 20;
@@ -14,6 +15,8 @@ interface HouseModalProps {
   state: GameState;
   remotePlayer: RemotePlayerState;
   onBuyHouse: (houseId: string, price: number) => 'owned' | 'bought' | 'insufficient';
+  onBuyHouseUpgrade?: (houseId: string, upgradeId: HouseUpgradeId, cost: number) => 'owned' | 'bought' | 'insufficient';
+  onRooftopGardenBonus?: () => void;
   onRestAtHome: () => void;
   onSaveVehicleToSlot: (houseId: string, slotIndex: number, typeId: VehicleTypeId) => void;
   onToast: (msg: string) => void;
@@ -25,12 +28,16 @@ export function HouseModal({
   state,
   remotePlayer,
   onBuyHouse,
+  onBuyHouseUpgrade,
+  onRooftopGardenBonus,
   onRestAtHome,
   onSaveVehicleToSlot,
   onToast,
   onClose,
 }: HouseModalProps) {
   const isOwned = state.ownedHouses.includes(house.id);
+  const ownedUpgrades = state.houseUpgrades?.[house.id] ?? [];
+  const hasRooftopGarden = ownedUpgrades.includes('rooftop_garden');
   const partnerOwns = remotePlayer.connected && remotePlayer.ownedHouses.includes(house.id);
   const partnerCarsHere = remotePlayer.savedHouseVehicles.filter((sv) => sv.houseId === house.id);
   const district = DISTRICTS[house.district];
@@ -48,9 +55,16 @@ export function HouseModal({
     if (restingLeft === null) return;
     if (restingLeft <= 0) {
       onRestAtHome();
+      if (hasRooftopGarden && onRooftopGardenBonus) {
+        onRooftopGardenBonus();
+      }
       playSFX('magic', state.soundOn);
       speakCantonese('閱讀休息完畢，體力已補滿百分之百！', state.soundOn);
-      onToast('🛏️ 20 秒閱讀充電完成！體力已補滿 100%！');
+      onToast(
+        hasRooftopGarden
+          ? '🛏️ 20 秒閱讀充電完成！體力已補滿 100%（天台花園獎勵 +10 🪙）！'
+          : '🛏️ 20 秒閱讀充電完成！體力已補滿 100%！'
+      );
       setRestingLeft(null);
       onClose();
       return;
@@ -62,7 +76,7 @@ export function HouseModal({
       }
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [restingLeft, cards.length, onClose, onRestAtHome, onToast, state.soundOn]);
+  }, [restingLeft, cards.length, hasRooftopGarden, onClose, onRestAtHome, onRooftopGardenBonus, onToast, state.soundOn]);
 
   const handleBuy = () => {
     const res = onBuyHouse(house.id, house.price);
@@ -258,6 +272,54 @@ export function HouseModal({
                   📖 開始 20 秒閱讀休息
                 </button>
               </div>
+
+              {onBuyHouseUpgrade && (
+                <div className="bg-white border-2 border-indigo-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="font-black text-sm text-indigo-900">
+                    🏗️ 房屋深度裝修（多層車庫・天台花園・獎盃陳列室）
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {HOUSE_UPGRADES.map((up) => {
+                      const bought = ownedUpgrades.includes(up.id);
+                      return (
+                        <div
+                          key={up.id}
+                          className={`rounded-xl border-2 p-2.5 flex flex-col justify-between gap-2 ${
+                            bought ? 'bg-emerald-50 border-emerald-400' : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-black text-xs text-slate-900">
+                              {up.icon} {up.name}
+                            </div>
+                            <div className="text-[10px] font-bold text-slate-600 mt-0.5">{up.desc}</div>
+                          </div>
+                          {bought ? (
+                            <div className="text-[10px] font-black text-emerald-700">✓ 已裝修落成</div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = onBuyHouseUpgrade(house.id, up.id, up.cost);
+                                if (res === 'insufficient') {
+                                  playSFX('bonk', state.soundOn);
+                                  onToast(`🪙 現金不足 🪙 ${up.cost} 裝修「${up.name}」！`);
+                                } else {
+                                  playSFX('win', state.soundOn);
+                                  onToast(`🎉 裝修完成！「${up.name}」已永久加入你的家！`);
+                                }
+                              }}
+                              className="btn-3d bg-indigo-600 text-white font-black py-1 rounded-lg text-[10px] cursor-pointer"
+                            >
+                              裝修 🪙 {up.cost}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             <div className="bg-white border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between">
