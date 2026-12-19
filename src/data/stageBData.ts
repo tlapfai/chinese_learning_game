@@ -197,7 +197,7 @@ export const PASSPORT_STAMPS: PassportStampDef[] = [
   { id: 'civic_kaitak', buildingId: 'airport_main', name: '啟德機場', icon: '🛫', districtLabel: '啟德濱海' },
   { id: 'tsingyi_mall', buildingId: 'tsingyi_mall', name: '青衣城商場', icon: '🛍️', districtLabel: '青衣島' },
   { id: 'tsingyi_lighthouse', buildingId: 'lighthouse', name: '青衣海角燈塔', icon: '🗼', districtLabel: '青衣島' },
-  { id: 'clk_airport', buildingId: 'airport_island', name: '赤臘角機場', icon: '🛬', districtLabel: '赤臘角航空島' },
+  { id: 'clk_airport', buildingId: 'airport_island', name: '赤臘角機場', icon: '🛬', districtLabel: '大嶼山' },
   { id: 'hk_peak', buildingId: 'peak_lookout', name: '山頂觀景台', icon: '⛰️', districtLabel: '港島摩天區' },
 ];
 
@@ -214,7 +214,7 @@ export const DISCOVERY_ZONES: DiscoveryZoneDef[] = [
   { id: 'park', name: '大角咀公園動物園', icon: '🦁', bounds: { x: 0, y: 1000, w: 1400, h: 980 } },
   { id: 'civic', name: '市政廣場與啟德濱海', icon: '🏛️', bounds: { x: 1400, y: 1000, w: 1550, h: 980 } },
   { id: 'tsingyi', name: '放大版青衣島', icon: '🏝️', bounds: { x: 3580, y: 100, w: 1760, h: 1850 } },
-  { id: 'cheklapkok_taio', name: '赤臘角與大澳離島', icon: '✈️', bounds: { x: 3200, y: 2050, w: 2200, h: 1150 } },
+  { id: 'cheklapkok_taio', name: '大嶼山與大澳離島', icon: '✈️', bounds: { x: 3900, y: 2050, w: 2400, h: 1150 } },
   { id: 'hk_island_park', name: '港島山頂與郊野水塘', icon: '⛰️', bounds: { x: 0, y: 1980, w: 3200, h: 1220 } },
 ];
 

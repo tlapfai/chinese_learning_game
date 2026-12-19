@@ -15,7 +15,7 @@ import type {
   TransitStopDef,
 } from '../types/game';
 
-export const WORLD_W = 5400;
+export const WORLD_W = 6300;
 export const WORLD_H = 3200;
 
 export const COASTLINE_X = 2746;
@@ -269,6 +269,47 @@ const RAW_CURVED_ROADS: Omit<CurvedRoadDef, 'sampledPoints'>[] = [
       { x: 2860, y: 2810 },
     ],
   },
+  {
+    id: 'road_tsingma_connector',
+    name: '青馬連接路',
+    width: 72,
+    color: '#334155',
+    controlPoints: [
+      { x: 4520, y: 2130 },
+      { x: 4520, y: 2185 },
+      { x: 4520, y: 2245 },
+    ],
+  },
+  {
+    id: 'road_lantau_ring',
+    name: '北大嶼山環島公路',
+    width: 72,
+    closed: true,
+    color: '#334155',
+    controlPoints: [
+      { x: 4520, y: 2235 },
+      { x: 5080, y: 2265 },
+      { x: 5165, y: 2580 },
+      { x: 5125, y: 2925 },
+      { x: 4620, y: 2955 },
+      { x: 4155, y: 2915 },
+      { x: 4145, y: 2575 },
+      { x: 4185, y: 2265 },
+    ],
+  },
+  {
+    id: 'road_airport_avenue',
+    name: '赤臘角機場大道',
+    width: 66,
+    color: '#334155',
+    controlPoints: [
+      { x: 4150, y: 2545 },
+      { x: 4480, y: 2540 },
+      { x: 4740, y: 2575 },
+      { x: 4775, y: 2815 },
+      { x: 5130, y: 2835 },
+    ],
+  },
 ];
 
 export const CURVED_ROADS: CurvedRoadDef[] = RAW_CURVED_ROADS.map((r) => ({
@@ -386,14 +427,14 @@ export function isOnNarrowTrail(x: number, y: number, pad = 8): boolean {
   return false;
 }
 
-// Enlarged 青衣島 (~25.5% of mainland area!), 赤臘角航空島 & Boat-Only 大澳離島漁村!
+// Enlarged 青衣島 (~25.5% of mainland area!), 大嶼山 & Boat-Only Far-Offshore 大澳離島漁村!
 export const OCEAN_ISLANDS: IslandDef[] = [
   { id: 'tsing_yi', name: '青衣島', x: 3720, y: 180, w: 1540, h: 1680 },
-  { id: 'chek_lap_kok', name: '赤臘角航空島', x: 4040, y: 2140, w: 1220, h: 900 },
-  { id: 'tai_o', name: '大澳離島漁村', x: 3320, y: 2540, w: 540, h: 480 },
+  { id: 'chek_lap_kok', name: '大嶼山', x: 4040, y: 2140, w: 1220, h: 900 },
+  { id: 'tai_o', name: '大澳離島漁村', x: 5540, y: 2480, w: 560, h: 480 },
 ];
 
-// Multi-Bay Wooden Piers (Mainland, Victoria Harbour, 青衣島 & 大澳離島漁村!)
+// Multi-Bay Wooden Piers (Mainland, Victoria Harbour, 青衣島 & Far-Offshore 大澳離島漁村!)
 export const WOODEN_PIERS: PierDef[] = [
   {
     id: 'pier_north',
@@ -450,14 +491,14 @@ export const WOODEN_PIERS: PierDef[] = [
   {
     id: 'pier_taio',
     name: '大澳碼頭',
-    x: 3160,
-    y: 2740,
-    w: 170,
-    h: 56,
-    disembarkX: 3355,
-    disembarkY: 2768,
-    boatSpotX: 3105,
-    boatSpotY: 2768,
+    x: 5792,
+    y: 2325,
+    w: 56,
+    h: 165,
+    disembarkX: 5820,
+    disembarkY: 2515,
+    boatSpotX: 5820,
+    boatSpotY: 2272,
     side: 'island',
   },
 ];
@@ -517,7 +558,7 @@ export const DISTRICTS: Record<DistrictId, DistrictDef> = {
     id: 'hk_island',
     name: '港島摩天區與窄山徑',
     shortName: '港島中環',
-    subtitle: '軒尼詩道叮叮電車 · 中環摩天樓 · 太平山窄山徑',
+    subtitle: '軒尼詩道叮叮電車 · 恒生銀行總行 · 太平山窄山徑',
     groundColor: '#e2e8f0',
     plazaColor: '#f1f5f9',
     accentColor: '#4f46e5',
@@ -525,13 +566,13 @@ export const DISTRICTS: Record<DistrictId, DistrictDef> = {
   },
   ocean: {
     id: 'ocean',
-    name: '青衣島與赤臘角航空海灣',
-    shortName: '青衣海灣',
-    subtitle: '青衣跨海大橋 · 青怡花園 · 赤臘角機場 · 大澳漁村',
+    name: '青衣島與大嶼山海灣',
+    shortName: '青衣大嶼山',
+    subtitle: '青衣跨海大橋 · 青怡花園 · 大嶼山赤臘角機場 · 大澳漁村',
     groundColor: '#bae6fd',
     plazaColor: '#e0f2fe',
     accentColor: '#0369a1',
-    bounds: { x: 2800, y: 0, w: 2600, h: 3200 },
+    bounds: { x: 2800, y: 0, w: 3500, h: 3200 },
   },
 };
 
@@ -589,11 +630,15 @@ export const ROAD_LABELS: RoadLabelDef[] = [
   { name: '城門蜿蜒山路', x: 520, y: 2910, orientation: 'h' },
   { name: '軒尼詩道電車路', x: 2360, y: 2380, orientation: 'h' },
   { name: '太平山窄山徑', x: 2240, y: 2920, orientation: 'h' },
+  { name: '青馬連接路', x: 4520, y: 2185, orientation: 'v' },
+  { name: '北大嶼山公路', x: 4840, y: 2255, orientation: 'h' },
+  { name: '北大嶼山公路', x: 4620, y: 2955, orientation: 'h' },
+  { name: '赤臘角機場大道', x: 4480, y: 2540, orientation: 'h' },
 ];
 
 export const PARKING_LOTS = [
   { x: 1135, y: 1742, w: 185, h: 82, label: '公園停車場' },
-  { x: 4650, y: 1520, w: 200, h: 86, label: '青衣海濱停車場' },
+  { x: 4520, y: 1445, w: 200, h: 86, label: '青衣海濱停車場' },
 ];
 
 export const CITY_ATMS: AtmDef[] = [
@@ -709,13 +754,13 @@ export const CITY_HOUSES: HouseDef[] = [
     desc: '坐落於青衣島南岸海濱的尊貴遊艇會私人泊位，亦可停泊陸地愛車！',
     hasParking: true,
     parkingZone: {
-      x: 4720,
-      y: 1620,
+      x: 4240,
+      y: 1595,
       w: 210,
-      h: 88,
+      h: 86,
       slots: [
-        { x: 4775, y: 1664 },
-        { x: 4875, y: 1664 },
+        { x: 4295, y: 1638 },
+        { x: 4395, y: 1638 },
       ],
     },
   },
@@ -975,8 +1020,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   },
   {
     id: 'fruit_stand',
-    name: '鮮甜水果攤',
-    shortSign: '水果攤',
+    name: '油麻地果欄',
+    shortSign: '油麻地果欄',
     district: 'market',
     kind: 'fruit',
     factionId: 'food_guild',
@@ -998,8 +1043,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   },
   {
     id: 'pharmacy',
-    name: '健康藥局',
-    shortSign: '健康藥局',
+    name: '屈臣氏',
+    shortSign: '屈臣氏',
     district: 'market',
     kind: 'pharmacy',
     x: 1478,
@@ -1243,8 +1288,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   },
   {
     id: 'hospital',
-    name: '市立醫院',
-    shortSign: '市立醫院',
+    name: '瑪嘉烈醫院',
+    shortSign: '瑪嘉烈醫院',
     district: 'civic',
     kind: 'hospital',
     x: 1478,
@@ -1363,8 +1408,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   // ================= 6. 港島摩天區與窄山徑 =================
   {
     id: 'central_tower',
-    name: '中環摩天大廈',
-    shortSign: '中環大廈',
+    name: '恒生銀行總行',
+    shortSign: '恒生銀行總行',
     district: 'hk_island',
     kind: 'bank',
     x: 1620,
@@ -1376,7 +1421,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     roofColor: '#312e81',
     trimColor: '#c7d2fe',
     signBg: '#1e1b4b',
-    icon: '🏙️',
+    icon: '🏦',
     height: 118,
   },
   {
@@ -1678,7 +1723,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     factionId: 'ocean_guard',
   },
 
-  // ================= 8. 赤臘角航空島 & 大澳離島漁村 =================
+  // ================= 8. 大嶼山 & 大澳離島漁村 =================
   {
     id: 'airport_island',
     name: '赤臘角機場',
@@ -1721,12 +1766,12 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     shortSign: '大澳海鮮檔',
     district: 'ocean',
     kind: 'food',
-    x: 3440,
-    y: 2680,
+    x: 5705,
+    y: 2630,
     w: 230,
     h: 130,
-    doorX: 3555,
-    doorY: 2826,
+    doorX: 5820,
+    doorY: 2776,
     roofColor: '#0284c7',
     trimColor: '#bae6fd',
     signBg: '#0369a1',
@@ -1744,12 +1789,12 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     shortSign: '公建規劃處',
     district: 'civic',
     kind: 'civic_board',
-    x: 1930,
-    y: 1200,
-    w: 170,
-    h: 112,
-    doorX: 2015,
-    doorY: 1328,
+    x: 2295,
+    y: 1272,
+    w: 176,
+    h: 110,
+    doorX: 2383,
+    doorY: 1396,
     roofColor: '#0284c7',
     trimColor: '#e0f2fe',
     signBg: '#0369a1',
@@ -1761,12 +1806,12 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     shortSign: '識字寵物店',
     district: 'market',
     kind: 'pet_shop',
-    x: 1510,
-    y: 620,
-    w: 164,
-    h: 116,
-    doorX: 1592,
-    doorY: 752,
+    x: 1715,
+    y: 818,
+    w: 192,
+    h: 112,
+    doorX: 1811,
+    doorY: 944,
     roofColor: '#f59e0b',
     trimColor: '#fef3c7',
     signBg: '#d97706',
@@ -1798,12 +1843,12 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     district: 'ocean',
     kind: 'house',
     houseId: 'house_yacht_club',
-    x: 4720,
-    y: 1440,
+    x: 4240,
+    y: 1435,
     w: 220,
-    h: 140,
-    doorX: 4830,
-    doorY: 1596,
+    h: 136,
+    doorX: 4350,
+    doorY: 1586,
     roofColor: '#0f172a',
     trimColor: '#eab308',
     signBg: '#0369a1',
@@ -1823,6 +1868,7 @@ export const TRANSIT_STOPS: TransitStopDef[] = [
   { id: 'stop_civic_taxi', name: '香港銀行的士站', district: 'civic', mode: 'taxi', x: 2375, y: 1055, roadX: 2375, roadY: 1000 },
   { id: 'stop_tsingyi_bus', name: '青衣城巴士站', district: 'ocean', mode: 'bus', x: 4280, y: 920, roadX: 4280, roadY: 960 },
   { id: 'stop_tsingyi_taxi', name: '青怡花園的士站', district: 'ocean', mode: 'taxi', x: 4050, y: 580, roadX: 4050, roadY: 600 },
+  { id: 'stop_lantau_bus', name: '大嶼山赤臘角巴士站', district: 'ocean', mode: 'bus', x: 4480, y: 2512, roadX: 4480, roadY: 2540 },
   { id: 'stop_hk_bus', name: '中環軒尼詩道巴士站', district: 'hk_island', mode: 'bus', x: 2040, y: 2450, roadX: 2040, roadY: 2430 },
 ];
 

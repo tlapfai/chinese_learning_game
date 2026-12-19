@@ -522,6 +522,7 @@ export class OpenWorld3DRenderer {
       for (let wx = 3050; wx < WORLD_W + 180; wx += 220) {
         if (wx > 3700 && wx < 5280 && wy > 170 && wy < 1880) continue;
         if (wx > 4020 && wx < 5280 && wy > 2120 && wy < 3050) continue;
+        if (wx > 5520 && wx < 6120 && wy > 2460 && wy < 2980) continue;
         const wave = new THREE.Mesh(new THREE.BoxGeometry(58, 0.8, 4.5), waveMat);
         wave.position.set(wx, -0.6, wy);
         wave.userData.baseX = wx;
@@ -639,7 +640,7 @@ export class OpenWorld3DRenderer {
     kaiTakTip.receiveShadow = true;
     this.scene.add(kaiTakTip);
 
-    // Enlarged Offshore Islands: 青衣島 (~25% of mainland!), 赤臘角航空島 & 大澳離島漁村
+    // Enlarged Offshore Islands: 青衣島 (~25% of mainland!), 大嶼山 & 大澳離島漁村
     for (const isl of OCEAN_ISLANDS) {
       const foam = new THREE.Mesh(
         new THREE.BoxGeometry(isl.w + 38, 1, isl.h + 38),
@@ -667,13 +668,13 @@ export class OpenWorld3DRenderer {
       grass.receiveShadow = true;
       this.scene.add(grass);
 
-      // Wide airport runway on 赤臘角航空島
+      // Wide airport runway on 大嶼山 (south-west airfield, clear of Lantau roads!)
       if (isl.id === 'chek_lap_kok') {
         const runway = new THREE.Mesh(
-          new THREE.BoxGeometry(isl.w - 220, 1.4, 98),
+          new THREE.BoxGeometry(460, 1.4, 82),
           new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 })
         );
-        runway.position.set(isl.x + isl.w / 2, 3.2, isl.y + 420);
+        runway.position.set(4450, 3.2, 2705);
         this.scene.add(runway);
       }
 
@@ -685,8 +686,8 @@ export class OpenWorld3DRenderer {
             isl.id === 'tsing_yi'
               ? '青怡花園 · 青衣城 · 運動場 · 燈塔 · 文化館'
               : isl.id === 'chek_lap_kok'
-                ? '赤臘角機場 · 青衣貨櫃碼頭'
-                : '大澳海鮮檔 · 離島碼頭',
+                ? '赤臘角機場 · 青衣貨櫃碼頭 · 北大嶼山公路'
+                : '大澳海鮮檔 · 北岸大澳碼頭',
           bgColor: 'rgba(6, 95, 70, 0.88)',
           borderColor: '#fde047',
           textColor: '#ffffff',
@@ -701,7 +702,11 @@ export class OpenWorld3DRenderer {
         false
       );
       islSign.rotation.x = -Math.PI / 2;
-      islSign.position.set(isl.x + isl.w / 2, 4.2, isl.y + 92);
+      islSign.position.set(
+        isl.x + isl.w / 2,
+        4.2,
+        isl.id === 'tai_o' ? isl.y + isl.h - 68 : isl.y + 92
+      );
       this.scene.add(islSign);
     }
 
@@ -793,7 +798,7 @@ export class OpenWorld3DRenderer {
       this.scene.add(brSign.sprite);
     }
 
-    // 3 Well-spaced 3D Wooden Piers on pilings
+    // Well-spaced 3D Wooden Piers on pilings (both horizontal and vertical!)
     const woodMat = new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.85 });
     const pileMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.9 });
     for (const pier of WOODEN_PIERS) {
@@ -803,12 +808,22 @@ export class OpenWorld3DRenderer {
       deck.receiveShadow = true;
       this.scene.add(deck);
 
-      for (let px = pier.x + 18; px < pier.x + pier.w - 8; px += 46) {
-        const p1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 12, 8), pileMat);
-        p1.position.set(px, -1, pier.y + 8);
-        const p2 = p1.clone();
-        p2.position.z = pier.y + pier.h - 8;
-        this.scene.add(p1, p2);
+      if (pier.h > pier.w) {
+        for (let pz = pier.y + 18; pz < pier.y + pier.h - 8; pz += 42) {
+          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 12, 8), pileMat);
+          p1.position.set(pier.x + 8, -1, pz);
+          const p2 = p1.clone();
+          p2.position.x = pier.x + pier.w - 8;
+          this.scene.add(p1, p2);
+        }
+      } else {
+        for (let px = pier.x + 18; px < pier.x + pier.w - 8; px += 46) {
+          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 12, 8), pileMat);
+          p1.position.set(px, -1, pier.y + 8);
+          const p2 = p1.clone();
+          p2.position.z = pier.y + pier.h - 8;
+          this.scene.add(p1, p2);
+        }
       }
 
       const pSign = createSignPlane(

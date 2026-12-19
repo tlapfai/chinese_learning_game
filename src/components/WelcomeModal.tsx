@@ -74,11 +74,8 @@ export function WelcomeModal({
         <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-4 sm:p-5 text-center">
           <div className="text-4xl sm:text-5xl mb-1 animate-float">🏙️✈️🤝</div>
           <h1 className="text-xl sm:text-3xl font-black tracking-wide">
-            城市文字大冒險 3D：香港海陸雙人沙盒
+            城市文字大冒險：香港海陸雙人沙盒
           </h1>
-          <p className="text-xs sm:text-sm font-bold text-amber-100 mt-1">
-            Three.js 純 3D 立體香港・油蔴地天主教小學・青衣跨海大橋・啟德⇄赤臘角航線
-          </p>
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto nice-scroll space-y-4">
@@ -238,12 +235,6 @@ export function WelcomeModal({
           </div>
 
           <div className="bg-amber-50 rounded-2xl p-3 text-left text-xs font-bold text-amber-950 space-y-1.5 border-2 border-amber-300">
-            <div className="flex items-start gap-2">
-              <span className="text-base leading-none">✈️</span>
-              <span>
-                香港海陸空探索：造訪<strong>油蔴地天主教小學</strong>、入住<strong>深水埗劏房／青怡花園($2000)／柏景灣($3200)</strong>、橫過<strong>青衣跨海大橋</strong>探索放大版青衣島！
-              </span>
-            </div>
             <div className="flex items-start gap-2">
               <span className="text-base leading-none">🚨</span>
               <span>

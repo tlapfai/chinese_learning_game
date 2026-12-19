@@ -426,23 +426,25 @@ export function resolveVehicleCollisions(
     }
   }
 
-  // 2. Against ambient NPC Traffic Cars (land vehicles only)
+  // 2. Against ambient NPC Traffic Cars (land vehicles only — supports BOTH straight & curved-road NPC traffic!)
   if (moving.category === 'land') {
     for (const tc of ambientTraffic) {
-      const tx = tc.axis === 'h' ? tc.pos : tc.laneCoord;
-      const ty = tc.axis === 'h' ? tc.laneCoord : tc.pos;
-      if (Math.hypot(moving.x - tx, moving.y - ty) > 88) continue;
+      const tx = tc.x !== undefined ? tc.x : tc.axis === 'h' ? tc.pos : tc.laneCoord;
+      const ty = tc.y !== undefined ? tc.y : tc.axis === 'h' ? tc.laneCoord : tc.pos;
+      if (Math.hypot(moving.x - tx, moving.y - ty) > 92) continue;
 
       const tang =
-        tc.axis === 'h'
-          ? tc.dir > 0
-            ? 0
-            : Math.PI
-          : tc.dir > 0
-            ? Math.PI / 2
-            : -Math.PI / 2;
-      const tw = tc.kind === 'bus' ? 54 : 42;
-      const th = tc.kind === 'bus' ? 24 : 22;
+        tc.angle !== undefined
+          ? tc.angle
+          : tc.axis === 'h'
+            ? tc.dir > 0
+              ? 0
+              : Math.PI
+            : tc.dir > 0
+              ? Math.PI / 2
+              : -Math.PI / 2;
+      const tw = tc.kind === 'bus' || tc.kind === 'tram' ? 54 : 42;
+      const th = tc.kind === 'bus' || tc.kind === 'tram' ? 24 : 22;
 
       const hit = computeVehicleOverlap(
         moving.x,
@@ -494,6 +496,73 @@ export function resolveGlobalVehiclePairs(vehicles: WorldVehicle[], nowMs: numbe
   }
 }
 
+export function collidesWithAmbientTraffic(
+  px: number,
+  py: number,
+  personRadius: number,
+  ambientTraffic: TrafficCarEntity[]
+): TrafficCarEntity | null {
+  for (const tc of ambientTraffic) {
+    const tx = tc.x !== undefined ? tc.x : tc.axis === 'h' ? tc.pos : tc.laneCoord;
+    const ty = tc.y !== undefined ? tc.y : tc.axis === 'h' ? tc.laneCoord : tc.pos;
+    if (Math.hypot(px - tx, py - ty) > 76) continue;
+    const tang =
+      tc.angle !== undefined
+        ? tc.angle
+        : tc.axis === 'h'
+          ? tc.dir > 0
+            ? 0
+            : Math.PI
+          : tc.dir > 0
+            ? Math.PI / 2
+            : -Math.PI / 2;
+    const tw = tc.kind === 'bus' || tc.kind === 'tram' ? 54 : 42;
+    const th = tc.kind === 'bus' || tc.kind === 'tram' ? 24 : 22;
+    const circles = getVehicleCircles(tx, ty, tang, tw, th);
+    for (const c of circles) {
+      if (Math.hypot(px - c.x, py - c.y) < c.r + personRadius - 1) {
+        return tc;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks if a walking or standing player is struck by any moving ambient NPC car,
+ * gently pushes them clear of the car bumper, and reports hitTraffic = true!
+ */
+export function resolvePersonTrafficCollision(
+  px: number,
+  py: number,
+  personRadius: number,
+  vehicles: WorldVehicle[],
+  ambientTraffic: TrafficCarEntity[],
+  includeCivicPed = false
+): { x: number; y: number; hitTraffic: boolean } {
+  const hitCar = collidesWithAmbientTraffic(px, py, personRadius + 1, ambientTraffic);
+  if (!hitCar) {
+    return { x: px, y: py, hitTraffic: false };
+  }
+  const tx = hitCar.x !== undefined ? hitCar.x : hitCar.axis === 'h' ? hitCar.pos : hitCar.laneCoord;
+  const ty = hitCar.y !== undefined ? hitCar.y : hitCar.axis === 'h' ? hitCar.laneCoord : hitCar.pos;
+  const baseAng = Math.atan2(py - ty, px - tx);
+  for (const dist of [18, 28, 40]) {
+    for (let k = 0; k < 8; k++) {
+      const ang = baseAng + (k * Math.PI) / 4;
+      const candX = px + Math.cos(ang) * dist;
+      const candY = py + Math.sin(ang) * dist;
+      if (
+        !collidesWithWorldObstacle(candX, candY, personRadius, false, true, includeCivicPed) &&
+        !collidesWithAnyVehicle(candX, candY, personRadius, vehicles, ambientTraffic)
+      ) {
+        return { x: candX, y: candY, hitTraffic: true };
+      }
+    }
+  }
+  return { x: px, y: py, hitTraffic: true };
+}
+
 /**
  * STAGE A: Solid Person-vs-Vehicle physical collision.
  * Walking players & NPCs CANNOT walk through any parked car, moving car, bike, motorcycle, boat, or NPC traffic!
@@ -518,30 +587,7 @@ export function collidesWithAnyVehicle(
       }
     }
   }
-  for (const tc of ambientTraffic) {
-    const tx = tc.x !== undefined ? tc.x : tc.axis === 'h' ? tc.pos : tc.laneCoord;
-    const ty = tc.y !== undefined ? tc.y : tc.axis === 'h' ? tc.laneCoord : tc.pos;
-    if (Math.hypot(px - tx, py - ty) > 74) continue;
-    const tang =
-      tc.angle !== undefined
-        ? tc.angle
-        : tc.axis === 'h'
-          ? tc.dir > 0
-            ? 0
-            : Math.PI
-          : tc.dir > 0
-            ? Math.PI / 2
-            : -Math.PI / 2;
-    const tw = tc.kind === 'bus' || tc.kind === 'tram' ? 54 : 42;
-    const th = tc.kind === 'bus' || tc.kind === 'tram' ? 24 : 22;
-    const circles = getVehicleCircles(tx, ty, tang, tw, th);
-    for (const c of circles) {
-      if (Math.hypot(px - c.x, py - c.y) < c.r + personRadius - 2) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return Boolean(collidesWithAmbientTraffic(px, py, personRadius, ambientTraffic));
 }
 
 export function movePersonWithCollision(
@@ -553,15 +599,19 @@ export function movePersonWithCollision(
   vehicles: WorldVehicle[],
   ambientTraffic: TrafficCarEntity[],
   includeCivicPed = false
-): { x: number; y: number; hitWall: boolean; hitVehicle: boolean } {
+): { x: number; y: number; hitWall: boolean; hitVehicle: boolean; hitTraffic: boolean } {
   let nx = x;
   let ny = y;
   let hitWall = false;
   let hitVehicle = false;
+  let hitTraffic = false;
 
   if (dx !== 0) {
     if (collidesWithWorldObstacle(nx + dx, ny, radius, false, true, includeCivicPed)) {
       hitWall = true;
+    } else if (collidesWithAmbientTraffic(nx + dx, ny, radius, ambientTraffic)) {
+      hitVehicle = true;
+      hitTraffic = true;
     } else if (collidesWithAnyVehicle(nx + dx, ny, radius, vehicles, ambientTraffic)) {
       hitVehicle = true;
     } else {
@@ -571,6 +621,9 @@ export function movePersonWithCollision(
   if (dy !== 0) {
     if (collidesWithWorldObstacle(nx, ny + dy, radius, false, true, includeCivicPed)) {
       hitWall = true;
+    } else if (collidesWithAmbientTraffic(nx, ny + dy, radius, ambientTraffic)) {
+      hitVehicle = true;
+      hitTraffic = true;
     } else if (collidesWithAnyVehicle(nx, ny + dy, radius, vehicles, ambientTraffic)) {
       hitVehicle = true;
     } else {
@@ -579,23 +632,25 @@ export function movePersonWithCollision(
   }
 
   // Failsafe escape if a moving car/partner vehicle nudges slightly into the standing player
-  if (collidesWithAnyVehicle(nx, ny, radius - 1, vehicles, ambientTraffic)) {
+  const overlappingTraffic = Boolean(collidesWithAmbientTraffic(nx, ny, radius - 1, ambientTraffic));
+  if (overlappingTraffic) hitTraffic = true;
+  if (overlappingTraffic || collidesWithAnyVehicle(nx, ny, radius - 1, vehicles, ambientTraffic)) {
     for (const dist of [12, 22, 34]) {
       for (let k = 0; k < 8; k++) {
         const ang = (k * Math.PI) / 4;
         const tx = nx + Math.cos(ang) * dist;
         const ty = ny + Math.sin(ang) * dist;
         if (
-          !collidesWithWorldObstacle(tx, ty, radius, false, true) &&
+          !collidesWithWorldObstacle(tx, ty, radius, false, true, includeCivicPed) &&
           !collidesWithAnyVehicle(tx, ty, radius, vehicles, ambientTraffic)
         ) {
-          return { x: tx, y: ty, hitWall, hitVehicle: true };
+          return { x: tx, y: ty, hitWall, hitVehicle: true, hitTraffic };
         }
       }
     }
   }
 
-  return { x: nx, y: ny, hitWall, hitVehicle };
+  return { x: nx, y: ny, hitWall, hitVehicle, hitTraffic };
 }
 
 /**
@@ -688,18 +743,26 @@ export function buildRoadRoute(
     return best;
   };
 
-  const startOnTsingYi = fromStop.x > 3680;
-  const endOnTsingYi = toStop.x > 3680;
-  const startOnHK = fromStop.y > 2100 && fromStop.x >= 1450;
-  const endOnHK = toStop.y > 2100 && toStop.x >= 1450;
+  const startOnLantau = fromStop.x > 3950 && fromStop.y > 2050;
+  const endOnLantau = toStop.x > 3950 && toStop.y > 2050;
+  const startOnTsingYi = fromStop.x > 3680 && !startOnLantau;
+  const endOnTsingYi = toStop.x > 3680 && !endOnLantau;
+  const startOnHK = fromStop.y > 2100 && fromStop.x >= 1450 && fromStop.x <= 3400;
+  const endOnHK = toStop.y > 2100 && toStop.x >= 1450 && toStop.x <= 3400;
 
-  if (startOnTsingYi || endOnTsingYi || startOnHK || endOnHK) {
+  if (startOnTsingYi || endOnTsingYi || startOnLantau || endOnLantau || startOnHK || endOnHK) {
     const pts: { x: number; y: number }[] = [{ x: fromStop.roadX, y: fromStop.roadY }];
     const bridge = BRIDGES[0];
-    if (startOnTsingYi && !endOnTsingYi) {
+    if (startOnLantau && !endOnLantau) {
+      pts.push({ x: 4520, y: 2235 }, { x: 4520, y: 1765 });
+    }
+    if ((startOnTsingYi || startOnLantau) && !(endOnTsingYi || endOnLantau)) {
       pts.push({ x: bridge.x + bridge.w - 20, y: 1000 }, { x: 2700, y: 1000 });
-    } else if (!startOnTsingYi && endOnTsingYi) {
+    } else if (!(startOnTsingYi || startOnLantau) && (endOnTsingYi || endOnLantau)) {
       pts.push({ x: 2700, y: 1000 }, { x: bridge.x + bridge.w - 20, y: 1000 });
+    }
+    if (!startOnLantau && endOnLantau) {
+      pts.push({ x: 4520, y: 1765 }, { x: 4520, y: 2235 });
     }
     if (startOnHK && !endOnHK) {
       pts.push({ x: 1400, y: 2060 }, { x: 1400, y: 1900 });
@@ -768,6 +831,7 @@ export function buildRoadRoute(
 export function createAmbientTraffic(): TrafficCarEntity[] {
   const waterfront = CURVED_ROADS.find((r) => r.id === 'road_waterfront_curve')?.sampledPoints;
   const tsRing = CURVED_ROADS.find((r) => r.id === 'road_tsingyi_ring')?.sampledPoints;
+  const lantauRing = CURVED_ROADS.find((r) => r.id === 'road_lantau_ring')?.sampledPoints;
   const tramLine = CURVED_ROADS.find((r) => r.id === 'road_hk_tramway')?.sampledPoints;
   const westArc = CURVED_ROADS.find((r) => r.id === 'road_west_kowloon_arc')?.sampledPoints;
 
@@ -833,6 +897,24 @@ export function createAmbientTraffic(): TrafficCarEntity[] {
         angle: Math.PI,
       }
     );
+  }
+  if (lantauRing && lantauRing.length > 2) {
+    list.push({
+      id: 'tc_lantau1',
+      axis: 'h',
+      laneCoord: 0,
+      pos: 0,
+      dir: 1,
+      speed: 106,
+      color: '#0ea5e9',
+      kind: 'bus',
+      path: lantauRing,
+      segIdx: 2,
+      segT: 0,
+      x: lantauRing[2].x,
+      y: lantauRing[2].y,
+      angle: 0,
+    });
   }
   if (westArc && westArc.length > 2) {
     list.push({

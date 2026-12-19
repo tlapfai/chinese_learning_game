@@ -1547,14 +1547,14 @@ export default function App() {
           kind: 'ambulance',
           streak,
           targetBuildingId: 'hospital',
-          targetName: '市立醫院',
+          targetName: '瑪嘉烈醫院',
           patientName: p.patientName,
           symptom: p.symptom,
           correctClinic: p.correctClinic,
-          prompt: `已接載「${p.patientName}」：「${p.symptom}」快送去市立醫院分診！`,
+          prompt: `已接載「${p.patientName}」：「${p.symptom}」快送去瑪嘉烈醫院分診！`,
         });
-        showToast(`🚑 救護副業！病患「${p.patientName}」上車，快送往「市立醫院」！`);
-        speakCantonese(`救護任務！病患話${p.symptom}，快送去市立醫院！`, stateRef.current.soundOn);
+        showToast(`🚑 救護副業！病患「${p.patientName}」上車，快送往「瑪嘉烈醫院」！`);
+        speakCantonese(`救護任務！病患話${p.symptom}，快送去瑪嘉烈醫院！`, stateRef.current.soundOn);
       } else {
         setActiveSideJob({
           kind: 'icecream',

@@ -93,7 +93,7 @@ export function drawOpenWorldMiniMap(
     VICTORIA_HARBOUR.h * sy
   );
 
-  // Enlarged 青衣島, 赤臘角航空島 & 大澳離島漁村
+  // Enlarged 青衣島, 大嶼山 & 大澳離島漁村
   for (const isl of OCEAN_ISLANDS) {
     ctx.fillStyle = isl.id === 'tsing_yi' ? '#bbf7d0' : '#fde68a';
     ctx.strokeStyle = '#d97706';
@@ -234,8 +234,8 @@ export function drawOpenWorldMiniMap(
   ctx.fillStyle = '#064e3b';
   ctx.fillText('青衣島', 4490 * sx, 1020 * sy);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('赤臘角', 4620 * sx, 2680 * sy);
-  ctx.fillText('大澳', 3590 * sx, 2860 * sy);
+  ctx.fillText('大嶼山', 4650 * sx, 2660 * sy);
+  ctx.fillText('大澳', 5820 * sx, 2720 * sy);
 
   if (ringingPhoneId) {
     const pb = PHONE_BOOTHS.find((p) => p.id === ringingPhoneId);

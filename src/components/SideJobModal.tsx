@@ -124,7 +124,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
           <div>
             <h2 className="text-xl font-black text-slate-900">
               {mode === 'fire' && `🚒 消防車滅火挑戰（${buildingName ?? '市區建築'}）`}
-              {mode === 'ambulance' && '🚑 救護車急救分診（市立醫院）'}
+              {mode === 'ambulance' && '🚑 救護車急救分診（瑪嘉烈醫院）'}
               {mode === 'icecream' && '🍦 冰淇淋車歡樂出餐'}
             </h2>
             <p className="text-xs font-bold text-rose-600">

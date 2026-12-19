@@ -55,7 +55,7 @@ const DISTRICT_PART_SPOTS: Record<DistrictId, { x: number; y: number }[]> = {
     { x: 4460, y: 980 },
     { x: 4860, y: 1120 },
     { x: 4520, y: 1420 },
-    { x: 3560, y: 2860 },
+    { x: 5820, y: 2850 },
   ],
   hk_island: [
     { x: 1740, y: 2390 },

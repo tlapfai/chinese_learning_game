@@ -340,7 +340,7 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_pier_south_boat', 'tour_boat', 3005, 1438, 0, 'ocean'],
     ['v_pier_harbour_boat', 'speedboat', 2188, 2070, 0, 'ocean'],
     ['v_pier_tsingyi_boat', 'fishing_boat', 3505, 1338, Math.PI, 'ocean'],
-    ['v_pier_taio_boat', 'fishing_boat', 3105, 2768, Math.PI, 'ocean'],
+    ['v_pier_taio_boat', 'fishing_boat', 5820, 2272, -Math.PI / 2, 'ocean'],
   ];
 
   return spawns.map(([uid, typeId, x, y, angle, district]) => {

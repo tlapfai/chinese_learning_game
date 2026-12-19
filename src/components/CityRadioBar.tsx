@@ -55,7 +55,7 @@ export const CityRadioBar: React.FC<CityRadioBarProps> = ({
     headline = RADIO_RIDDLES[tick % RADIO_RIDDLES.length];
   } else {
     const dealItems = [
-      `優惠快訊！「${flashBld?.name ?? '鮮甜水果攤'}」現在全面限時半價，快去補充體力吧！`,
+      `優惠快訊！「${flashBld?.name ?? '油麻地果欄'}」現在全面限時半價，快去補充體力吧！`,
       uncollectedIslandRadical
         ? `探險情報：東方青衣島似乎出現了發光的黃金部首「${uncollectedIslandRadical.char}」，快開船或搭飛機去尋寶！`
         : '尋寶喜訊：青衣島的黃金部首已經全部被你找到啦！繼續收集主城區剩餘的黃金部首吧！',

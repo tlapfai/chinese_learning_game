@@ -12,6 +12,7 @@ import {
   movePersonWithCollision,
   moveWithWallSlide,
   resolveGlobalVehiclePairs,
+  resolvePersonTrafficCollision,
   resolveVehicleCollisions,
   updateAmbientTraffic,
   updateAutoRide,
@@ -299,6 +300,7 @@ export function GameCanvas({
   const pedestriansRef = useRef(createPedestrians());
   const rampCooldownRef = useRef<Record<string, number>>({});
   const bumpSoundCooldownRef = useRef(0);
+  const trafficHitCooldownRef = useRef(0);
   const remoteRobberImmunityRef = useRef(0);
 
   const lastDistrictRef = useRef<DistrictId>('campus');
@@ -492,6 +494,7 @@ export function GameCanvas({
       if (!pausedRef.current) {
         player.robberImmunitySec = Math.max(0, player.robberImmunitySec - dt);
         player.safetyTipCooldown = Math.max(0, player.safetyTipCooldown - dt);
+        trafficHitCooldownRef.current = Math.max(0, trafficHitCooldownRef.current - dt);
 
         if (flight.active) {
           updateFlightAnim(flight, dt, cbRef.current.onFlightArrive);
@@ -703,7 +706,15 @@ export function GameCanvas({
             );
             if (col.hitVehicle || col.hitTraffic) {
               activeVeh.hp = Math.max(10, activeVeh.hp - 2);
-              if (bumpSoundCooldownRef.current <= 0) {
+              if (col.hitTraffic && !player.shieldActive && trafficHitCooldownRef.current <= 0) {
+                trafficHitCooldownRef.current = 1.8;
+                liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 6);
+                cbRef.current.onStaminaChange(liveStaminaRef.current);
+                playSFX('bonk', st.soundOn);
+                cbRef.current.onSafetyTip(
+                  '🚗 哎呀！駕車撞到路上的 NPC 車輛，能量 -6%！請小心看路駕駛！'
+                );
+              } else if (bumpSoundCooldownRef.current <= 0) {
                 bumpSoundCooldownRef.current = 1.4;
                 playSFX('bonk', st.soundOn);
                 if (player.safetyTipCooldown <= 0) {
@@ -742,6 +753,7 @@ export function GameCanvas({
             const walkSpd = 228 * careerBoost * sprintMult * hungryPenalty;
             const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
             let moving = false;
+            let walkHitTraffic = false;
 
             if (ix !== 0 || iy !== 0) {
               player.targetX = null;
@@ -760,6 +772,7 @@ export function GameCanvas({
               player.x = res.x;
               player.y = res.y;
               moving = true;
+              if (res.hitTraffic) walkHitTraffic = true;
               if (ix !== 0) player.facing = ix > 0 ? 1 : -1;
             } else if (player.targetX !== null && player.targetY !== null) {
               const dx = player.targetX - player.x;
@@ -780,6 +793,7 @@ export function GameCanvas({
                   trafficRef.current,
                   hasCivicPed
                 );
+                if (res.hitTraffic) walkHitTraffic = true;
                 if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
                   player.x = res.x;
                   player.y = res.y;
@@ -790,6 +804,30 @@ export function GameCanvas({
                   player.targetY = null;
                 }
               }
+            }
+
+            // Also detect if an oncoming NPC car hits a standing or walking player!
+            const trafficPush = resolvePersonTrafficCollision(
+              player.x,
+              player.y,
+              13,
+              vehicles,
+              trafficRef.current,
+              hasCivicPed
+            );
+            if (trafficPush.hitTraffic) {
+              player.x = trafficPush.x;
+              player.y = trafficPush.y;
+              walkHitTraffic = true;
+            }
+            if (walkHitTraffic && !player.shieldActive && trafficHitCooldownRef.current <= 0) {
+              trafficHitCooldownRef.current = 1.8;
+              liveStaminaRef.current = Math.max(0, liveStaminaRef.current - 10);
+              cbRef.current.onStaminaChange(liveStaminaRef.current);
+              playSFX('bonk', st.soundOn);
+              cbRef.current.onSafetyTip(
+                '🚨 小心馬路！被路上的 NPC 車輛撞到了，能量 -10%！過馬路要看清楚車輛喔！'
+              );
             }
 
             player.walkPhase = moving ? player.walkPhase + dt * 11 : 0;

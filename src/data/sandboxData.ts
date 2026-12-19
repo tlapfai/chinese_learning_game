@@ -21,7 +21,7 @@ export const GOLDEN_RADICALS: GoldenRadicalDef[] = [
   { id: 'gr_05', char: '食', meaning: '食物與用餐相關', district: 'market', x: 1995, y: 250 },
   { id: 'gr_06', char: '艹', meaning: '花草與植物蔬菜', district: 'market', x: 1600, y: 445 },
   { id: 'gr_07', char: '金', meaning: '金屬與珍貴寶物', district: 'market', x: 2638, y: 420 },
-  { id: 'gr_08', char: '女', meaning: '女性與家人稱謂', district: 'market', x: 1860, y: 885 },
+  { id: 'gr_08', char: '女', meaning: '女性與家人稱謂', district: 'market', x: 1635, y: 885 },
   // Park (4)
   { id: 'gr_09', char: '水', meaning: '流水、湖泊與海洋', district: 'park', x: 155, y: 1340 },
   { id: 'gr_10', char: '鳥', meaning: '會飛的鳥類動物', district: 'park', x: 620, y: 1740 },
@@ -31,8 +31,8 @@ export const GOLDEN_RADICALS: GoldenRadicalDef[] = [
   { id: 'gr_13', char: '火', meaning: '火焰、溫暖與光明', district: 'civic', x: 1960, y: 1140 },
   { id: 'gr_14', char: '心', meaning: '心情、想法與感受', district: 'civic', x: 2638, y: 1320 },
   { id: 'gr_15', char: '手', meaning: '手的動作與拿取', district: 'ocean', x: 2860, y: 1200 },
-  // 放大版青衣島 & 大澳離島漁村 (5!)
-  { id: 'gr_16', char: '魚', meaning: '魚類與海產鮮味', district: 'ocean', x: 3540, y: 2890 },
+  // 放大版青衣島、大嶼山 & 大澳離島漁村 (5!)
+  { id: 'gr_16', char: '魚', meaning: '魚類與海產鮮味', district: 'ocean', x: 5640, y: 2855 },
   { id: 'gr_17', char: '目', meaning: '眼睛與仔細觀看', district: 'ocean', x: 4040, y: 600 },
   { id: 'gr_18', char: '口', meaning: '嘴巴、叫聲與入口', district: 'ocean', x: 4540, y: 940 },
   { id: 'gr_19', char: '門', meaning: '大門、開關與通道', district: 'ocean', x: 4920, y: 1620 },
@@ -139,7 +139,7 @@ export const FACTION_INFO: Record<FactionId, FactionInfo> = {
     color: '#ea580c',
     paintHex: '#f97316',
     paintName: '金橙美食塗裝',
-    perkDesc: '聖安娜、茶餐廳與水果攤享最高 25% 折扣 + 專屬美食車身塗裝！',
+    perkDesc: '聖安娜、茶餐廳與油麻地果欄享最高 25% 折扣 + 專屬美食車身塗裝！',
   },
   ocean_guard: {
     id: 'ocean_guard',
