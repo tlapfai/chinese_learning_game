@@ -27,7 +27,22 @@ import type {
   PlayerState,
   RemotePlayerState,
 } from '../types/game';
+import ruinsOfStPaulImgUrl from '../assets/ruins_of_st_paul.png';
 import { getMissionGuideTarget } from './missionEngine';
+
+let ruinsMiniMapImg: HTMLImageElement | null = null;
+let ruinsMiniMapReady = false;
+
+function getRuinsMiniMapImg(): HTMLImageElement | null {
+  if (!ruinsMiniMapImg && typeof Image !== 'undefined') {
+    ruinsMiniMapImg = new Image();
+    ruinsMiniMapImg.onload = () => {
+      ruinsMiniMapReady = true;
+    };
+    ruinsMiniMapImg.src = ruinsOfStPaulImgUrl;
+  }
+  return ruinsMiniMapReady ? ruinsMiniMapImg : null;
+}
 
 export function formatCountdown(sec: number): string {
   const s = Math.max(0, Math.ceil(sec));
@@ -239,6 +254,16 @@ export function drawOpenWorldMiniMap(
       policeBld.w * sx + 2,
       policeBld.h * sy + 2
     );
+  }
+
+  const ruinsBld = CITY_BUILDINGS.find((b) => b.id === 'ruins_st_paul');
+  const ruinsImg = getRuinsMiniMapImg();
+  if (ruinsBld && ruinsImg) {
+    const iconW = Math.max(12, ruinsBld.w * sx * 2.2);
+    const iconH = iconW * ((ruinsImg.naturalHeight || 768) / Math.max(1, ruinsImg.naturalWidth || 659));
+    const rx = (ruinsBld.x + ruinsBld.w / 2) * sx - iconW / 2;
+    const ry = (ruinsBld.y + ruinsBld.h) * sy - iconH + 1.5;
+    ctx.drawImage(ruinsImg, rx, ry, iconW, iconH);
   }
 
   // Clean Greater Bay Area region labels

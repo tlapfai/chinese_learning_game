@@ -340,3 +340,123 @@ export function createSignPlane(
   });
   return new THREE.Mesh(geo, mat);
 }
+
+/**
+ * Loads an external transparent PNG asset (e.g. Q-version landmark illustration),
+ * draws it onto the shared offscreen 2D canvas via ctx.drawImage(), and uploads
+ * it to a cached GPU DataTexture (keeping total browser <canvas> count at 1).
+ */
+export function loadCanvasImageTexture(
+  cacheKey: string,
+  imageUrl: string,
+  onLoaded: (tex: THREE.DataTexture, naturalW: number, naturalH: number) => void
+): void {
+  const existing = textureCache.get(cacheKey);
+  if (existing) {
+    const imgData = existing.image as { width?: number; height?: number };
+    onLoaded(existing, imgData.width || 512, imgData.height || 512);
+    return;
+  }
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    const nw = img.naturalWidth || 512;
+    const nh = img.naturalHeight || 512;
+    const ctx = getScratchContext(nw, nh);
+    if (!ctx) return;
+    ctx.clearRect(0, 0, nw, nh);
+    ctx.drawImage(img, 0, 0, nw, nh);
+    const tex = createDataTextureFromScratch(ctx, nw, nh);
+    textureCache.set(cacheKey, tex);
+    onLoaded(tex, nw, nh);
+  };
+  img.src = imageUrl;
+}
+
+/**
+ * Generates a warm Macau Portuguese calçada cobblestone plaza texture with a soft
+ * ambient-occlusion contact shadow so the Ruins of St. Paul's landmark sits
+ * naturally on the Macau Peninsula terrain.
+ */
+export function createMacauPlazaTexture(cacheKey = 'macau_stpaul_plaza'): THREE.DataTexture {
+  const existing = textureCache.get(cacheKey);
+  if (existing) return existing;
+
+  const cw = 512;
+  const ch = 320;
+  const ctx = getScratchContext(cw, ch);
+  if (!ctx) {
+    const fallback = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+    fallback.needsUpdate = true;
+    return fallback;
+  }
+
+  ctx.clearRect(0, 0, cw, ch);
+
+  // Soft warm sandstone plaza base with rounded edges
+  drawRoundRectPath(ctx, 8, 8, cw - 16, ch - 16, 26);
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
+  bgGrad.addColorStop(0, '#f3e5c8');
+  bgGrad.addColorStop(0.55, '#ebd9b5');
+  bgGrad.addColorStop(1, '#e4cea3');
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  // Clip interior for subtle Portuguese wave calçada paving tiles
+  ctx.save();
+  drawRoundRectPath(ctx, 14, 14, cw - 28, ch - 28, 22);
+  ctx.clip();
+
+  // Subtle wavy Macau stone bands (calçada portuguesa)
+  ctx.lineWidth = 7;
+  for (let row = 20; row < ch; row += 26) {
+    ctx.beginPath();
+    for (let x = 0; x <= cw; x += 16) {
+      const y = row + Math.sin((x / cw) * Math.PI * 8) * 5;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = row % 52 === 20 ? 'rgba(180, 148, 102, 0.24)' : 'rgba(255, 250, 235, 0.36)';
+    ctx.stroke();
+  }
+
+  // Subtle stone block grid lines
+  ctx.strokeStyle = 'rgba(146, 114, 72, 0.14)';
+  ctx.lineWidth = 1.5;
+  for (let y = 24; y < ch - 16; y += 24) {
+    ctx.beginPath();
+    ctx.moveTo(14, y);
+    ctx.lineTo(cw - 14, y);
+    ctx.stroke();
+  }
+
+  // Soft directional cast shadow behind the facade (sun is SE -> shadow casts gently NW)
+  const castGrad = ctx.createRadialGradient(cw * 0.46, ch * 0.52, 22, cw * 0.45, ch * 0.46, cw * 0.38);
+  castGrad.addColorStop(0, 'rgba(71, 51, 29, 0.34)');
+  castGrad.addColorStop(0.55, 'rgba(71, 51, 29, 0.16)');
+  castGrad.addColorStop(1, 'rgba(71, 51, 29, 0)');
+  ctx.fillStyle = castGrad;
+  ctx.fillRect(0, 0, cw, ch);
+
+  // Tighter ambient-occlusion contact shadow directly under the facade base & front steps
+  const aoGrad = ctx.createRadialGradient(cw * 0.5, ch * 0.78, 16, cw * 0.5, ch * 0.78, cw * 0.42);
+  aoGrad.addColorStop(0, 'rgba(58, 40, 20, 0.36)');
+  aoGrad.addColorStop(0.6, 'rgba(58, 40, 20, 0.14)');
+  aoGrad.addColorStop(1, 'rgba(58, 40, 20, 0)');
+  ctx.fillStyle = aoGrad;
+  ctx.fillRect(0, ch * 0.52, cw, ch * 0.48);
+
+  ctx.restore();
+
+  // Warm carved granite plaza border trim
+  drawRoundRectPath(ctx, 10, 10, cw - 20, ch - 20, 24);
+  ctx.strokeStyle = 'rgba(161, 126, 78, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  const tex = createDataTextureFromScratch(ctx, cw, ch);
+  textureCache.set(cacheKey, tex);
+  return tex;
+}
+

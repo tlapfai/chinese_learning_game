@@ -79,7 +79,14 @@ import {
   type Robber3DHandle,
   type Vehicle3DHandle,
 } from './threeModels';
-import { createSignPlane, disposeTextureCache, DynamicLabelSprite } from './threeTextures';
+import ruinsOfStPaulImgUrl from '../assets/ruins_of_st_paul.png';
+import {
+  createMacauPlazaTexture,
+  createSignPlane,
+  disposeTextureCache,
+  DynamicLabelSprite,
+  loadCanvasImageTexture,
+} from './threeTextures';
 
 export type CameraPreset = 'standard' | 'wide' | 'street';
 
@@ -112,6 +119,7 @@ interface BuildingHandle {
   def: CityBuilding;
   height: number;
   wallMats: THREE.MeshStandardMaterial[];
+  alphaMats: THREE.MeshStandardMaterial[];
   roofMat: THREE.MeshStandardMaterial;
   signSprite: DynamicLabelSprite;
   subSprite: DynamicLabelSprite;
@@ -1407,6 +1415,9 @@ export class OpenWorld3DRenderer {
         roughness: 0.62,
       });
       const wallMats: THREE.MeshStandardMaterial[] = [wallMat];
+      const alphaMats: THREE.MeshStandardMaterial[] = [];
+      let customSignPos: [number, number, number] | null = null;
+      let customSubPos: [number, number, number] | null = null;
 
       if (b.kind === 'lighthouse') {
         // Iconic red-and-white striped lighthouse tower + rotating beam!
@@ -1453,6 +1464,128 @@ export class OpenWorld3DRenderer {
         );
         this.lighthouseBeam.position.set(cx, 102, cz);
         this.scene.add(this.lighthouseBeam);
+      } else if (b.id === 'ruins_st_paul') {
+        // Iconic Macau Ruins of St. Paul's (大三巴牌坊):
+        // Transparent Q-version facade PNG drawn via canvas drawImage + grounded Macau cobblestone plaza & ruins courtyard!
+        const plazaTex = createMacauPlazaTexture('macau_stpaul_plaza');
+        const plazaMat = new THREE.MeshStandardMaterial({
+          map: plazaTex,
+          transparent: true,
+          roughness: 0.92,
+          metalness: 0.0,
+          depthWrite: false,
+        });
+        const plazaMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(b.w + 34, b.h + 30),
+          plazaMat
+        );
+        plazaMesh.rotation.x = -Math.PI / 2;
+        plazaMesh.position.set(cx, 3.65, cz + 4);
+        plazaMesh.receiveShadow = true;
+        this.scene.add(plazaMesh);
+
+        // Low weathered granite ruins walls framing the historic courtyard behind the freestanding facade
+        const stoneMat = new THREE.MeshStandardMaterial({
+          color: '#d6c3a3',
+          roughness: 0.88,
+          metalness: 0.02,
+        });
+        const stoneCapMat = new THREE.MeshStandardMaterial({
+          color: '#b99d74',
+          roughness: 0.82,
+          metalness: 0.02,
+        });
+        wallMats.push(stoneMat, stoneCapMat);
+
+        const rearWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 68, 9, 10), stoneMat);
+        rearWall.position.set(cx, 7.8, b.y + 18);
+        rearWall.castShadow = true;
+        rearWall.receiveShadow = true;
+        const rearCap = new THREE.Mesh(new THREE.BoxGeometry(b.w - 64, 2.5, 12.5), stoneCapMat);
+        rearCap.position.set(cx, 13.2, b.y + 18);
+        rearCap.castShadow = true;
+        this.scene.add(rearWall, rearCap);
+
+        for (const side of [-1, 1]) {
+          const sx = cx + side * (b.w / 2 - 38);
+          const sideWall = new THREE.Mesh(new THREE.BoxGeometry(9, 7, b.h - 46), stoneMat);
+          sideWall.position.set(sx, 6.8, cz - 8);
+          sideWall.castShadow = true;
+          sideWall.receiveShadow = true;
+          this.scene.add(sideWall);
+
+          // Decorative Macau stone planters + warm manicured hedges flanking the grand steps
+          const planter = new THREE.Mesh(new THREE.BoxGeometry(20, 7, 20), stoneCapMat);
+          planter.position.set(cx + side * (b.w / 2 - 14), 6.8, b.y + b.h - 14);
+          planter.castShadow = true;
+          planter.receiveShadow = true;
+          const bush = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(11, 1),
+            new THREE.MeshStandardMaterial({ color: '#4d9a54', roughness: 0.85 })
+          );
+          bush.position.set(cx + side * (b.w / 2 - 14), 15.5, b.y + b.h - 14);
+          bush.scale.set(1.05, 0.85, 1.05);
+          bush.castShadow = true;
+          this.scene.add(planter, bush);
+        }
+
+        // Transparent Q-version Ruins of St. Paul's facade (loaded via ctx.drawImage -> DataTexture)
+        const facadeW = 158;
+        const defaultAspect = 768 / 659;
+        const facadeH = facadeW * defaultAspect;
+        const tiltRad = -0.38; // Gentle ~21.8° tilt back so full pediment & cross stay below top HUD in all views
+        const baseY = 3.8;
+        const baseZ = b.y + b.h - 2;
+
+        const facadeMat = new THREE.MeshStandardMaterial({
+          color: '#fffaf0',
+          emissive: '#4a3316',
+          emissiveIntensity: 0.14,
+          transparent: true,
+          alphaTest: 0.08,
+          roughness: 0.92,
+          metalness: 0.0,
+          side: THREE.DoubleSide,
+        });
+        alphaMats.push(facadeMat);
+
+        const facadeGeo = new THREE.PlaneGeometry(facadeW, facadeH);
+        const facadeMesh = new THREE.Mesh(facadeGeo, facadeMat);
+        facadeMesh.rotation.x = tiltRad;
+        facadeMesh.position.set(
+          cx,
+          baseY + (facadeH / 2) * Math.cos(Math.abs(tiltRad)),
+          baseZ - (facadeH / 2) * Math.sin(Math.abs(tiltRad))
+        );
+        facadeMesh.visible = false;
+        this.scene.add(facadeMesh);
+
+        loadCanvasImageTexture('landmark_ruins_of_st_paul', ruinsOfStPaulImgUrl, (tex, nw, nh) => {
+          if (this.disposed) return;
+          const exactH = facadeW * (nh / Math.max(1, nw));
+          if (Math.abs(exactH - facadeH) > 1) {
+            facadeMesh.scale.set(1, exactH / facadeH, 1);
+            facadeMesh.position.set(
+              cx,
+              baseY + (exactH / 2) * Math.cos(Math.abs(tiltRad)),
+              baseZ - (exactH / 2) * Math.sin(Math.abs(tiltRad))
+            );
+          }
+          facadeMat.map = tex;
+          facadeMat.needsUpdate = true;
+          facadeMesh.visible = true;
+        });
+
+        // Heritage signpost pole on the right side of the plaza so the signboard never blocks the facade or top HUD
+        const postX = cx + b.w / 2 + 12;
+        const postMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.7 });
+        const signPost = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 46, 8), postMat);
+        signPost.position.set(postX, 26, b.y + b.h - 24);
+        signPost.castShadow = true;
+        this.scene.add(signPost);
+
+        customSignPos = [postX, 62, b.y + b.h - 24];
+        customSubPos = [postX, 38, b.y + b.h - 16];
       } else {
         // Main solid 3D building body
         const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), wallMat);
@@ -1521,16 +1654,33 @@ export class OpenWorld3DRenderer {
       // Crisp rooftop / elevated signboard (positioned cleanly toward front roof edge so top HUD never covers it!)
       const signSprite = new DynamicLabelSprite(512, 148, false);
       const isLong = b.shortSign.length > 8;
-      signSprite.update(`${b.icon} ${b.shortSign}`, b.signBg, '#ffffff', '#ffffff', isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)), isLong ? 46 : 34, {
-        allowWrap: isLong,
-        fontSize: isLong ? 40 : 48,
-      });
-      signSprite.sprite.position.set(cx, h + (isLong ? 26 : 21), cz + Math.min(24, b.h * 0.18));
+      const isStPaul = b.id === 'ruins_st_paul';
+      signSprite.update(
+        `${b.icon} ${b.shortSign}`,
+        b.signBg,
+        isStPaul ? '#fde68a' : '#ffffff',
+        '#ffffff',
+        isStPaul ? 96 : isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)),
+        isStPaul ? 26 : isLong ? 46 : 34,
+        {
+          allowWrap: isLong,
+          fontSize: isLong ? 40 : 48,
+        }
+      );
+      if (customSignPos) {
+        signSprite.sprite.position.set(customSignPos[0], customSignPos[1], customSignPos[2]);
+      } else {
+        signSprite.sprite.position.set(cx, h + (isLong ? 26 : 21), cz + Math.min(24, b.h * 0.18));
+      }
       this.scene.add(signSprite.sprite);
 
       // Dynamic sub-status label directly below/front of sign
       const subSprite = new DynamicLabelSprite(448, 68, false);
-      subSprite.sprite.position.set(cx, h + 12, b.y + b.h - 4);
+      if (customSubPos) {
+        subSprite.sprite.position.set(customSubPos[0], customSubPos[1], customSubPos[2]);
+      } else {
+        subSprite.sprite.position.set(cx, h + 12, b.y + b.h - 4);
+      }
       this.scene.add(subSprite.sprite);
 
       // Doorway mat + label
@@ -1607,6 +1757,7 @@ export class OpenWorld3DRenderer {
         def: b,
         height: h,
         wallMats,
+        alphaMats,
         roofMat,
         signSprite,
         subSprite,
@@ -2072,6 +2223,10 @@ export class OpenWorld3DRenderer {
           wm.needsUpdate = true;
         }
         wm.opacity = bh.occlusionOpacity;
+      }
+      for (const am of bh.alphaMats) {
+        am.opacity = bh.occlusionOpacity;
+        am.depthWrite = !isTrans;
       }
       if (bh.roofMat.transparent !== isTrans) {
         bh.roofMat.transparent = isTrans;
