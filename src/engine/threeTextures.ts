@@ -1,9 +1,48 @@
 import * as THREE from 'three';
 
 const FONT_FAMILY = '"Noto Sans TC", "PingFang HK", "Microsoft JhengHei", sans-serif';
-const MAX_CACHE_SIZE = 280;
 
-const textureCache = new Map<string, THREE.CanvasTexture>();
+/**
+ * Single reusable offscreen 2D canvas shared by ALL sign & sprite textures.
+ * Keeps total browser <canvas> count at 1 instead of 700+, preventing Safari /
+ * iOS / mobile GPU canvas-memory eviction that causes building signs to vanish!
+ */
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
+
+function getScratchContext(cw: number, ch: number): CanvasRenderingContext2D | null {
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = cw;
+    scratchCanvas.height = ch;
+    scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!scratchCtx) return null;
+  if (scratchCanvas.width !== cw || scratchCanvas.height !== ch) {
+    scratchCanvas.width = cw;
+    scratchCanvas.height = ch;
+  }
+  return scratchCtx;
+}
+
+const textureCache = new Map<string, THREE.DataTexture>();
+const sharedSpriteCache = new Map<string, THREE.DataTexture>();
+
+function createDataTextureFromScratch(
+  ctx: CanvasRenderingContext2D,
+  cw: number,
+  ch: number
+): THREE.DataTexture {
+  const pixels = new Uint8Array(ctx.getImageData(0, 0, cw, ch).data);
+  const tex = new THREE.DataTexture(pixels, cw, ch, THREE.RGBAFormat);
+  tex.flipY = true;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function drawRoundRectPath(
   ctx: CanvasRenderingContext2D,
@@ -90,7 +129,7 @@ function paintSignCanvas(ctx: CanvasRenderingContext2D, opts: TextSignOptions): 
 
     ctx.fillStyle = opts.subTextColor ?? '#fde047';
     ctx.font = `900 ${fs2}px ${FONT_FAMILY}`;
-    ctx.fillText(line2Raw, cw / 2, ch * 0.70, maxW);
+    ctx.fillText(line2Raw, cw / 2, ch * 0.7, maxW);
   } else if (opts.subText) {
     const fs1 = opts.fontSize ?? Math.round(ch * 0.32);
     const fs2 = opts.subFontSize ?? Math.round(ch * 0.22);
@@ -118,38 +157,23 @@ function paintSignCanvas(ctx: CanvasRenderingContext2D, opts: TextSignOptions): 
   }
 }
 
-export function createTextSignTexture(key: string, opts: TextSignOptions): THREE.CanvasTexture {
+export function createTextSignTexture(key: string, opts: TextSignOptions): THREE.DataTexture {
   const existing = textureCache.get(key);
   if (existing) {
-    // LRU touch
-    textureCache.delete(key);
-    textureCache.set(key, existing);
     return existing;
   }
 
-  if (textureCache.size >= MAX_CACHE_SIZE) {
-    const oldestKey = textureCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      const oldTex = textureCache.get(oldestKey);
-      oldTex?.dispose();
-      textureCache.delete(oldestKey);
-    }
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = opts.width ?? 512;
-  canvas.height = opts.height ?? 144;
-  const ctx = canvas.getContext('2d');
+  const cw = opts.width ?? 512;
+  const ch = opts.height ?? 144;
+  const ctx = getScratchContext(cw, ch);
+  let tex: THREE.DataTexture;
   if (ctx) {
     paintSignCanvas(ctx, opts);
+    tex = createDataTextureFromScratch(ctx, cw, ch);
+  } else {
+    tex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+    tex.needsUpdate = true;
   }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
 
   textureCache.set(key, tex);
   return tex;
@@ -160,37 +184,46 @@ export function disposeTextureCache(): void {
     tex.dispose();
   }
   textureCache.clear();
+  for (const tex of sharedSpriteCache.values()) {
+    tex.dispose();
+  }
+  sharedSpriteCache.clear();
 }
 
 /**
- * Reusable dynamic sprite label with dirty-checking so updating countdowns,
- * chat bubbles, vehicle tags, or guide distances causes ZERO per-frame allocations.
+ * Memory-safe dynamic sprite label backed by a single shared scratch <canvas>
+ * and GPU DataTextures:
+ * - Zero per-sprite <canvas> elements (immune to Safari/iOS canvas memory cap!)
+ * - Lazy GPU texture binding (unused badges allocate 0 bytes of VRAM)
+ * - Automatic shared texture deduplication for static/repeated signs (e.g. 76x 🚪 門口 -> 1 texture!)
+ * - Automatic in-place owned DataTexture for rapidly changing timers/bubbles (zero cache bloat!)
  */
 export class DynamicLabelSprite {
   public readonly sprite: THREE.Sprite;
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D | null;
-  private readonly texture: THREE.CanvasTexture;
+  private readonly cw: number;
+  private readonly ch: number;
   private readonly material: THREE.SpriteMaterial;
+  private ownedTexture: THREE.DataTexture | null = null;
   private lastSignature = '';
+  private updateCount = 0;
+  private hasTexture = false;
+  private desiredVisible = true;
 
   constructor(canvasWidth = 384, canvasHeight = 96, depthTest = false) {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = canvasWidth;
-    this.canvas.height = canvasHeight;
-    this.ctx = this.canvas.getContext('2d');
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.anisotropy = 4;
+    this.cw = canvasWidth;
+    this.ch = canvasHeight;
 
     this.material = new THREE.SpriteMaterial({
-      map: this.texture,
+      map: null,
       transparent: true,
       depthTest,
       depthWrite: false,
+      fog: false,
+      toneMapped: false,
     });
     this.sprite = new THREE.Sprite(this.material);
     this.sprite.renderOrder = depthTest ? 2 : 12;
+    this.sprite.visible = false;
   }
 
   public update(
@@ -211,34 +244,77 @@ export class DynamicLabelSprite {
     }
   ): void {
     this.sprite.scale.set(scaleW, scaleH, 1);
-    const sig = `${text}|${bgColor}|${borderColor}|${textColor}|${opts?.subText ?? ''}|${opts?.subTextColor ?? ''}|${opts?.fontSize ?? ''}|${opts?.transparentBg ? 1 : 0}|${opts?.allowWrap ? 1 : 0}`;
-    if (sig === this.lastSignature) return;
+    const sig = `${this.cw}x${this.ch}|${text}|${bgColor}|${borderColor}|${textColor}|${opts?.subText ?? ''}|${opts?.subTextColor ?? ''}|${opts?.fontSize ?? ''}|${opts?.borderWidth ?? 6}|${opts?.radius ?? 24}|${opts?.transparentBg ? 1 : 0}|${opts?.allowWrap ? 1 : 0}`;
+    if (sig === this.lastSignature && this.hasTexture) return;
     this.lastSignature = sig;
+    this.updateCount++;
 
-    if (this.ctx) {
-      paintSignCanvas(this.ctx, {
-        text,
-        bgColor,
-        borderColor,
-        textColor,
-        subText: opts?.subText,
-        subTextColor: opts?.subTextColor,
-        fontSize: opts?.fontSize,
-        borderWidth: opts?.borderWidth ?? 6,
-        radius: opts?.radius ?? 24,
-        transparentBg: opts?.transparentBg,
-        allowWrap: opts?.allowWrap,
-      });
-      this.texture.needsUpdate = true;
+    const paintOpts: TextSignOptions = {
+      text,
+      bgColor,
+      borderColor,
+      textColor,
+      subText: opts?.subText,
+      subTextColor: opts?.subTextColor,
+      fontSize: opts?.fontSize,
+      borderWidth: opts?.borderWidth ?? 6,
+      radius: opts?.radius ?? 24,
+      transparentBg: opts?.transparentBg,
+      allowWrap: opts?.allowWrap,
+    };
+
+    // Static / rarely-changing labels share deduplicated textures across the entire world
+    if (this.updateCount <= 2 && !this.ownedTexture) {
+      let shared = sharedSpriteCache.get(sig);
+      if (!shared) {
+        const ctx = getScratchContext(this.cw, this.ch);
+        if (ctx) {
+          paintSignCanvas(ctx, paintOpts);
+          shared = createDataTextureFromScratch(ctx, this.cw, this.ch);
+          sharedSpriteCache.set(sig, shared);
+        }
+      }
+      if (shared) {
+        this.material.map = shared;
+        this.material.needsUpdate = true;
+        this.hasTexture = true;
+        this.sprite.visible = this.desiredVisible;
+        return;
+      }
     }
+
+    // Frequently-changing labels (timers, chat bubbles, distances) reuse a single owned DataTexture in-place
+    const ctx = getScratchContext(this.cw, this.ch);
+    if (!ctx) return;
+    paintSignCanvas(ctx, paintOpts);
+    const src = ctx.getImageData(0, 0, this.cw, this.ch).data;
+
+    if (!this.ownedTexture) {
+      this.ownedTexture = new THREE.DataTexture(new Uint8Array(src), this.cw, this.ch, THREE.RGBAFormat);
+      this.ownedTexture.flipY = true;
+      this.ownedTexture.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTexture.minFilter = THREE.LinearFilter;
+      this.ownedTexture.magFilter = THREE.LinearFilter;
+      this.ownedTexture.generateMipmaps = false;
+      this.ownedTexture.needsUpdate = true;
+      this.material.map = this.ownedTexture;
+      this.material.needsUpdate = true;
+    } else {
+      (this.ownedTexture.image.data as Uint8Array).set(src);
+      this.ownedTexture.needsUpdate = true;
+    }
+    this.hasTexture = true;
+    this.sprite.visible = this.desiredVisible;
   }
 
   public setVisible(v: boolean): void {
-    this.sprite.visible = v;
+    this.desiredVisible = v;
+    this.sprite.visible = v && this.hasTexture;
   }
 
   public dispose(): void {
-    this.texture.dispose();
+    this.ownedTexture?.dispose();
+    this.ownedTexture = null;
     this.material.dispose();
   }
 }
@@ -259,6 +335,7 @@ export function createSignPlane(
     map: tex,
     transparent: true,
     depthWrite,
+    fog: false,
     toneMapped: false,
   });
   return new THREE.Mesh(geo, mat);

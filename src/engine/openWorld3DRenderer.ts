@@ -317,6 +317,9 @@ export class OpenWorld3DRenderer {
     canvas.style.display = 'block';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
     container.appendChild(canvas);
 
     // Bright daytime Hong Kong lighting (smoothly modulated by Stage B Day/Night cycle)
@@ -1515,14 +1518,14 @@ export class OpenWorld3DRenderer {
         }
       }
 
-      // Crisp rooftop / elevated signboard (auto 2-line wrap for 油蔴地天主教小學（海泓道）!)
+      // Crisp rooftop / elevated signboard (positioned cleanly toward front roof edge so top HUD never covers it!)
       const signSprite = new DynamicLabelSprite(512, 148, false);
       const isLong = b.shortSign.length > 8;
       signSprite.update(`${b.icon} ${b.shortSign}`, b.signBg, '#ffffff', '#ffffff', isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)), isLong ? 46 : 34, {
         allowWrap: isLong,
         fontSize: isLong ? 40 : 48,
       });
-      signSprite.sprite.position.set(cx, h + (isLong ? 34 : 28), cz);
+      signSprite.sprite.position.set(cx, h + (isLong ? 26 : 21), cz + Math.min(24, b.h * 0.18));
       this.scene.add(signSprite.sprite);
 
       // Dynamic sub-status label directly below/front of sign
@@ -1923,8 +1926,8 @@ export class OpenWorld3DRenderer {
     );
 
     // 5. Update buildings (viewport-culled dynamic typo signs, mission rings, fire flames, occlusion fade)
-    const bCullX = 1650 * this.zoomMult;
-    const bCullZ = 1280 * this.zoomMult;
+    const bCullX = 2400 * this.zoomMult;
+    const bCullZ = 1850 * this.zoomMult;
     for (const bh of this.buildingHandles) {
       const b = bh.def;
       const nearCam =
