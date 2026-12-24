@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FACTION_INFO } from '../data/sandboxData';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import { shuffle } from '../engine/quizEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { FactionGraffitiDef } from '../types/game';
 
 interface GraffitiCleanModalProps {
@@ -23,13 +24,16 @@ export const GraffitiCleanModal: React.FC<GraffitiCleanModalProps> = ({
     [graffiti]
   );
   const [wrongMsg, setWrongMsg] = useState('');
+  const { lockSec, isLocked: wrongLocked, triggerLock } = useWrongAnswerLock(10);
 
   const handlePick = (ch: string) => {
+    if (wrongLocked) return;
     if (ch === graffiti.correctChar) {
       playSFX('win', soundOn);
       speakCantonese(`正確寫法係${graffiti.correctWord}！`, soundOn);
       onCleaned(graffiti);
     } else {
+      triggerLock();
       playSFX('bonk', soundOn);
       setWrongMsg(`不是「${ch}」喔！提示：${graffiti.hint}`);
     }
@@ -49,12 +53,28 @@ export const GraffitiCleanModal: React.FC<GraffitiCleanModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-600 hover:bg-slate-200"
+            disabled={wrongLocked}
+            onClick={() => {
+              if (!wrongLocked) onClose();
+            }}
+            className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+              wrongLocked
+                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
+            }`}
           >
             ✕ 取消
           </button>
         </div>
+
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="mb-3 rounded-xl border-2 border-rose-400 bg-rose-50 px-3 py-2 text-xs font-black text-rose-700"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
 
         <div className="mb-4 rounded-2xl border-2 border-fuchsia-200 bg-fuchsia-50 p-4 text-center">
           <div className="text-xs font-bold text-fuchsia-700">牆上的錯字塗鴉：</div>
@@ -77,8 +97,13 @@ export const GraffitiCleanModal: React.FC<GraffitiCleanModalProps> = ({
             <button
               key={ch}
               type="button"
+              disabled={wrongLocked}
               onClick={() => handlePick(ch)}
-              className="rounded-2xl border-2 border-fuchsia-200 bg-white py-4 text-2xl font-black text-slate-900 shadow-sm transition hover:border-fuchsia-500 hover:bg-fuchsia-50"
+              className={`rounded-2xl border-2 py-4 text-2xl font-black shadow-sm transition ${
+                wrongLocked
+                  ? 'border-slate-300 bg-slate-200 text-slate-400 opacity-70 cursor-not-allowed'
+                  : 'border-fuchsia-200 bg-white text-slate-900 hover:border-fuchsia-500 hover:bg-fuchsia-50 cursor-pointer'
+              }`}
             >
               {ch}
             </button>

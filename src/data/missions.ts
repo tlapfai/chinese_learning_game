@@ -8,6 +8,7 @@ export interface DeliveryTemplate {
   targetName: string;
   timeSec: number;
   seaRoute?: boolean;
+  macauCrossSea?: boolean;
 }
 
 export interface RadicalHuntTemplate {
@@ -53,6 +54,10 @@ export const DELIVERY_TEMPLATES: DeliveryTemplate[] = [
   { grade: ['low', 'mid', 'high'], item: '冰涼港式奶茶', targetBuildingId: 'police_station', districtName: '交通樞紐與市政廣場', targetName: '市民警察局', timeSec: 100 },
   { grade: ['low', 'mid', 'high'], item: '新款帥氣外套', targetBuildingId: 'clothing_shop', districtName: '熱鬧商店街', targetName: '城市服裝店', timeSec: 95 },
   { grade: ['mid', 'high'], item: '飛行員航海日誌', targetBuildingId: 'airport_island', districtName: '大嶼山（可經青馬大橋、開船或搭飛機前往！）', targetName: '赤臘角機場', timeSec: 125, seaRoute: true },
+  { grade: ['low', 'mid', 'high'], item: '港澳特快蛋撻禮盒（3 倍高薪！）', targetBuildingId: 'ruins_st_paul', districtName: '澳門半島（過港珠澳大橋或搭港澳高速客輪！）', targetName: '大三巴牌坊', timeSec: 185, seaRoute: true, macauCrossSea: true },
+  { grade: ['low', 'mid', 'high'], item: '澳門手信豬扒包急件（3 倍高薪！）', targetBuildingId: 'cotai_resort', districtName: '澳門路氹城（經港珠澳大橋直達路氹金光大道！）', targetName: '路氹金光渡假村', timeSec: 190, seaRoute: true, macauCrossSea: true },
+  { grade: ['mid', 'high'], item: '葡撻烘焙秘方箱（3 倍高薪！）', targetBuildingId: 'cotai_bakery', districtName: '澳門路氹城（過港珠澳大橋或搭客輪前往！）', targetName: '氹仔葡撻專門店', timeSec: 190, seaRoute: true, macauCrossSea: true },
+  { grade: ['low', 'mid', 'high'], item: '新界遠足補給箱', targetBuildingId: 'taipo_tree', districtName: '新界郊野（過青衣大橋與汀九跨海大橋！）', targetName: '大埔林村許願樹', timeSec: 150, seaRoute: true },
 ];
 
 export const RADICAL_HUNT_TEMPLATES: RadicalHuntTemplate[] = [

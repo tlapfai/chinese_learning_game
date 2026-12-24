@@ -21,17 +21,25 @@ interface ModalHeaderProps {
   bgClass: string;
   title: string;
   onClose: () => void;
+  disableClose?: boolean;
 }
 
-export function ModalHeader({ bgClass, title, onClose }: ModalHeaderProps) {
+export function ModalHeader({ bgClass, title, onClose, disableClose }: ModalHeaderProps) {
   return (
     <div className={`${bgClass} text-white px-4 sm:px-5 py-3 flex items-center justify-between gap-2 shrink-0`}>
       <div className="font-black text-base sm:text-lg truncate">{title}</div>
       <button
         type="button"
-        onClick={onClose}
+        disabled={disableClose}
+        onClick={() => {
+          if (!disableClose) onClose();
+        }}
         aria-label="關閉視窗"
-        className="bg-white/20 hover:bg-white/30 rounded-xl px-3 py-1 font-black text-sm shrink-0 cursor-pointer"
+        className={`rounded-xl px-3 py-1 font-black text-sm shrink-0 ${
+          disableClose
+            ? 'bg-black/25 text-white/45 cursor-not-allowed'
+            : 'bg-white/20 hover:bg-white/30 cursor-pointer'
+        }`}
       >
         ✕
       </button>
@@ -45,6 +53,7 @@ interface ProgressHeaderProps {
   currentIdx: number;
   total: number;
   onClose: () => void;
+  disableClose?: boolean;
 }
 
 export function ProgressHeader({
@@ -53,6 +62,7 @@ export function ProgressHeader({
   currentIdx,
   total,
   onClose,
+  disableClose,
 }: ProgressHeaderProps) {
   const pct = Math.round(((currentIdx + 1) / Math.max(1, total)) * 100);
   return (
@@ -65,9 +75,16 @@ export function ProgressHeader({
           </span>
           <button
             type="button"
-            onClick={onClose}
+            disabled={disableClose}
+            onClick={() => {
+              if (!disableClose) onClose();
+            }}
             aria-label="退出關卡"
-            className="bg-white/20 hover:bg-white/30 rounded-xl px-2.5 py-0.5 font-black text-sm cursor-pointer"
+            className={`rounded-xl px-2.5 py-0.5 font-black text-sm ${
+              disableClose
+                ? 'bg-black/25 text-white/45 cursor-not-allowed'
+                : 'bg-white/20 hover:bg-white/30 cursor-pointer'
+            }`}
           >
             ✕
           </button>

@@ -5,13 +5,16 @@ import {
   CITY_BUILDINGS,
   CITY_HOUSES,
   CITY_NPCS,
+  CIVIC_MACAU_BRIDGE,
   CIVIC_PED_BRIDGE,
   CURVED_ROADS,
   DISTRICT_LIST,
   getTerrainElevation,
   H_ROADS,
+  HZMB_TOLL_ZONE,
   MAIN_ROAD_W,
   MAINLAND_COAST_SAMPLES,
+  MAINLAND_MAX_Y,
   NARROW_TRAIL_GATES,
   OCEAN_ISLANDS,
   PARK_LAKE,
@@ -55,6 +58,7 @@ import type {
   WorldEnvState,
   WorldVehicle,
 } from '../types/game';
+import { hasActiveBodyguard } from './economyEngine';
 import { formatCountdown } from './miniMapRenderer';
 import { getMissionGuideTarget } from './missionEngine';
 import {
@@ -153,6 +157,11 @@ function getBuildingHeight(b: CityBuilding): number {
   if (b.height) return b.height;
   if (b.kind === 'lighthouse') return 92;
   if (b.kind === 'airport') return 42;
+  if (b.kind === 'helipad') return 8;
+  if (b.kind === 'school_donate') return 22;
+  if (b.kind === 'bodyguard') return 44;
+  if (b.kind === 'ferry_booth') return 30;
+  if (b.kind === 'toll_gate') return 34;
   if (b.kind === 'school') return 48;
   if (b.kind === 'bank') return 64;
   if (b.kind === 'hospital') return 58;
@@ -169,6 +178,7 @@ function getBuildingHeight(b: CityBuilding): number {
   if (b.kind === 'campsite') return 18;
   if (b.kind === 'convenience') return 34;
   if (b.kind === 'house') {
+    if (b.houseId === 'house_peak_villa') return 58;
     if (b.houseId === 'house_villa') return 44;
     if (b.houseId === 'house_market') return 66;
     if (b.houseId === 'house_park') return 60;
@@ -196,8 +206,13 @@ export class OpenWorld3DRenderer {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpNdc = new THREE.Vector2();
 
-  // Stage B dynamic 3D systems
+  // Stage B & GBA dynamic 3D systems
   private readonly civicGroups = new Map<string, THREE.Group>();
+  private schoolStageGroups: THREE.Group[] = [];
+  private observatoryDome: THREE.Group | null = null;
+  private helipadRotors: THREE.Group[] = [];
+  private bodyguardGroup: THREE.Group | null = null;
+  private bodyguardPos = { x: 460, y: 510 };
   private ferrisWheelRotor: THREE.Group | null = null;
   private rainLines: THREE.LineSegments | null = null;
   private readonly fogPlanes = new Map<string, THREE.Mesh>();
@@ -495,35 +510,40 @@ export class OpenWorld3DRenderer {
   private buildWorldGroundAndSea(): void {
     // Huge deep ocean plane underneath & past edges so camera never shows void
     const oceanMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(WORLD_W + 2400, WORLD_H + 2200),
+      new THREE.PlaneGeometry(WORLD_W + 3000, WORLD_H + 2600),
       new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.35, metalness: 0.2 })
     );
     oceanMesh.rotation.x = -Math.PI / 2;
-    oceanMesh.position.set(WORLD_W / 2 + 500, -2, WORLD_H / 2);
+    oceanMesh.position.set(WORLD_W / 2 + 400, -2, WORLD_H / 2);
     oceanMesh.receiveShadow = true;
     this.scene.add(oceanMesh);
 
     // Subtle ocean shallow strip along shoreline
     const shallow = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, WORLD_H + 600),
+      new THREE.PlaneGeometry(200, MAINLAND_MAX_Y + 400),
       new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.45 })
     );
     shallow.rotation.x = -Math.PI / 2;
-    shallow.position.set(SEA_START_X + 90, -1.4, WORLD_H / 2);
+    shallow.position.set(SEA_START_X + 90, -1.4, MAINLAND_MAX_Y / 2);
     this.scene.add(shallow);
 
-    // Subtle wave strips across eastern sea & Victoria Harbour
+    // Subtle wave strips across Greater Bay Area waters (dynamically skipping all 8 landmasses!)
     const waveMat = new THREE.MeshBasicMaterial({
       color: '#e0f2fe',
       transparent: true,
       opacity: 0.4,
     });
-    for (let wy = 110; wy < WORLD_H; wy += 160) {
-      for (let wx = 3050; wx < WORLD_W + 180; wx += 220) {
-        if (wx > 3700 && wx < 5280 && wy > 170 && wy < 1880) continue;
-        if (wx > 4020 && wx < 5280 && wy > 2120 && wy < 3050) continue;
-        if (wx > 5520 && wx < 6120 && wy > 2460 && wy < 2980) continue;
-        const wave = new THREE.Mesh(new THREE.BoxGeometry(58, 0.8, 4.5), waveMat);
+    for (let wy = 140; wy < WORLD_H - 60; wy += 280) {
+      for (let wx = 3050; wx < WORLD_W + 140; wx += 340) {
+        let onLand = false;
+        for (const isl of OCEAN_ISLANDS) {
+          if (wx > isl.x - 45 && wx < isl.x + isl.w + 45 && wy > isl.y - 45 && wy < isl.y + isl.h + 45) {
+            onLand = true;
+            break;
+          }
+        }
+        if (onLand) continue;
+        const wave = new THREE.Mesh(new THREE.BoxGeometry(64, 0.8, 4.8), waveMat);
         wave.position.set(wx, -0.6, wy);
         wave.userData.baseX = wx;
         wave.userData.phase = wy * 0.03 + wx * 0.01;
@@ -532,50 +552,40 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // Strait & Harbour labels
-    const straitSign = createSignPlane(
-      'sea_strait_label',
-      {
-        text: '青衣海峽',
-        textColor: '#ffffff',
-        transparentBg: true,
-        width: 384,
-        height: 96,
-        fontSize: 54,
-      },
-      210,
-      52,
-      false
-    );
-    straitSign.rotation.x = -Math.PI / 2;
-    straitSign.position.set(3350, -0.1, 740);
-    this.scene.add(straitSign);
+    // Strait, Harbour & Pearl River Estuary labels
+    const seaLabels: { id: string; text: string; x: number; z: number }[] = [
+      { id: 'sea_strait_label', text: '青衣海峽', x: 3350, z: 740 },
+      { id: 'victoria_harbour_label', text: '維多利亞港', x: 2520, z: 2070 },
+      { id: 'lingding_label', text: '珠江口・伶仃洋', x: 6420, z: 2920 },
+      { id: 'hzmb_bay_label', text: '港珠澳海灣航道', x: 8560, z: 2560 },
+    ];
+    for (const sl of seaLabels) {
+      const sign = createSignPlane(
+        sl.id,
+        {
+          text: sl.text,
+          textColor: '#e0f2fe',
+          transparentBg: true,
+          width: 448,
+          height: 96,
+          fontSize: 48,
+        },
+        240,
+        52,
+        false
+      );
+      sign.rotation.x = -Math.PI / 2;
+      sign.position.set(sl.x, -0.1, sl.z);
+      this.scene.add(sign);
+    }
 
-    const harbourSign = createSignPlane(
-      'victoria_harbour_label',
-      {
-        text: '維多利亞港',
-        textColor: '#e0f2fe',
-        transparentBg: true,
-        width: 384,
-        height: 96,
-        fontSize: 48,
-      },
-      210,
-      52,
-      false
-    );
-    harbourSign.rotation.x = -Math.PI / 2;
-    harbourSign.position.set(2520, -0.1, 2070);
-    this.scene.add(harbourSign);
-
-    // Indented multi-bay Mainland shoreline shape (x from 0 to getMainlandCoastX(y))
+    // Indented multi-bay Mainland shoreline shape (x from 0 to getMainlandCoastX(y), stopping at MAINLAND_MAX_Y)
     const coastShape = new THREE.Shape();
     coastShape.moveTo(0, 0);
     for (const pt of MAINLAND_COAST_SAMPLES) {
       coastShape.lineTo(pt.x, pt.y);
     }
-    coastShape.lineTo(0, WORLD_H);
+    coastShape.lineTo(0, MAINLAND_MAX_Y);
     coastShape.closePath();
 
     const mainlandGeo = new THREE.ExtrudeGeometry(coastShape, { depth: 2.2, bevelEnabled: false });
@@ -600,9 +610,9 @@ export class OpenWorld3DRenderer {
     );
     this.scene.add(vhWater);
 
-    // District ground planes on Mainland (clipped cleanly within mainland bounds)
+    // District ground planes on Mainland (skip offshore districts)
     for (const d of DISTRICT_LIST) {
-      if (d.id === 'ocean') continue;
+      if (d.id === 'ocean' || d.id === 'new_territories' || d.id === 'macau') continue;
       const g = new THREE.Mesh(
         new THREE.BoxGeometry(d.bounds.w, 1.4, d.bounds.h),
         new THREE.MeshStandardMaterial({ color: d.groundColor, roughness: 0.9 })
@@ -640,7 +650,18 @@ export class OpenWorld3DRenderer {
     kaiTakTip.receiveShadow = true;
     this.scene.add(kaiTakTip);
 
-    // Enlarged Offshore Islands: 青衣島 (~25% of mainland!), 大嶼山 & 大澳離島漁村
+    // Greater Bay Area Landmasses: 青衣島, 新界, 大嶼山, 大澳, 港珠澳雙人工島, 澳門半島 & 路氹城!
+    const islandSubtitles: Record<string, string> = {
+      tsing_yi: '青怡花園 · 青衣城 · 運動場 · 燈塔 · 文化館',
+      new_territories: '吐露港公路 · 大帽山單車徑 · 大埔許願樹 · 沙田 · 西貢',
+      chek_lap_kok: '赤臘角機場 · 青衣貨櫃碼頭 · 北大嶼山公路',
+      tai_o: '大澳海鮮檔 · 北岸大澳碼頭',
+      hzmb_hk_port: '港珠澳大橋過關檢查站 · 過橋費 🪙200',
+      hzmb_mid_island: '港珠澳大橋海中景觀人工島',
+      macau_peninsula: '大三巴牌坊 · 手信街葡撻 · 舊式茶樓 · 外港碼頭',
+      cotai: '路氹金光渡假村 · 氹仔葡撻店 · 科學文化館 · 氹仔碼頭',
+    };
+
     for (const isl of OCEAN_ISLANDS) {
       const foam = new THREE.Mesh(
         new THREE.BoxGeometry(isl.w + 38, 1, isl.h + 38),
@@ -649,9 +670,11 @@ export class OpenWorld3DRenderer {
       foam.position.set(isl.x + isl.w / 2, -1.0, isl.y + isl.h / 2);
       this.scene.add(foam);
 
+      const sandColor =
+        isl.id === 'hzmb_hk_port' || isl.id === 'hzmb_mid_island' ? '#94a3b8' : '#fde68a';
       const sand = new THREE.Mesh(
         new THREE.BoxGeometry(isl.w, 4.2, isl.h),
-        new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.9 })
+        new THREE.MeshStandardMaterial({ color: sandColor, roughness: 0.9 })
       );
       sand.position.set(isl.x + isl.w / 2, 0.1, isl.y + isl.h / 2);
       sand.receiveShadow = true;
@@ -659,7 +682,15 @@ export class OpenWorld3DRenderer {
       this.scene.add(sand);
 
       const grassColor =
-        isl.id === 'chek_lap_kok' ? '#e2e8f0' : isl.id === 'tai_o' ? '#d9f99d' : '#bbf7d0';
+        isl.id === 'chek_lap_kok' || isl.id === 'hzmb_hk_port' || isl.id === 'hzmb_mid_island'
+          ? '#e2e8f0'
+          : isl.id === 'macau_peninsula'
+            ? '#fef3c7'
+            : isl.id === 'cotai'
+              ? '#fde68a'
+              : isl.id === 'tai_o'
+                ? '#d9f99d'
+                : '#bbf7d0';
       const grass = new THREE.Mesh(
         new THREE.BoxGeometry(isl.w - 40, 2.2, isl.h - 40),
         new THREE.MeshStandardMaterial({ color: grassColor, roughness: 0.88 })
@@ -678,26 +709,27 @@ export class OpenWorld3DRenderer {
         this.scene.add(runway);
       }
 
+      const bgCol =
+        isl.id === 'macau_peninsula' || isl.id === 'cotai'
+          ? 'rgba(146, 64, 14, 0.9)'
+          : isl.id === 'hzmb_hk_port' || isl.id === 'hzmb_mid_island'
+            ? 'rgba(30, 58, 138, 0.9)'
+            : 'rgba(6, 95, 70, 0.88)';
       const islSign = createSignPlane(
         `island_title_${isl.id}`,
         {
           text: `🏝️ ${isl.name}`,
-          subText:
-            isl.id === 'tsing_yi'
-              ? '青怡花園 · 青衣城 · 運動場 · 燈塔 · 文化館'
-              : isl.id === 'chek_lap_kok'
-                ? '赤臘角機場 · 青衣貨櫃碼頭 · 北大嶼山公路'
-                : '大澳海鮮檔 · 北岸大澳碼頭',
-          bgColor: 'rgba(6, 95, 70, 0.88)',
+          subText: islandSubtitles[isl.id] ?? isl.name,
+          bgColor: bgCol,
           borderColor: '#fde047',
           textColor: '#ffffff',
           subTextColor: '#fef08a',
-          width: 512,
+          width: 576,
           height: 128,
-          fontSize: 44,
+          fontSize: 42,
           subFontSize: 20,
         },
-        260,
+        270,
         64,
         false
       );
@@ -710,7 +742,29 @@ export class OpenWorld3DRenderer {
       this.scene.add(islSign);
     }
 
-    // ===== ELEVATED 3D CROSS-HARBOUR BRIDGES (Boats sail freely UNDERNEATH!) =====
+    // HZMB Hong Kong Port Overhead Toll Arch ($200 bridge toll checkpoint!)
+    const tollArch = new THREE.Group();
+    const tollPillarMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.4 });
+    const tp1 = new THREE.Mesh(new THREE.BoxGeometry(14, 72, 14), tollPillarMat);
+    tp1.position.set(HZMB_TOLL_ZONE.x + HZMB_TOLL_ZONE.w / 2, 36, HZMB_TOLL_ZONE.y + 18);
+    const tp2 = tp1.clone();
+    tp2.position.z = HZMB_TOLL_ZONE.y + HZMB_TOLL_ZONE.h - 18;
+    const tBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(22, 18, HZMB_TOLL_ZONE.h - 10),
+      new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.35 })
+    );
+    tBeam.position.set(HZMB_TOLL_ZONE.x + HZMB_TOLL_ZONE.w / 2, 72, HZMB_TOLL_ZONE.y + HZMB_TOLL_ZONE.h / 2);
+    const tollSign = new DynamicLabelSprite(420, 76, false);
+    tollSign.update('🛂 港珠澳大橋過關收費站 🪙200', '#0c4a6e', '#fde047', '#fef08a', 148, 26);
+    tollSign.sprite.position.set(
+      HZMB_TOLL_ZONE.x + HZMB_TOLL_ZONE.w / 2,
+      106,
+      HZMB_TOLL_ZONE.y + HZMB_TOLL_ZONE.h / 2
+    );
+    tollArch.add(tp1, tp2, tBeam, tollSign.sprite);
+    this.scene.add(tollArch);
+
+    // ===== ELEVATED 3D CROSS-HARBOUR & CROSS-SEA BRIDGES (Boats sail freely UNDERNEATH!) =====
     const bridgeDeckMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.8 });
     const bridgeRailMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.45, metalness: 0.35 });
     const towerMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35, metalness: 0.3 });
@@ -833,11 +887,11 @@ export class OpenWorld3DRenderer {
           bgColor: '#0f172a',
           borderColor: '#fde047',
           textColor: '#fde047',
-          width: 320,
+          width: 384,
           height: 76,
-          fontSize: 34,
+          fontSize: 32,
         },
-        96,
+        104,
         24,
         false
       );
@@ -848,7 +902,7 @@ export class OpenWorld3DRenderer {
           depthTest: false,
         })
       );
-      sp.scale.set(92, 22, 1);
+      sp.scale.set(100, 22, 1);
       sp.position.set(pier.x + pier.w / 2, 26, pier.y + pier.h / 2);
       sp.renderOrder = 10;
       this.scene.add(sp);
@@ -934,14 +988,16 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // ===== 8 SMOOTH CURVED 3D ROADS, TRAMWAY & NARROW MOUNTAIN TRAIL =====
+    // ===== SMOOTH CURVED 3D ROADS, TRAMWAY & NARROW MOUNTAIN TRAILS =====
     const railMat = new THREE.MeshBasicMaterial({ color: '#cbd5e1' });
     const trailMat = new THREE.MeshStandardMaterial({ color: '#a16207', roughness: 0.92 });
     const bollardMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.5 });
 
     for (const cr of CURVED_ROADS) {
       const pts = cr.sampledPoints;
-      const baseY = cr.id.startsWith('road_tsingyi') ? 3.55 : 0.35;
+      // All offshore island roads sit cleanly above island grass deck (y = 3.55)!
+      const isOffshoreRoad = pts.length > 0 && pts[0].x > 3600;
+      const baseY = isOffshoreRoad ? 3.55 : 0.35;
       const segMat = cr.isNarrowTrail
         ? trailMat
         : cr.color
@@ -2130,6 +2186,9 @@ export class OpenWorld3DRenderer {
     const cullZ = 1150 * this.zoomMult;
     const inView = (wx: number, wy: number) =>
       Math.abs(wx - this.camFocusX) <= cullX && Math.abs(wy - this.camFocusZ) <= cullZ;
+    const hasPedBridge = Boolean(state.civicProjects?.includes('civic_ped_bridge'));
+    const hasMacauBridge = Boolean(state.civicProjects?.includes('civic_macau_shortcut'));
+    const elevAt = (x: number, y: number) => getTerrainElevation(x, y, hasPedBridge, hasMacauBridge);
 
     // 12. Ambient traffic cars (supports straight roads, curved roads & HK Ding-Ding Tram!)
     const liveTrafficIds = new Set<string>();
@@ -2163,7 +2222,7 @@ export class OpenWorld3DRenderer {
             : tc.dir > 0
               ? Math.PI / 2
               : -Math.PI / 2;
-      const elev = getTerrainElevation(tx, tz);
+      const elev = elevAt(tx, tz);
       th.group.position.set(tx, 0.8 + elev, tz);
       th.group.rotation.y = -ang;
     }
@@ -2179,7 +2238,7 @@ export class OpenWorld3DRenderer {
     if (extras.inspector.active) {
       const ins = extras.inspector;
       this.inspectorHandle.group.visible = true;
-      this.inspectorHandle.group.position.set(ins.x, 0.8 + getTerrainElevation(ins.x, ins.y), ins.y);
+      this.inspectorHandle.group.position.set(ins.x, 0.8 + elevAt(ins.x, ins.y), ins.y);
       this.inspectorHandle.group.rotation.y = -ins.angle;
       this.inspectorHandle.setSiren(nowMs);
     } else {
@@ -2214,7 +2273,7 @@ export class OpenWorld3DRenderer {
       if (customColor) vh.setBodyColor(customColor);
       else vh.setBodyColor(spec.bodyColor);
 
-      const elev = v.category === 'boat' ? 0 : getTerrainElevation(v.x, v.y);
+      const elev = v.category === 'boat' ? 0 : elevAt(v.x, v.y);
       const baseY =
         v.category === 'boat' ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1 : 0.8 + elev + v.jumpZ * 0.9;
       vh.group.position.set(v.x, baseY, v.y);
@@ -2261,7 +2320,7 @@ export class OpenWorld3DRenderer {
       this.autoRideBus.group.visible = isBus;
       this.autoRideTaxi.group.visible = !isBus;
       const activeAuto = isBus ? this.autoRideBus : this.autoRideTaxi;
-      const autoElev = getTerrainElevation(autoRide.x, autoRide.y);
+      const autoElev = elevAt(autoRide.x, autoRide.y);
       activeAuto.group.position.set(autoRide.x, 0.8 + autoElev, autoRide.y);
       activeAuto.group.rotation.y = -autoRide.angle;
       this.autoRideBadge.setVisible(true);
@@ -2295,7 +2354,7 @@ export class OpenWorld3DRenderer {
         continue;
       }
       ph.group.visible = true;
-      ph.group.position.set(p.x, 2.4 + getTerrainElevation(p.x, p.y), p.y);
+      ph.group.position.set(p.x, 2.4 + elevAt(p.x, p.y), p.y);
       ph.bodyGroup.position.y = Math.abs(Math.sin(p.walkPhase)) * 1.8;
       if (p.bubbleText) {
         ph.bubbleSprite.setVisible(true);
@@ -2317,7 +2376,7 @@ export class OpenWorld3DRenderer {
       const showR = isJailed || inView(r.x, r.y);
       rh.group.visible = showR;
       if (!showR) continue;
-      rh.group.position.set(r.x, isJailed ? 4.4 : 2.4 + getTerrainElevation(r.x, r.y), r.y);
+      rh.group.position.set(r.x, isJailed ? 4.4 : 2.4 + elevAt(r.x, r.y), r.y);
       rh.animateWalk(r.walkPhase, isJailed);
 
       if (isJailed) {
@@ -2340,14 +2399,14 @@ export class OpenWorld3DRenderer {
       const remoteRidingOpen = Boolean(rVeh && (rVeh.typeId === 'bike' || rVeh.typeId === 'motorcycle'));
       const showOnFoot = !remote.drivingVehicleUid && !remote.passengerVehicleUid;
       const showRemoteChar = showOnFoot || remoteRidingOpen;
-      const rElev = getTerrainElevation(remote.x, remote.y);
+      const rElev = elevAt(remote.x, remote.y);
 
       if (this.remoteCharHandle) {
         this.remoteCharHandle.group.visible = showRemoteChar;
         if (remoteRidingOpen && rVeh) {
           this.remoteCharHandle.group.position.set(
             rVeh.x,
-            0.8 + getTerrainElevation(rVeh.x, rVeh.y) + rVeh.jumpZ * 0.9 + 11,
+            0.8 + elevAt(rVeh.x, rVeh.y) + rVeh.jumpZ * 0.9 + 11,
             rVeh.y
           );
           this.remoteCharHandle.group.rotation.y = Math.PI / 2 - rVeh.angle;
@@ -2397,14 +2456,14 @@ export class OpenWorld3DRenderer {
       !autoRide.active &&
       !extras.flightAnim.active;
     const localVisible = (localOnFoot || localRidingOpen) && !extras.flightAnim.active;
-    const lElev = getTerrainElevation(player.x, player.y);
+    const lElev = elevAt(player.x, player.y);
 
     const blinkHide = localVisible && player.robberImmunitySec > 0 && Math.floor(t * 12) % 2 === 0;
     this.localCharHandle.group.visible = localVisible && !blinkHide;
     if (localRidingOpen && localVeh) {
       this.localCharHandle.group.position.set(
         localVeh.x,
-        0.8 + getTerrainElevation(localVeh.x, localVeh.y) + localVeh.jumpZ * 0.9 + 11,
+        0.8 + elevAt(localVeh.x, localVeh.y) + localVeh.jumpZ * 0.9 + 11,
         localVeh.y
       );
       this.localCharHandle.group.rotation.y = Math.PI / 2 - localVeh.angle;
@@ -2599,6 +2658,202 @@ export class OpenWorld3DRenderer {
     this.scene.add(luxPrison);
     this.civicGroups.set('civic_luxury_prison', luxPrison);
 
+    // 4b. Civic Project: Fundable Grand Northern HK-Macau Express Shortcut Bridge (新界 ⇄ 澳門半島)
+    const macauBridge = new THREE.Group();
+    const mbDeckMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.72 });
+    const mbGoldMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.35, metalness: 0.55 });
+    const mbSegs = 12;
+    for (let i = 0; i < mbSegs; i++) {
+      const t0 = i / mbSegs;
+      const t1 = (i + 1) / mbSegs;
+      const tm = (t0 + t1) / 2;
+      const y0 = Math.sin(t0 * Math.PI) * CIVIC_MACAU_BRIDGE.deckHeight;
+      const y1 = Math.sin(t1 * Math.PI) * CIVIC_MACAU_BRIDGE.deckHeight;
+      const ym = (y0 + y1) / 2;
+      const segLen = CIVIC_MACAU_BRIDGE.w / mbSegs + 5;
+      const sx = CIVIC_MACAU_BRIDGE.x + tm * CIVIC_MACAU_BRIDGE.w;
+      const sz = CIVIC_MACAU_BRIDGE.y + CIVIC_MACAU_BRIDGE.h / 2;
+      const mDeck = new THREE.Mesh(new THREE.BoxGeometry(segLen, 4.5, CIVIC_MACAU_BRIDGE.h), mbDeckMat);
+      mDeck.position.set(sx, ym + 1.8, sz);
+      mDeck.rotation.z = Math.atan2(y1 - y0, CIVIC_MACAU_BRIDGE.w / mbSegs);
+      const rN = new THREE.Mesh(new THREE.BoxGeometry(segLen, 7, 4), mbGoldMat);
+      rN.position.set(sx, ym + 6.8, CIVIC_MACAU_BRIDGE.y + 3);
+      const rS = rN.clone();
+      rS.position.z = CIVIC_MACAU_BRIDGE.y + CIVIC_MACAU_BRIDGE.h - 3;
+      macauBridge.add(mDeck, rN, rS);
+    }
+    for (const frac of [0.28, 0.72]) {
+      const tx = CIVIC_MACAU_BRIDGE.x + CIVIC_MACAU_BRIDGE.w * frac;
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(16, 134, 16), mbGoldMat);
+      p1.position.set(tx, 64, CIVIC_MACAU_BRIDGE.y + 4);
+      const p2 = p1.clone();
+      p2.position.z = CIVIC_MACAU_BRIDGE.y + CIVIC_MACAU_BRIDGE.h - 4;
+      macauBridge.add(p1, p2);
+    }
+    const mbSign = new DynamicLabelSprite(448, 76, false);
+    mbSign.update('🌉 港珠澳北線跨海捷徑大橋', '#78350f', '#fde047', '#fef08a', 152, 26);
+    mbSign.sprite.position.set(
+      CIVIC_MACAU_BRIDGE.x + CIVIC_MACAU_BRIDGE.w / 2,
+      142,
+      CIVIC_MACAU_BRIDGE.y + CIVIC_MACAU_BRIDGE.h / 2
+    );
+    macauBridge.add(mbSign.sprite);
+    macauBridge.visible = false;
+    this.scene.add(macauBridge);
+    this.civicGroups.set('civic_macau_shortcut', macauBridge);
+
+    // 4c. Alma Mater Permanent 3-Stage 3D Campus Expansions beside 油蔴地天主教小學
+    // Stage 1: Glass Digital Library Wing (west of school)
+    const st1 = new THREE.Group();
+    const libWing = new THREE.Mesh(
+      new THREE.BoxGeometry(82, 42, 62),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.25, metalness: 0.35 })
+    );
+    libWing.position.set(222, 22, 428);
+    const libRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(88, 6, 68),
+      new THREE.MeshStandardMaterial({ color: '#0369a1', roughness: 0.45 })
+    );
+    libRoof.position.set(222, 45, 428);
+    const libSign = new DynamicLabelSprite(320, 64, false);
+    libSign.update('💻 母校數碼圖書館', '#0c4a6e', '#7dd3fc', '#ffffff', 96, 18);
+    libSign.sprite.position.set(222, 62, 428);
+    st1.add(libWing, libRoof, libSign.sprite);
+    st1.visible = false;
+    this.scene.add(st1);
+
+    // Stage 2: Indoor Air-Conditioned Sports Arena Dome (east of school)
+    const st2 = new THREE.Group();
+    const gymBase = new THREE.Mesh(
+      new THREE.BoxGeometry(92, 34, 64),
+      new THREE.MeshStandardMaterial({ color: '#fb923c', roughness: 0.55 })
+    );
+    gymBase.position.set(590, 18, 250);
+    const gymArch = new THREE.Mesh(
+      new THREE.CylinderGeometry(32, 32, 92, 16, 1, false, 0, Math.PI),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 })
+    );
+    gymArch.rotation.z = Math.PI / 2;
+    gymArch.position.set(590, 35, 250);
+    const gymSign = new DynamicLabelSprite(320, 64, false);
+    gymSign.update('🏀 室內冷氣運動場', '#9a3412', '#fed7aa', '#ffffff', 96, 18);
+    gymSign.sprite.position.set(590, 72, 250);
+    st2.add(gymBase, gymArch, gymSign.sprite);
+    st2.visible = false;
+    this.scene.add(st2);
+
+    // Stage 3: Rotating Starry Observatory Dome atop 油蔴地天主教小學 roof!
+    const st3 = new THREE.Group();
+    const obsBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(28, 32, 18, 18),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35 })
+    );
+    obsBase.position.set(310, 58, 275);
+    const obsRotor = new THREE.Group();
+    obsRotor.position.set(310, 68, 275);
+    const obsDome = new THREE.Mesh(
+      new THREE.SphereGeometry(28, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.45 })
+    );
+    const scope = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.8, 4.6, 30, 10),
+      new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.3, metalness: 0.6 })
+    );
+    scope.rotation.z = -Math.PI / 4;
+    scope.position.set(14, 22, 0);
+    obsRotor.add(obsDome, scope);
+    const obsSign = new DynamicLabelSprite(320, 64, false);
+    obsSign.update('🔭 母校星空天文台 (+50%)', '#1e3a8a', '#fde047', '#fef08a', 112, 20);
+    obsSign.sprite.position.set(310, 114, 275);
+    st3.add(obsBase, obsRotor, obsSign.sprite);
+    st3.visible = false;
+    this.scene.add(st3);
+    this.observatoryDome = obsRotor;
+    this.schoolStageGroups = [st1, st2, st3];
+
+    // 4d. 3D Helipads with Parked Sightseeing Helicopters (Peak Villa + Macau Peninsula!)
+    const heliCoords = [
+      { x: 2555, z: 3490, color: '#0ea5e9' },
+      { x: 11410, z: 1295, color: '#f59e0b' },
+    ];
+    for (const hc of heliCoords) {
+      const hPad = new THREE.Group();
+      hPad.position.set(hc.x, 9, hc.z);
+      const circle = new THREE.Mesh(
+        new THREE.RingGeometry(24, 30, 28),
+        new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide })
+      );
+      circle.rotation.x = -Math.PI / 2;
+      circle.position.y = 1.2;
+      const body = new THREE.Mesh(
+        new THREE.SphereGeometry(14, 14, 10),
+        new THREE.MeshStandardMaterial({ color: hc.color, roughness: 0.3, metalness: 0.35 })
+      );
+      body.scale.set(1.45, 0.85, 0.9);
+      body.position.y = 14;
+      const tail = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 4, 4),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 })
+      );
+      tail.position.set(-22, 15, 0);
+      const skidMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 });
+      const sk1 = new THREE.Mesh(new THREE.BoxGeometry(26, 2, 2), skidMat);
+      sk1.position.set(0, 3, -9);
+      const sk2 = sk1.clone();
+      sk2.position.z = 9;
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 26, 0);
+      const b1 = new THREE.Mesh(
+        new THREE.BoxGeometry(56, 1.2, 3.2),
+        new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.5 })
+      );
+      const b2 = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 1.2, 56),
+        new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.5 })
+      );
+      rotor.add(b1, b2);
+      hPad.add(circle, body, tail, sk1, sk2, rotor);
+      this.scene.add(hPad);
+      this.helipadRotors.push(rotor);
+    }
+
+    // 4e. 3D Suited Private Bodyguard NPC Mesh (follows player & scares away stealth robbers!)
+    const bg = new THREE.Group();
+    const suitMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.55 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.7 });
+    const bgTorso = new THREE.Mesh(new THREE.BoxGeometry(16, 17, 10), suitMat);
+    bgTorso.position.y = 15;
+    bgTorso.castShadow = true;
+    const bgTie = new THREE.Mesh(
+      new THREE.BoxGeometry(3, 10, 1.5),
+      new THREE.MeshBasicMaterial({ color: '#ef4444' })
+    );
+    bgTie.position.set(0, 15, 5.2);
+    const bgHead = new THREE.Mesh(new THREE.SphereGeometry(6.8, 12, 10), skinMat);
+    bgHead.position.y = 28;
+    const shades = new THREE.Mesh(
+      new THREE.BoxGeometry(10, 3, 2.5),
+      new THREE.MeshBasicMaterial({ color: '#020617' })
+    );
+    shades.position.set(0, 28.5, 5.8);
+    const bgLegL = new THREE.Mesh(new THREE.BoxGeometry(5.5, 11, 5.5), suitMat);
+    bgLegL.position.set(-4, 5.5, 0);
+    const bgLegR = bgLegL.clone();
+    bgLegR.position.x = 4;
+    const bgRing = new THREE.Mesh(
+      new THREE.RingGeometry(15, 19, 20),
+      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+    );
+    bgRing.rotation.x = -Math.PI / 2;
+    bgRing.position.y = 1.6;
+    const bgLabel = new DynamicLabelSprite(256, 56, false);
+    bgLabel.update('🕶️ 私人保鑣', '#0f172a', '#facc15', '#fef08a', 64, 14);
+    bgLabel.sprite.position.set(0, 44, 0);
+    bg.add(bgTorso, bgTie, bgHead, shades, bgLegL, bgLegR, bgRing, bgLabel.sprite);
+    bg.visible = false;
+    this.scene.add(bg);
+    this.bodyguardGroup = bg;
+
     // 5. 3D T3 Rain Streak Field (follows camera focus)
     const rainCount = 340;
     const rainPositions = new Float32Array(rainCount * 6);
@@ -2624,7 +2879,14 @@ export class OpenWorld3DRenderer {
 
     // 6. Soft translucent Exploration Fog Planes over undiscovered remote zones
     for (const z of DISCOVERY_ZONES) {
-      if (z.id !== 'cheklapkok_taio' && z.id !== 'hk_island_park') continue;
+      if (
+        z.id !== 'cheklapkok_taio' &&
+        z.id !== 'hk_island_park' &&
+        z.id !== 'new_territories' &&
+        z.id !== 'macau'
+      ) {
+        continue;
+      }
       const plane = new THREE.Mesh(
         new THREE.PlaneGeometry(z.bounds.w, z.bounds.h),
         new THREE.MeshBasicMaterial({
@@ -2742,12 +3004,53 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // 3. Toggle Permanent Civic Projects & Animate Ferris Wheel
+    // 3. Toggle Permanent Civic Projects, School Expansion Stages & Animate Ferris Wheel / Observatory / Helipads
     this.civicGroups.forEach((grp, id) => {
       grp.visible = Boolean(state.civicProjects?.includes(id as import('../types/game').CivicProjectId));
     });
     if (this.ferrisWheelRotor && this.civicGroups.get('civic_ferris_wheel')?.visible) {
       this.ferrisWheelRotor.rotation.z = t * 0.28;
+    }
+    const sStage = state.schoolStage ?? 0;
+    this.schoolStageGroups.forEach((grp, idx) => {
+      grp.visible = sStage >= idx + 1;
+    });
+    if (this.observatoryDome && sStage >= 3) {
+      this.observatoryDome.rotation.y = t * 0.35;
+    }
+    for (const r of this.helipadRotors) {
+      r.rotation.y = t * 3.8;
+    }
+
+    // 3b. Active Suited Private Bodyguard following player smoothly!
+    const hasPedBridge = Boolean(state.civicProjects?.includes('civic_ped_bridge'));
+    const hasMacauBridge = Boolean(state.civicProjects?.includes('civic_macau_shortcut'));
+    if (this.bodyguardGroup) {
+      const activeGuard = hasActiveBodyguard(state, nowMs) && !extras.flightAnim.active;
+      this.bodyguardGroup.visible = activeGuard;
+      if (activeGuard) {
+        const targetBgX = player.x - Math.cos(player.angle) * 34 + 16;
+        const targetBgY = player.y - Math.sin(player.angle) * 34 + 12;
+        if (Math.hypot(targetBgX - this.bodyguardPos.x, targetBgY - this.bodyguardPos.y) > 280) {
+          this.bodyguardPos.x = targetBgX;
+          this.bodyguardPos.y = targetBgY;
+        } else {
+          const a = Math.min(1, dt * 8);
+          this.bodyguardPos.x += (targetBgX - this.bodyguardPos.x) * a;
+          this.bodyguardPos.y += (targetBgY - this.bodyguardPos.y) * a;
+        }
+        const bgElev = getTerrainElevation(
+          this.bodyguardPos.x,
+          this.bodyguardPos.y,
+          hasPedBridge,
+          hasMacauBridge
+        );
+        this.bodyguardGroup.position.set(
+          this.bodyguardPos.x,
+          2.2 + bgElev + Math.abs(Math.sin(t * 7)) * 1.4,
+          this.bodyguardPos.y
+        );
+      }
     }
 
     // 4. Toggle Exploration Fog Cloud Planes
@@ -2775,7 +3078,7 @@ export class OpenWorld3DRenderer {
           Math.abs(npc.y - this.camFocusZ) <= cullZ;
         handle.group.visible = npc.active && near;
         if (handle.group.visible) {
-          const elev = getTerrainElevation(npc.x, npc.y, state.civicProjects?.includes('civic_ped_bridge'));
+          const elev = getTerrainElevation(npc.x, npc.y, hasPedBridge, hasMacauBridge);
           handle.group.position.set(npc.x, elev + Math.abs(Math.sin(npc.walkPhase)) * 2.5, npc.y);
           handle.badge.update(`${npc.icon} ${npc.name}`, '#0f172a', '#fde047', '#ffffff', 76, 15);
         }
@@ -2799,7 +3102,8 @@ export class OpenWorld3DRenderer {
       const pElev = getTerrainElevation(
         extras.petPos.x,
         extras.petPos.y,
-        state.civicProjects?.includes('civic_ped_bridge')
+        hasPedBridge,
+        hasMacauBridge
       );
       this.localPetMesh.position.set(
         extras.petPos.x,

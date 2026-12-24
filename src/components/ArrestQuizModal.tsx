@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { playSFX, speakCantonese, stopSpeech } from '../engine/audioEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { QuizQuestion } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
@@ -20,8 +21,9 @@ export function ArrestQuizModal({
   onArrestFailed,
   onRecordMastery,
 }: ArrestQuizModalProps) {
-  const [resolved, setResolved] = useState<'none' | 'win' | 'fail'>('none');
+  const [resolved, setResolved] = useState<'none' | 'win'>('none');
   const [pickedIdx, setPickedIdx] = useState<number | null>(null);
+  const { lockSec, isLocked: wrongLocked, triggerLock } = useWrongAnswerLock(10);
 
   useEffect(() => {
     const cancel = speakCantonese(
@@ -35,7 +37,7 @@ export function ArrestQuizModal({
   }, [robberName, question.speak, soundOn]);
 
   const handlePick = (idx: number) => {
-    if (resolved !== 'none') return;
+    if (resolved !== 'none' || wrongLocked) return;
     const opt = question.options[idx];
     setPickedIdx(idx);
 
@@ -49,14 +51,13 @@ export function ArrestQuizModal({
       );
       setTimeout(() => onArrestSuccess(), 1600);
     } else {
-      setResolved('fail');
+      triggerLock();
       playSFX('bonk', soundOn);
       onRecordMastery(question.trackChar, false, 2200);
       speakCantonese(
-        `哎呀答錯咗，${robberName}趁亂逃走咗！快啲繼續追捕佢啦！`,
+        `答錯咗！請再仔細睇清楚題目，十秒後再作答逮捕${robberName}！`,
         soundOn
       );
-      setTimeout(() => onArrestFailed(), 1600);
     }
   };
 
@@ -69,12 +70,24 @@ export function ArrestQuizModal({
       <ModalHeader
         bgClass="bg-blue-700"
         title={`🚔 繁體中文逮捕挑戰・攔截「${robberName}」`}
-        onClose={onArrestFailed}
+        disableClose={wrongLocked}
+        onClose={() => {
+          if (!wrongLocked) onArrestFailed();
+        }}
       />
       <div className="p-5 text-center bg-gradient-to-b from-blue-50/60 to-white space-y-4">
         <div className="bg-blue-100 border-2 border-blue-300 text-blue-950 rounded-2xl px-4 py-2 text-xs sm:text-sm font-black">
           答對題目即可成功逮捕並將「{robberName}」關進警察局監獄 2 分鐘，獲得豐厚破案獎金！
         </div>
+
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-2.5 text-sm font-black text-rose-700"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
 
         <div className="bg-white border-4 border-amber-300 rounded-3xl p-4 flex items-center justify-between gap-3">
           <div
@@ -98,8 +111,10 @@ export function ArrestQuizModal({
             const style =
               resolved === 'win' && opt.correct
                 ? 'bg-emerald-500 border-emerald-300 text-white'
-                : resolved === 'fail' && isPicked
-                  ? 'animate-shake bg-rose-500 border-rose-300 text-white'
+                : wrongLocked
+                  ? isPicked
+                    ? 'animate-shake bg-slate-200 border-rose-300 text-slate-500 opacity-75'
+                    : 'bg-slate-200 border-slate-300 text-slate-400 opacity-70'
                   : 'bg-white hover:bg-blue-50 border-blue-300 text-slate-900';
             return (
               <button
@@ -107,9 +122,9 @@ export function ArrestQuizModal({
                 type="button"
                 data-testid={`arrest-option-${oi}`}
                 data-correct={opt.correct ? 'true' : 'false'}
-                disabled={resolved !== 'none'}
+                disabled={resolved !== 'none' || wrongLocked}
                 onClick={() => handlePick(oi)}
-                className={`btn-3d border-4 rounded-2xl px-4 font-black cursor-pointer ${
+                className={`btn-3d border-4 rounded-2xl px-4 font-black cursor-pointer disabled:cursor-not-allowed ${
                   opt.label.length <= 2 ? 'text-4xl py-5' : 'text-base py-3.5'
                 } ${style}`}
               >
@@ -126,8 +141,8 @@ export function ArrestQuizModal({
         >
           {resolved === 'win'
             ? `逮捕成功！「${robberName}」已被押進警察局監獄關押 2 分鐘！`
-            : resolved === 'fail'
-              ? `哎呀答錯了！「${robberName}」趁亂溜走了，請重新追捕！`
+            : wrongLocked
+              ? `請靜候 ${lockSec} 秒後重新作答逮捕「${robberName}」！`
               : ''}
         </div>
       </div>

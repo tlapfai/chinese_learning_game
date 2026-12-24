@@ -49,7 +49,9 @@ export const StationeryModal: React.FC<StationeryModalProps> = ({ state, onBuy, 
           {STATIONERY_ITEMS.map((item) => {
             const finalPrice = Math.max(5, Math.round(item.price * mult));
             const ownedCount = state.inventory[item.id] ?? 0;
-            const canBuy = state.coins >= finalPrice;
+            const isPermanentGear = item.id === 'anti_theft_pouch';
+            const alreadyOwnedGear = isPermanentGear && ownedCount > 0;
+            const canBuy = !alreadyOwnedGear && state.coins >= finalPrice;
             return (
               <div
                 key={item.id}
@@ -59,8 +61,14 @@ export const StationeryModal: React.FC<StationeryModalProps> = ({ state, onBuy, 
                   <div className="flex items-center gap-2">
                     <span className="text-2xl">{item.icon}</span>
                     <span className="text-sm font-black text-slate-900">{item.name}</span>
-                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-black text-sky-800">
-                      持有 {ownedCount} 個
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
+                        alreadyOwnedGear
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-sky-100 text-sky-800'
+                      }`}
+                    >
+                      {alreadyOwnedGear ? '🛡️ 永久生效中' : `持有 ${ownedCount} 個`}
                     </span>
                   </div>
                   <p className="mt-1 text-xs font-bold text-slate-600">{item.desc}</p>
@@ -70,12 +78,16 @@ export const StationeryModal: React.FC<StationeryModalProps> = ({ state, onBuy, 
                   disabled={!canBuy}
                   onClick={() => {
                     if (onBuy(item.id, finalPrice)) {
-                      setMsg(`✅ 已添購「${item.name}」× 1！`);
+                      setMsg(
+                        isPermanentGear
+                          ? `🛡️ 已裝備「${item.name}」！今後被劫匪偷走的金額永久減半！`
+                          : `✅ 已添購「${item.name}」× 1！`
+                      );
                     }
                   }}
                   className="shrink-0 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-black text-white shadow hover:bg-sky-700 disabled:bg-slate-300 disabled:text-slate-500"
                 >
-                  換領 🪙 {finalPrice}
+                  {alreadyOwnedGear ? '✅ 已裝備' : `換領 🪙 ${finalPrice}`}
                 </button>
               </div>
             );

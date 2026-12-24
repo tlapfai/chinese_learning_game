@@ -17,8 +17,9 @@ export const AirportModal: React.FC<AirportModalProps> = ({
   onClose,
 }) => {
   const fromBld = getBuildingById(fromBuildingId);
-  const destId = fromBuildingId === 'airport_main' ? 'airport_island' : 'airport_main';
-  const destBld = getBuildingById(destId);
+  const destCandidates = ['airport_main', 'airport_island', 'macau_helipad'].filter(
+    (id) => id !== fromBuildingId
+  );
 
   const basePrice = 100;
   const pilotMult = state.career === 'pilot' ? 0.5 : 1;
@@ -32,7 +33,7 @@ export const AirportModal: React.FC<AirportModalProps> = ({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-black text-sky-900">✈️ {fromBld?.name ?? '城市機場'}</h2>
-            <p className="text-xs font-bold text-slate-500">主城區 ⇄ 青衣島 直達航班</p>
+            <p className="text-xs font-bold text-slate-500">啟德 ⇄ 赤臘角 ⇄ 澳門 港澳直達航班</p>
           </div>
           <button
             type="button"
@@ -44,13 +45,8 @@ export const AirportModal: React.FC<AirportModalProps> = ({
         </div>
 
         <div className="mb-4 rounded-2xl border-2 border-sky-200 bg-sky-50 p-4">
-          <div className="flex items-center justify-between text-sm font-black text-sky-950">
-            <span>出發：{fromBld?.name}</span>
-            <span>✈️ ➔</span>
-            <span>抵達：{destBld?.name}</span>
-          </div>
-          <p className="mt-2 text-xs font-bold text-sky-800">
-            搭乘專屬小飛機橫越青衣海峽，只需幾秒鐘即可安全降落對岸機場！
+          <p className="text-xs font-bold text-sky-800">
+            搭乘專屬小飛機橫越青衣海峽與珠江口，只需幾秒鐘即可安全降落對岸機場或澳門停機坪！
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-black">
             <span className="rounded-lg bg-white px-2.5 py-1 text-slate-700 shadow-sm">
@@ -74,18 +70,29 @@ export const AirportModal: React.FC<AirportModalProps> = ({
           <span>本次票價：🪙 {ticketPrice}</span>
         </div>
 
-        <button
-          type="button"
-          disabled={!canAfford}
-          onClick={() => onFly(destId, ticketPrice)}
-          className={`w-full rounded-2xl py-3.5 text-base font-black text-white shadow-lg transition ${
-            canAfford
-              ? 'bg-sky-600 hover:bg-sky-700 active:scale-[0.99]'
-              : 'cursor-not-allowed bg-slate-300 text-slate-500'
-          }`}
-        >
-          {canAfford ? `🛫 立即購票起飛前往「${destBld?.name}」（🪙 ${ticketPrice}）` : '隨身現金不足（請先賺金幣或到 ATM 提款）'}
-        </button>
+        <div className="space-y-2.5">
+          {destCandidates.map((destId) => {
+            const destBld = getBuildingById(destId);
+            if (!destBld) return null;
+            return (
+              <button
+                key={destId}
+                type="button"
+                disabled={!canAfford}
+                onClick={() => onFly(destId, ticketPrice)}
+                className={`w-full rounded-2xl py-3 px-4 text-sm sm:text-base font-black text-white shadow-lg transition ${
+                  canAfford
+                    ? 'bg-sky-600 hover:bg-sky-700 active:scale-[0.99] cursor-pointer'
+                    : 'cursor-not-allowed bg-slate-300 text-slate-500'
+                }`}
+              >
+                {canAfford
+                  ? `🛫 立即飛往「${destBld.name}」（🪙 ${ticketPrice}）`
+                  : '隨身現金不足（請先賺金幣或到 ATM 提款）'}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

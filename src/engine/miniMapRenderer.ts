@@ -2,11 +2,13 @@ import {
   BRIDGES,
   CITY_ATMS,
   CITY_BUILDINGS,
+  CIVIC_MACAU_BRIDGE,
   CIVIC_PED_BRIDGE,
   CURVED_ROADS,
   DISTRICT_LIST,
   H_ROADS,
   MAINLAND_COAST_SAMPLES,
+  MAINLAND_MAX_Y,
   OCEAN_ISLANDS,
   PARK_LAKE,
   PHONE_BOOTHS,
@@ -35,7 +37,7 @@ export function formatCountdown(sec: number): string {
 }
 
 /**
- * Real-time Expanded Hong Kong & 青衣島 Mini-Map.
+ * Real-time Expanded Hong Kong, New Territories, Lantau & Macau Greater Bay Area Mini-Map.
  * STRICT RULE: NEVER receives or renders robbers (ZERO robber dots, icons, or hints!).
  * Shows Co-op Partner dot when connected in 2P mode!
  */
@@ -58,25 +60,25 @@ export function drawOpenWorldMiniMap(
   ctx.fillStyle = '#0284c7';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Indented Mainland shoreline polygon
+  // Indented Mainland shoreline polygon (ending cleanly at MAINLAND_MAX_Y)
   ctx.beginPath();
   ctx.moveTo(0, 0);
   for (const pt of MAINLAND_COAST_SAMPLES) {
     ctx.lineTo(pt.x * sx, pt.y * sy);
   }
-  ctx.lineTo(0, canvas.height);
+  ctx.lineTo(0, MAINLAND_MAX_Y * sy);
   ctx.closePath();
   ctx.fillStyle = '#dcfce7';
   ctx.fill();
 
   // Soft district tints on mainland
   for (const d of DISTRICT_LIST) {
-    if (d.id === 'ocean') continue;
+    if (d.id === 'ocean' || d.id === 'new_territories' || d.id === 'macau') continue;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(0, 0);
     for (const pt of MAINLAND_COAST_SAMPLES) ctx.lineTo(pt.x * sx, pt.y * sy);
-    ctx.lineTo(0, canvas.height);
+    ctx.lineTo(0, MAINLAND_MAX_Y * sy);
     ctx.closePath();
     ctx.clip();
     ctx.fillStyle = d.groundColor;
@@ -93,16 +95,23 @@ export function drawOpenWorldMiniMap(
     VICTORIA_HARBOUR.h * sy
   );
 
-  // Enlarged 青衣島, 大嶼山 & 大澳離島漁村
+  // Greater Bay Area Landmasses: 青衣島, 新界, 大嶼山, 大澳, 港珠澳雙人工島, 澳門半島 & 路氹城
   for (const isl of OCEAN_ISLANDS) {
-    ctx.fillStyle = isl.id === 'tsing_yi' ? '#bbf7d0' : '#fde68a';
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 0.8;
+    ctx.fillStyle =
+      isl.id === 'tsing_yi' || isl.id === 'new_territories'
+        ? '#bbf7d0'
+        : isl.id === 'macau_peninsula' || isl.id === 'cotai'
+          ? '#fef08a'
+          : isl.id === 'hzmb_hk_port' || isl.id === 'hzmb_mid_island'
+            ? '#cbd5e1'
+            : '#fde68a';
+    ctx.strokeStyle = isl.id === 'macau_peninsula' || isl.id === 'cotai' ? '#b45309' : '#0f766e';
+    ctx.lineWidth = 0.7;
     ctx.fillRect(isl.x * sx, isl.y * sy, isl.w * sx, isl.h * sy);
     ctx.strokeRect(isl.x * sx, isl.y * sy, isl.w * sx, isl.h * sy);
   }
 
-  // Cross-Harbour Bridges
+  // Cross-Harbour & Cross-Sea Bridges (incl. 港珠澳大橋)
   ctx.fillStyle = '#e2e8f0';
   for (const br of BRIDGES) {
     ctx.fillRect(br.x * sx, br.y * sy, Math.max(2, br.w * sx), Math.max(2, br.h * sy));
@@ -116,16 +125,25 @@ export function drawOpenWorldMiniMap(
       Math.max(2, CIVIC_PED_BRIDGE.h * sy)
     );
   }
+  if (state.civicProjects?.includes('civic_macau_shortcut')) {
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(
+      CIVIC_MACAU_BRIDGE.x * sx,
+      CIVIC_MACAU_BRIDGE.y * sy,
+      Math.max(4, CIVIC_MACAU_BRIDGE.w * sx),
+      Math.max(2.5, CIVIC_MACAU_BRIDGE.h * sy)
+    );
+  }
 
   // Wooden Piers
   ctx.fillStyle = '#b45309';
   for (const pier of WOODEN_PIERS) {
-    ctx.fillRect(pier.x * sx, pier.y * sy, Math.max(2.5, pier.w * sx), Math.max(2, pier.h * sy));
+    ctx.fillRect(pier.x * sx, pier.y * sy, Math.max(2.2, pier.w * sx), Math.max(1.8, pier.h * sy));
   }
 
   // Core Kowloon grid roads
   ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.1;
   for (const ry of H_ROADS) {
     ctx.beginPath();
     ctx.moveTo(0, ry * sy);
@@ -139,10 +157,10 @@ export function drawOpenWorldMiniMap(
     ctx.stroke();
   }
 
-  // Curved roads & narrow mountain trail
+  // Curved roads & narrow mountain trails
   for (const cr of CURVED_ROADS) {
     ctx.strokeStyle = cr.isNarrowTrail ? '#b45309' : cr.isTramway ? '#15803d' : '#334155';
-    ctx.lineWidth = cr.isNarrowTrail ? 1.2 : 1.7;
+    ctx.lineWidth = cr.isNarrowTrail ? 1.0 : 1.3;
     ctx.beginPath();
     cr.sampledPoints.forEach((p, idx) => {
       if (idx === 0) ctx.moveTo(p.x * sx, p.y * sy);
@@ -169,18 +187,18 @@ export function drawOpenWorldMiniMap(
       ? '#facc15'
       : isOwnedShop
         ? '#10b981'
-        : b.kind === 'airport'
+        : b.kind === 'airport' || b.kind === 'helipad'
           ? '#38bdf8'
           : b.roofColor;
-    ctx.fillRect(b.x * sx, b.y * sy, Math.max(2.6, b.w * sx), Math.max(2.2, b.h * sy));
-    if (isOwnedHouse || isOwnedShop || b.kind === 'airport') {
-      ctx.strokeStyle = b.kind === 'airport' ? '#ffffff' : '#92400e';
-      ctx.lineWidth = 0.9;
+    ctx.fillRect(b.x * sx, b.y * sy, Math.max(2.0, b.w * sx), Math.max(1.8, b.h * sy));
+    if (isOwnedHouse || isOwnedShop || b.kind === 'airport' || b.kind === 'helipad') {
+      ctx.strokeStyle = b.kind === 'airport' || b.kind === 'helipad' ? '#ffffff' : '#92400e';
+      ctx.lineWidth = 0.8;
       ctx.strokeRect(
         b.x * sx - 0.5,
         b.y * sy - 0.5,
-        Math.max(3.6, b.w * sx + 1),
-        Math.max(3.2, b.h * sy + 1)
+        Math.max(3.0, b.w * sx + 1),
+        Math.max(2.6, b.h * sy + 1)
       );
     }
   }
@@ -189,9 +207,9 @@ export function drawOpenWorldMiniMap(
   for (const atm of CITY_ATMS) {
     ctx.fillStyle = '#14b8a6';
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.6;
     ctx.beginPath();
-    ctx.arc(atm.x * sx, atm.y * sy, 2.5, 0, Math.PI * 2);
+    ctx.arc(atm.x * sx, atm.y * sy, 2.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
@@ -200,7 +218,7 @@ export function drawOpenWorldMiniMap(
   if (bankBld) {
     ctx.fillStyle = '#0f766e';
     ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 0.9;
     ctx.fillRect(bankBld.x * sx - 1, bankBld.y * sy - 1, bankBld.w * sx + 2, bankBld.h * sy + 2);
     ctx.strokeRect(bankBld.x * sx - 1, bankBld.y * sy - 1, bankBld.w * sx + 2, bankBld.h * sy + 2);
   }
@@ -208,7 +226,7 @@ export function drawOpenWorldMiniMap(
   if (policeBld) {
     ctx.fillStyle = '#1d4ed8';
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 0.9;
     ctx.fillRect(
       policeBld.x * sx - 1,
       policeBld.y * sy - 1,
@@ -223,26 +241,29 @@ export function drawOpenWorldMiniMap(
     );
   }
 
-  // Clean region labels
-  ctx.font = '900 7px "Noto Sans TC", sans-serif';
+  // Clean Greater Bay Area region labels
+  ctx.font = '900 6.5px "Noto Sans TC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(15,23,42,0.8)';
+  ctx.fillStyle = 'rgba(15,23,42,0.86)';
   ctx.fillText('九龍', 1400 * sx, 980 * sy);
-  ctx.fillText('郊野水塘', 680 * sx, 2520 * sy);
-  ctx.fillText('港島', 2280 * sx, 2600 * sy);
+  ctx.fillText('港島', 2250 * sx, 2860 * sy);
   ctx.fillStyle = '#064e3b';
   ctx.fillText('青衣島', 4490 * sx, 1020 * sy);
+  ctx.fillText('新界', 6950 * sx, 980 * sy);
+  ctx.fillStyle = '#78350f';
+  ctx.fillText('大嶼山', 4650 * sx, 2600 * sy);
+  ctx.fillText('澳門半島', 10800 * sx, 1540 * sy);
+  ctx.fillText('路氹城', 10800 * sx, 3780 * sy);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('大嶼山', 4650 * sx, 2660 * sy);
-  ctx.fillText('大澳', 5820 * sx, 2720 * sy);
+  ctx.fillText('港珠澳大橋', 7480 * sx, 3860 * sy);
 
   if (ringingPhoneId) {
     const pb = PHONE_BOOTHS.find((p) => p.id === ringingPhoneId);
     if (pb && Math.floor(nowMs / 350) % 2 === 0) {
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(pb.x * sx, pb.y * sy, 3.8, 0, Math.PI * 2);
+      ctx.arc(pb.x * sx, pb.y * sy, 3.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }

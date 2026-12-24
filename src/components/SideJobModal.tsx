@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FIRE_JOB_POOL, ICECREAM_ORDERS } from '../data/sandboxData';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import { shuffle } from '../engine/quizEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { GameState, StationeryItemId } from '../types/game';
 
 interface SideJobModalProps {
@@ -42,11 +43,13 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
   const [hintRevealed, setHintRevealed] = useState(false);
   const [feedback, setFeedback] = useState<string>('');
   const [cleared, setCleared] = useState(false);
+  const { lockSec, isLocked: wrongLocked, triggerLock } = useWrongAnswerLock(10);
 
   const nextStreak = streak + 1;
   const rewardPreview = 28 + streak * 10;
 
   const handleUseSkip = () => {
+    if (wrongLocked) return;
     if (onUseItem('skip_pass')) {
       playSFX('win', state.soundOn);
       setCleared(true);
@@ -55,6 +58,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
   };
 
   const handleUseMagnifier = () => {
+    if (wrongLocked) return;
     if (!hintRevealed && onUseItem('magnifier')) {
       playSFX('magic', state.soundOn);
       setHintRevealed(true);
@@ -63,7 +67,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
   };
 
   const handleFireTile = (text: string, isTarget: boolean) => {
-    if (cleared || extinguished.includes(text)) return;
+    if (cleared || wrongLocked || extinguished.includes(text)) return;
     if (isTarget) {
       playSFX('correct', state.soundOn);
       const next = [...extinguished, text];
@@ -78,26 +82,28 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
         setFeedback(`💦 撲滅了「${text}」！還差 ${totalTargets - next.length} 個火苗！`);
       }
     } else {
+      triggerLock();
       playSFX('bonk', state.soundOn);
       setFeedback(`「${text}」不符合滅火條件喔，再仔細看看字形與意思！`);
     }
   };
 
   const handleClinicPick = (clinic: '牙醫診所' | '眼科診所' | '內科診所') => {
-    if (cleared) return;
+    if (cleared || wrongLocked) return;
     if (clinic === correctClinic) {
       playSFX('win', state.soundOn);
       speakCantonese(`成功送到${clinic}！`, state.soundOn);
       setCleared(true);
       setFeedback(`🏥 判斷正確！已平安把${patientName}送進「${clinic}」！`);
     } else {
+      triggerLock();
       playSFX('bonk', state.soundOn);
       setFeedback(`「${clinic}」不對喔！請再讀一次症狀：「${symptom}」`);
     }
   };
 
   const handleIceCreamPick = (item: string) => {
-    if (cleared) return;
+    if (cleared || wrongLocked) return;
     const cur = iceOrders[iceIdx];
     if (item === cur.correctItem) {
       playSFX('correct', state.soundOn);
@@ -112,6 +118,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
         setFeedback(`✅ 「${item}」出貨成功！下一位客人來囉！`);
       }
     } else {
+      triggerLock();
       playSFX('bonk', state.soundOn);
       setFeedback(`客人點的是別的口味喔，再仔細看一次點單文字！`);
     }
@@ -133,19 +140,35 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onCancel}
-            className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-600 hover:bg-slate-200"
+            disabled={wrongLocked}
+            onClick={() => {
+              if (!wrongLocked) onCancel();
+            }}
+            className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+              wrongLocked
+                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
+            }`}
           >
             結束副業
           </button>
         </div>
+
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="mb-3 rounded-xl border-2 border-rose-400 bg-rose-50 px-3 py-2 text-xs font-black text-rose-700"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
 
         {/* Stationery helper items bar */}
         {!cleared && (
           <div className="mb-3 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={(state.inventory.magnifier ?? 0) <= 0 || hintRevealed}
+              disabled={wrongLocked || (state.inventory.magnifier ?? 0) <= 0 || hintRevealed}
               onClick={handleUseMagnifier}
               className="rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-800 hover:bg-sky-100 disabled:opacity-40"
             >
@@ -153,7 +176,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={(state.inventory.skip_pass ?? 0) <= 0}
+              disabled={wrongLocked || (state.inventory.skip_pass ?? 0) <= 0}
               onClick={handleUseSkip}
               className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-800 hover:bg-amber-100 disabled:opacity-40"
             >
@@ -162,7 +185,7 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
           </div>
         )}
 
-        {feedback && (
+        {feedback && !wrongLocked && (
           <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-900">
             {feedback}
           </div>
@@ -181,14 +204,16 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
                   <button
                     key={tile.text}
                     type="button"
-                    disabled={done || cleared}
+                    disabled={done || cleared || wrongLocked}
                     onClick={() => handleFireTile(tile.text, tile.isTarget)}
                     className={`rounded-2xl border-2 py-4 text-base font-black transition ${
                       done
                         ? 'border-sky-300 bg-sky-100 text-sky-700 line-through'
-                        : hintRevealed && tile.isTarget
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
-                          : 'border-orange-300 bg-orange-50 text-slate-900 hover:bg-orange-100'
+                        : wrongLocked
+                          ? 'border-slate-300 bg-slate-200 text-slate-400 opacity-70 cursor-not-allowed'
+                          : hintRevealed && tile.isTarget
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
+                            : 'border-orange-300 bg-orange-50 text-slate-900 hover:bg-orange-100 cursor-pointer'
                     }`}
                   >
                     {tile.text}
@@ -214,12 +239,14 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
                 <button
                   key={clinic}
                   type="button"
-                  disabled={cleared}
+                  disabled={cleared || wrongLocked}
                   onClick={() => handleClinicPick(clinic)}
                   className={`rounded-2xl border-2 py-4 text-sm font-black transition ${
-                    hintRevealed && clinic === correctClinic
-                      ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
-                      : 'border-rose-200 bg-white text-slate-900 hover:border-rose-500 hover:bg-rose-50'
+                    wrongLocked
+                      ? 'border-slate-300 bg-slate-200 text-slate-400 opacity-70 cursor-not-allowed'
+                      : hintRevealed && clinic === correctClinic
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
+                        : 'border-rose-200 bg-white text-slate-900 hover:border-rose-500 hover:bg-rose-50 cursor-pointer'
                   }`}
                 >
                   {clinic}
@@ -245,12 +272,14 @@ export const SideJobModal: React.FC<SideJobModalProps> = ({
                 <button
                   key={opt}
                   type="button"
-                  disabled={cleared}
+                  disabled={cleared || wrongLocked}
                   onClick={() => handleIceCreamPick(opt)}
                   className={`rounded-2xl border-2 py-3.5 text-sm font-black transition ${
-                    hintRevealed && opt === iceOrders[iceIdx].correctItem
-                      ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
-                      : 'border-pink-200 bg-white text-slate-900 hover:border-pink-500 hover:bg-pink-50'
+                    wrongLocked
+                      ? 'border-slate-300 bg-slate-200 text-slate-400 opacity-70 cursor-not-allowed'
+                      : hintRevealed && opt === iceOrders[iceIdx].correctItem
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-400'
+                        : 'border-pink-200 bg-white text-slate-900 hover:border-pink-500 hover:bg-pink-50 cursor-pointer'
                   }`}
                 >
                   {opt}

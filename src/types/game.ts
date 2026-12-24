@@ -9,7 +9,9 @@ export type DistrictId =
   | 'civic'
   | 'ocean'
   | 'hk_island'
-  | 'country_park';
+  | 'country_park'
+  | 'new_territories'
+  | 'macau';
 
 export type CareerId =
   | 'police'
@@ -30,16 +32,17 @@ export type MissionType = 'delivery' | 'radical_hunt' | 'taxi_clue' | 'typo_patr
 export type VehicleCategory = 'land' | 'boat';
 export type FactionId = 'book_club' | 'food_guild' | 'ocean_guard';
 export type RadioChannelId = 'news' | 'riddle' | 'deals';
-export type StationeryItemId = 'magnifier' | 'hourglass' | 'skip_pass';
+export type StationeryItemId = 'magnifier' | 'hourglass' | 'skip_pass' | 'anti_theft_pouch';
 export type HornSoundId = 'classic' | 'melody' | 'bell';
 export type InteriorSceneId = 'mtr' | 'tunnel' | 'mall' | 'prison';
 
-// ===== STAGE B: LONG-TERM, WEATHER, FESTIVAL, PET & SPECIAL NPC TYPES =====
+// ===== STAGE B + GREATER BAY AREA TYPES =====
 export type CivicProjectId =
   | 'civic_ped_bridge'
   | 'civic_school_park'
   | 'civic_ferris_wheel'
-  | 'civic_luxury_prison';
+  | 'civic_luxury_prison'
+  | 'civic_macau_shortcut';
 
 export type HouseUpgradeId = 'multi_garage' | 'rooftop_garden' | 'trophy_room';
 export type PetId = 'shiba' | 'cat' | 'parrot' | 'mini_dino';
@@ -54,7 +57,9 @@ export type DiscoveryZoneId =
   | 'civic'
   | 'tsingyi'
   | 'cheklapkok_taio'
-  | 'hk_island_park';
+  | 'hk_island_park'
+  | 'new_territories'
+  | 'macau';
 
 export type SpecialNpcKind =
   | 'informant'
@@ -400,7 +405,12 @@ export type LandmarkKind =
   | 'campsite'
   | 'civic_board'
   | 'pet_shop'
-  | 'gacha_kiosk';
+  | 'gacha_kiosk'
+  | 'school_donate'
+  | 'bodyguard'
+  | 'helipad'
+  | 'ferry_booth'
+  | 'toll_gate';
 
 export interface CityBuilding {
   id: string;
@@ -815,6 +825,10 @@ export interface GameState {
   collectedRadicalIds: string[];
   claimedRadicalMilestones: number[];
   civicProjects: CivicProjectId[];
+  schoolStage: number; // 0..3 (1=數碼圖書館, 2=室內運動場, 3=校園天文台)
+  bodyguardExpiresAt: number; // timestamp ms; > Date.now() means active
+  bodyguardPermanent: boolean;
+  bridgeTollDividend: number;
   ownedPets: Record<string, OwnedPetState>;
   activePetId: PetId | null;
   gachaOwnedIds: string[];
@@ -904,6 +918,10 @@ export type ActiveModal =
   | { type: 'arrest_quiz'; robberId: string; robberName: string; question: QuizQuestion }
   | { type: 'inspector_quiz' }
   | { type: 'transit_stop'; stopId: string; mode: TransitMode }
+  | { type: 'ferry'; fromBuildingId: string }
+  | { type: 'bodyguard_agency' }
+  | { type: 'school_donate' }
+  | { type: 'helipad' }
   | { type: 'typo_fix'; buildingId: string; target: TypoTarget }
   | { type: 'graffiti_clean'; graffiti: FactionGraffitiDef }
   | { type: 'radical_assemble'; mission: ActiveMission }

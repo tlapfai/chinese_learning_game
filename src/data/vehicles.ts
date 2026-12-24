@@ -5,7 +5,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     // HARD REQUIREMENT: Bicycle visual footprint MUST match a private car (44x24)!
     id: 'bike',
     category: 'land',
-    name: '大尺寸自行車',
+    name: '單車',
     icon: '🚲',
     price: 0,
     maxSpeed: 305,
@@ -30,7 +30,7 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     bodyColor: '#e11d48',
     roofColor: '#1e293b',
     accentColor: '#facc15',
-    desc: '靈活快速的型格電單車，與大尺寸自行車一樣可暢行太平山窄山徑！',
+    desc: '靈活快速的型格電單車，與單車一樣可暢行太平山窄山徑與新界山道！',
   },
   {
     id: 'sedan',
@@ -313,14 +313,14 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_campus_bus', 'school_bus', 1245, 880, 0, 'campus'],
     ['v_campus_taxi', 'taxi_cab', 850, 498, 0, 'campus'],
     ['v_market_van', 'delivery_van', 2010, 910, Math.PI, 'market'],
-    ['v_market_icecream', 'ice_cream', 1865, 910, Math.PI, 'market'],
+    ['v_market_icecream', 'ice_cream', 1615, 910, Math.PI, 'market'],
     ['v_market_bike', 'bike', 1525, 498, 0, 'market'],
     ['v_park_bike', 'bike', 1215, 1785, Math.PI, 'park'],
     ['v_park_taxi', 'taxi_cab', 860, 1405, 0, 'park'],
     ['v_civic_patrol', 'patrol_car', 1530, 1365, 0, 'civic'],
     ['v_civic_ambulance', 'ambulance', 1860, 1795, 0, 'civic'],
     ['v_civic_firetruck', 'fire_truck', 2500, 1795, Math.PI, 'civic'],
-    ['v_civic_sedan', 'sedan', 2520, 1365, Math.PI, 'civic'],
+    ['v_civic_sedan', 'sedan', 2235, 1365, Math.PI, 'civic'],
     // Enlarged 青衣島 (Bridge approach, 青怡花園, 青衣城, 東岸)
     ['v_tsingyi_bike', 'bike', 3970, 610, 0, 'ocean'],
     ['v_tsingyi_moto', 'motorcycle', 4180, 915, 0, 'ocean'],
@@ -331,16 +331,28 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_hk_bike', 'bike', 1780, 2575, 0.3, 'hk_island'],
     ['v_hk_moto', 'motorcycle', 1945, 2590, 0, 'hk_island'],
     ['v_cp_sedan', 'sedan', 960, 2600, Math.PI, 'country_park'],
+    // 新界郊野與沙田大埔
+    ['v_nt_bike', 'bike', 5860, 880, 0, 'new_territories'],
+    ['v_nt_sedan', 'sedan', 6360, 1020, 0, 'new_territories'],
+    ['v_nt_moto', 'motorcycle', 6940, 740, 0, 'new_territories'],
+    // 澳門半島與路氹城
+    ['v_macau_bike', 'bike', 9960, 1540, 0, 'macau'],
+    ['v_macau_taxi', 'taxi_cab', 10540, 1560, 0, 'macau'],
+    ['v_cotai_sport', 'ev_sport', 10320, 3680, 0, 'macau'],
+    ['v_cotai_van', 'delivery_van', 11060, 3680, Math.PI, 'macau'],
     // Collector HK vehicles stationed at iconic landmarks!
     ['v_collector_tram', 'hk_tram', 2160, 2465, 0, 'hk_island'],
     ['v_collector_plane_kt', 'prop_plane', 2740, 1765, 0, 'civic'],
     ['v_collector_plane_clk', 'prop_plane', 4520, 2600, 0, 'ocean'],
-    // Moored boats at well-spaced piers (Mainland, Harbour, 青衣西 & 大澳漁村!)
+    // Moored boats at well-spaced piers (HK, 青衣, 大澳, 西貢 & 澳門外港／氹仔!)
     ['v_pier_north_boat', 'speedboat', 3168, 508, 0, 'ocean'],
     ['v_pier_south_boat', 'tour_boat', 3005, 1438, 0, 'ocean'],
     ['v_pier_harbour_boat', 'speedboat', 2188, 2070, 0, 'ocean'],
     ['v_pier_tsingyi_boat', 'fishing_boat', 3505, 1338, Math.PI, 'ocean'],
     ['v_pier_taio_boat', 'fishing_boat', 5820, 2272, -Math.PI / 2, 'ocean'],
+    ['v_pier_saikung_boat', 'speedboat', 8465, 968, 0, 'ocean'],
+    ['v_pier_macau_outer_boat', 'speedboat', 9225, 1650, Math.PI, 'ocean'],
+    ['v_pier_macau_taipa_boat', 'tour_boat', 9225, 4190, Math.PI, 'ocean'],
   ];
 
   return spawns.map(([uid, typeId, x, y, angle, district]) => {

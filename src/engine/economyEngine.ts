@@ -78,6 +78,17 @@ export function getCareerNextThreshold(exp = 0): number {
   return 20;
 }
 
+export function getSchoolQuizMultiplier(schoolStage = 0): number {
+  if (schoolStage >= 3) return 1.5;
+  if (schoolStage === 2) return 1.3;
+  if (schoolStage === 1) return 1.15;
+  return 1.0;
+}
+
+export function hasActiveBodyguard(state: GameState, nowMs = Date.now()): boolean {
+  return Boolean(state.bodyguardPermanent || (state.bodyguardExpiresAt ?? 0) > nowMs);
+}
+
 export function resolveRewardCompletion(
   prevState: GameState,
   title: string,
@@ -94,9 +105,21 @@ export function resolveRewardCompletion(
   const careerBonus = Math.round(rawCareerBonus * (1 + (masteryLv - 1) * 0.08));
   const luxuryPrisonBonus =
     missionType === 'arrest' && prevState.civicProjects?.includes('civic_luxury_prison') ? 20 : 0;
+
+  // Job Anti-Theft Rebalance: Police earn prime money from arrests, slightly less on regular errands
+  const policeRegularScale =
+    prevState.career === 'police' && missionType !== 'arrest' ? 0.78 : 1;
+
+  // Alma Mater expansion permanent quiz/mission coin multiplier
+  const schoolMult = getSchoolQuizMultiplier(prevState.schoolStage ?? 0);
+
   const effectiveBase =
-    missionType === 'delivery' ? Math.round(baseCoins * weatherMultiplier) : baseCoins;
-  const coinsEarned = effectiveBase + careerBonus + luxuryPrisonBonus;
+    missionType === 'delivery'
+      ? Math.round(baseCoins * weatherMultiplier * policeRegularScale)
+      : Math.round(baseCoins * policeRegularScale);
+  const rawEarned = effectiveBase + careerBonus + luxuryPrisonBonus;
+  const coinsEarned = Math.round(rawEarned * schoolMult);
+  const schoolBonusCoins = Math.max(0, coinsEarned - rawEarned);
 
   const isMatchingJob =
     (prevState.career === 'police' && missionType === 'arrest') ||
@@ -114,7 +137,12 @@ export function resolveRewardCompletion(
 
   const nextStars = prevState.stars + starsEarned;
   const nextHonorLevel = computeHonorLevel(nextStars);
-  const nextCoins = prevState.coins + coinsEarned;
+
+  // Postman anti-theft perk: 50% of mission earnings auto-deposited straight into Hong Kong Bank!
+  const autoBanked = prevState.career === 'postman' ? Math.floor(coinsEarned * 0.5) : 0;
+  const cashPortion = coinsEarned - autoBanked;
+
+  const nextCoins = prevState.coins + cashPortion;
   const nextTotalClears = prevState.totalClears + 1;
   const nextArrestCount =
     missionType === 'arrest' ? prevState.arrestCount + 1 : prevState.arrestCount;
@@ -122,9 +150,16 @@ export function resolveRewardCompletion(
 
   const rate = getBankInterestRate(prevState.career);
   const interestRatePct = Math.round(rate * 100);
-  let nextBankBalance = prevState.bankBalance;
+  let nextBankBalance = prevState.bankBalance + autoBanked;
   let nextBankLog = [...prevState.bankLog];
   let interestEarned = 0;
+
+  if (autoBanked > 0) {
+    nextBankLog = [
+      `+${autoBanked} 郵差自動入帳（防盜 50%）→ 結餘 ${nextBankBalance}`,
+      ...nextBankLog,
+    ].slice(0, 15);
+  }
 
   if (nextBankBalance > 0) {
     interestEarned = Math.max(1, Math.round(nextBankBalance * rate));
@@ -145,6 +180,10 @@ export function resolveRewardCompletion(
 
   const notes: string[] = [];
   if (careerBonus > 0) notes.push(`Lv.${masteryLv} 制服加成 +${careerBonus} 🪙`);
+  if (schoolBonusCoins > 0) {
+    notes.push(`母校擴建加成 +${Math.round((schoolMult - 1) * 100)}% (+${schoolBonusCoins} 🪙)`);
+  }
+  if (autoBanked > 0) notes.push(`📮 郵差防盜：${autoBanked} 🪙 已自動直存銀行！`);
   if (luxuryPrisonBonus > 0) notes.push(`豪華監倉獎勵 +${luxuryPrisonBonus} 🪙`);
   if (weatherMultiplier > 1 && missionType === 'delivery') notes.push('三號風球 2×快遞小費！');
   if (nextLv > masteryLv) notes.push(`🎖️ 職業熟練度升至 Lv.${nextLv}！`);

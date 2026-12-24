@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
 import { shuffle } from '../engine/quizEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { TypoTarget } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
@@ -30,9 +31,10 @@ export function TypoFixModal({
 
   const [wrongChar, setWrongChar] = useState<string | null>(null);
   const [solved, setSolved] = useState(false);
+  const { lockSec, isLocked: wrongLocked, triggerLock } = useWrongAnswerLock(10);
 
   const handlePick = (char: string, isCorrect: boolean) => {
-    if (solved) return;
+    if (solved || wrongLocked) return;
     if (isCorrect) {
       setSolved(true);
       setWrongChar(null);
@@ -45,16 +47,33 @@ export function TypoFixModal({
       setTimeout(() => onFixed(target.buildingId), 1500);
     } else {
       setWrongChar(char);
+      triggerLock();
       playSFX('bonk', soundOn);
       onRecordMastery(target.correctChar, false, 2000);
-      speakCantonese(`唔係「${char}」字呀，再細心睇下邊個先啱！`, soundOn);
+      speakCantonese(`唔係「${char}」字呀，停十秒再細心睇下邊個先啱！`, soundOn);
     }
   };
 
   return (
     <ModalFrame maxWidthClass="max-w-lg">
-      <ModalHeader bgClass="bg-fuchsia-700" title="🔍 錯別字巡邏・修復招牌" onClose={onClose} />
+      <ModalHeader
+        bgClass="bg-fuchsia-700"
+        title="🔍 錯別字巡邏・修復招牌"
+        disableClose={wrongLocked}
+        onClose={() => {
+          if (!wrongLocked) onClose();
+        }}
+      />
       <div className="p-5 text-center bg-gradient-to-b from-fuchsia-50/50 to-white space-y-4">
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-2 text-xs sm:text-sm font-black text-rose-700"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
+
         <div className="bg-white border-4 border-fuchsia-300 rounded-3xl p-4">
           <div className="text-xs font-black text-fuchsia-700 mb-1">
             錯字小精靈把這家店的招牌改壞了！請選出正確的繁體字將它還原：
@@ -74,13 +93,15 @@ export function TypoFixModal({
               type="button"
               data-testid={`typo-opt-${opt.char}`}
               data-correct={opt.correct ? 'true' : 'false'}
-              disabled={solved}
+              disabled={solved || wrongLocked}
               onClick={() => handlePick(opt.char, opt.correct)}
-              className={`btn-3d border-4 rounded-2xl py-4 text-4xl font-black cursor-pointer ${
+              className={`btn-3d border-4 rounded-2xl py-4 text-4xl font-black cursor-pointer disabled:cursor-not-allowed ${
                 solved && opt.correct
                   ? 'bg-emerald-500 border-emerald-300 text-white'
-                  : wrongChar === opt.char
-                    ? 'animate-shake bg-rose-100 border-rose-400 text-rose-800'
+                  : wrongLocked
+                    ? wrongChar === opt.char
+                      ? 'animate-shake bg-slate-200 border-rose-300 text-slate-500 opacity-75'
+                      : 'bg-slate-200 border-slate-300 text-slate-400 opacity-70'
                     : 'bg-white hover:bg-fuchsia-50 border-fuchsia-300 text-slate-900'
               }`}
             >
@@ -93,7 +114,7 @@ export function TypoFixModal({
           {solved
             ? `招牌已修復成「${target.originalSign}」！${target.hint}`
             : wrongChar
-              ? `「${wrongChar}」不是正確的字喔，再試一次！`
+              ? `「${wrongChar}」不是正確的字喔，${wrongLocked ? `${lockSec} 秒後再試一次！` : '請再試一次！'}`
               : ''}
         </div>
       </div>

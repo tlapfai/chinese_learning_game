@@ -7,6 +7,7 @@ import {
   DISTRICTS,
   getBuildingById,
   getHouseById,
+  HZMB_TOLL_ZONE,
   PHONE_BOOTHS,
   PRISON_CELL,
   TRANSIT_STOPS,
@@ -77,6 +78,7 @@ import type {
   MultiplayerMode,
   NearbyPrompt,
   ParkingTicketAlert,
+  PierDef,
   PlayerRole,
   PlayerState,
   RemotePlayerState,
@@ -95,13 +97,16 @@ import { AirportModal } from './components/AirportModal';
 import { ArrestQuizModal } from './components/ArrestQuizModal';
 import { AutoShopModal } from './components/AutoShopModal';
 import { BankModal } from './components/BankModal';
+import { BodyguardModal } from './components/BodyguardModal';
 import { CareerModal } from './components/CareerModal';
 import { CityRadioBar } from './components/CityRadioBar';
 import { CivicProjectsModal } from './components/CivicProjectsModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
+import { FerryModal } from './components/FerryModal';
 import { GachaModal } from './components/GachaModal';
 import { GameCanvas } from './components/GameCanvas';
 import { GraffitiCleanModal } from './components/GraffitiCleanModal';
+import { HelipadModal, type HelipadDest } from './components/HelipadModal';
 import { HouseModal } from './components/HouseModal';
 import { HUD, type DpadState } from './components/HUD';
 import { InspectorQuizModal } from './components/InspectorQuizModal';
@@ -114,6 +119,7 @@ import { PokedexModal } from './components/PokedexModal';
 import { QuizModal } from './components/QuizModal';
 import { RadicalAssembleModal } from './components/RadicalAssembleModal';
 import { RestaurantModal } from './components/RestaurantModal';
+import { SchoolDonateModal } from './components/SchoolDonateModal';
 import { ShopManageModal } from './components/ShopManageModal';
 import { SideJobModal } from './components/SideJobModal';
 import { SpecialNpcModal } from './components/SpecialNpcModal';
@@ -123,6 +129,7 @@ import { TypoFixModal } from './components/TypoFixModal';
 import { VehicleShopModal } from './components/VehicleShopModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { WelcomeModal } from './components/WelcomeModal';
+import { isAnyWrongAnswerLockActive } from './hooks/useWrongAnswerLock';
 
 const MISSION_TYPES: MissionType[] = ['delivery', 'radical_hunt', 'taxi_clue', 'typo_patrol'];
 
@@ -195,6 +202,10 @@ export default function App() {
     completeReward,
     fundCivicProject,
     mergeCivicProjects,
+    donateSchoolExpansion,
+    syncSchoolStage,
+    hireBodyguard,
+    collectBridgeDividend,
     buyHouseUpgrade,
     buyPet,
     equipPet,
@@ -215,6 +226,7 @@ export default function App() {
   } = useGameStore();
 
   const [showWelcome, setShowWelcome] = useState(true);
+  const [sixthSenseActive, setSixthSenseActive] = useState(false);
   const [modal, setModal] = useState<ActiveModal>({ type: 'none' });
   const [currentDistrict, setCurrentDistrict] = useState<DistrictId>('campus');
   const [activeMission, setActiveMissionState] = useState<ActiveMission | null>(null);
@@ -404,9 +416,10 @@ export default function App() {
       const res = applyRobberSnatch();
       playSFX('alarm', stateRef.current.soundOn);
       if (res.lost > 0) {
+        const pouchNote = res.pouchProtected ? '（🛡️ 防盜腰包幫你保住一半現金！）' : '';
         const msg = whileDriving
-          ? `💰 小心！開車也被小偷順手摸走 🪙 ${res.lost}，快去香港銀行或 ATM 存錢！`
-          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}！快去香港銀行或 ATM 存錢，或換警察制服抓捕他！`;
+          ? `💰 小心！開車也被小偷順手摸走 🪙 ${res.lost}${pouchNote}，快去香港銀行或 ATM 存錢！`
+          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}${pouchNote}！快去香港銀行或 ATM 存錢，或僱用私人保鑣！`;
         showToast(msg);
         speakCantonese(
           whileDriving
@@ -655,7 +668,7 @@ export default function App() {
               type: 'vehicle_res',
               ok: false,
               uid: v.uid,
-              reason: v.typeId === 'bike' ? '🚲 單人自行車已被佔用！' : '🚗 該載具座位已滿！',
+              reason: v.typeId === 'bike' ? '🚲 單人單車已被佔用！' : '🚗 該載具座位已滿！',
             });
           }
         } else if (msg.action === 'exit' || msg.action === 'dock') {
@@ -816,6 +829,9 @@ export default function App() {
 
       if (msg.type === 'civic_sync') {
         mergeCivicProjects(msg.projects);
+        if (typeof msg.schoolStage === 'number') {
+          syncSchoolStage(msg.schoolStage);
+        }
         return;
       }
 
@@ -857,7 +873,7 @@ export default function App() {
         }
       }
     },
-    [addCoins, applyLocalRobbery, mergeCivicProjects, setStamina, showToast, stateRef, updateRiddleBestStreak]
+    [addCoins, applyLocalRobbery, mergeCivicProjects, setStamina, showToast, stateRef, syncSchoolStage, updateRiddleBestStreak]
   );
 
   const handleNetMessageRef = useRef(handleNetMessage);
@@ -896,7 +912,7 @@ export default function App() {
         onPeerConnected: () => {
           remotePlayerRef.current.connected = true;
           setPartnerConnected(true);
-          showToast('🤝 雙人連線成功！現在兩人在同一個香港海陸世界一起冒險囉！');
+          showToast('🤝 雙人連線成功！現在兩人在同一個港澳大灣區世界一起冒險囉！');
           // Exchange static profile data (career, outfit, owned houses) over reliable channel
           sendProfileSyncRef.current();
           // Host immediately sends initial full vehicle & robber snapshot over reliable channel
@@ -909,6 +925,7 @@ export default function App() {
             peerClientRef.current?.sendReliable({
               type: 'civic_sync',
               projects: stateRef.current.civicProjects,
+              schoolStage: stateRef.current.schoolStage,
             });
           }
         },
@@ -1243,14 +1260,20 @@ export default function App() {
         }
       }
 
-      // Check parking ticket timeout ("牛肉乾" fine)
+      // Check parking ticket timeout ("牛肉乾" fine — DOUBLE fine for Police uniform!)
       if (parkingAlertRef.current.active && parkingAlertRef.current.timeLeftSec <= 0) {
-        const fine = Math.min(stateRef.current.coins, 25);
+        const isPolice = stateRef.current.career === 'police';
+        const baseFine = isPolice ? 50 : 25;
+        const fine = Math.min(stateRef.current.coins, baseFine);
         if (fine > 0) spendCoins(fine);
         parkingAlertRef.current.active = false;
         setParkingAlertUi({ ...parkingAlertRef.current });
         playSFX('bonk', stateRef.current.soundOn);
-        showToast(`📝 違例泊車逾時！收到交通督導員「牛肉乾」罰單 -🪙 ${fine}！`);
+        showToast(
+          isPolice
+            ? `🚔 警察知法犯法加倍處分！違例泊車「牛肉乾」罰單 -🪙 ${fine}！`
+            : `📝 違例泊車逾時！收到交通督導員「牛肉乾」罰單 -🪙 ${fine}！`
+        );
       }
 
       // Auto-discover fogged remote zones when player walks/drives/flies/sails in
@@ -1275,6 +1298,7 @@ export default function App() {
   }, [showWelcome, partnerConnected, discoverZone, spendCoins, showToast, stateRef]);
 
   const closeModal = useCallback(() => {
+    if (isAnyWrongAnswerLockActive()) return;
     stopSpeech();
     setModal({ type: 'none' });
   }, []);
@@ -1284,6 +1308,7 @@ export default function App() {
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (modal.type === 'arrest_quiz' || modal.type === 'inspector_quiz') return;
+        if (isAnyWrongAnswerLockActive()) return;
         closeModal();
       }
     };
@@ -1307,10 +1332,10 @@ export default function App() {
       playSFX('magic', stateRef.current.soundOn);
       showToast(
         grade === 'high'
-          ? '🎓 高年級挑戰模式！看彌敦道、油蔴地天主教小學與啟德機場招牌展開冒險吧！'
-          : '🏙️ 歡迎來到香港海陸雙人沙盒！注意開車也可能被小偷偷錢，快去香港銀行或 ATM 存錢！'
+          ? '🎓 高年級挑戰模式！暢遊港九新界、青衣島、大嶼山與澳門大三巴展開冒險吧！'
+          : '🏙️ 歡迎來到《中文小偵探：港澳大冒險》！開車過港珠澳大橋或搭客輪直達澳門吧！'
       );
-      speakCantonese('歡迎嚟到城市文字大冒險！香港街區同青衣島任你自由探索！', stateRef.current.soundOn);
+      speakCantonese('歡迎嚟到中文小偵探港澳大冒險！港九新界、青衣島同澳門任你自由探索！', stateRef.current.soundOn);
     },
     [setGradeLevel, stateRef, showToast]
   );
@@ -1680,10 +1705,13 @@ export default function App() {
   );
 
   const handleRecklessBump = useCallback(() => {
-    const stars = addWhistleStar(1);
+    const isPolice = stateRef.current.career === 'police';
+    const stars = addWhistleStar(isPolice ? 2 : 1);
     playSFX('alarm', stateRef.current.soundOn);
     showToast(
-      `🔔 連續擦撞障礙物！禮貌督察亮起 ${stars} 顆哨子星！可甩開追捕、噴漆換色或點右上角停車考題消星！`
+      isPolice
+        ? `🚔 警察執勤違規雙倍紀律！禮貌督察一口氣亮起 ${stars} 顆哨子星（＋2）！請點右上角停車考題或噴漆消星！`
+        : `🔔 連續擦撞障礙物！禮貌督察亮起 ${stars} 顆哨子星！可甩開追捕、噴漆換色或點右上角停車考題消星！`
     );
   }, [addWhistleStar, showToast, stateRef]);
 
@@ -1787,10 +1815,8 @@ export default function App() {
         showToast(`🪙 隨身現金不足（需要 🪙 ${ticketPrice}）！`);
         return;
       }
-      const fromId = destBuildingId === 'airport_island' ? 'airport_main' : 'airport_island';
-      const fromBld = getBuildingById(fromId);
       const destBld = getBuildingById(destBuildingId);
-      if (!fromBld || !destBld) return;
+      if (!destBld) return;
 
       closeModal();
       playerRef.current.drivingVehicleUid = null;
@@ -1804,11 +1830,11 @@ export default function App() {
 
       flightAnimRef.current = {
         active: true,
-        fromName: fromBld.name,
+        fromName: '出發機場',
         toName: destBld.name,
         destBuildingId,
-        startX: fromBld.doorX,
-        startY: fromBld.doorY,
+        startX: playerRef.current.x,
+        startY: playerRef.current.y,
         endX: destBld.doorX,
         endY: destBld.doorY,
         progress: 0,
@@ -1820,13 +1846,111 @@ export default function App() {
     [spendCoins, closeModal, showToast, stateRef]
   );
 
+  const handleFlyHelicopter = useCallback(
+    (dest: HelipadDest, fee: number) => {
+      if (fee > 0 && !spendCoins(fee)) {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast(`🪙 隨身現金不足（需要 🪙 ${fee}）！`);
+        return;
+      }
+      closeModal();
+      playerRef.current.drivingVehicleUid = null;
+      playerRef.current.passengerVehicleUid = null;
+      setIsPassengerUi(false);
+      setDrivingLabel(null);
+      setDrivingCategory(null);
+      setDrivingFuel(null);
+      setDrivingHp(null);
+      setDrivingCanSideJob(false);
+
+      flightAnimRef.current = {
+        active: true,
+        fromName: '直升機停機坪',
+        toName: dest.name,
+        destBuildingId: '',
+        startX: playerRef.current.x,
+        startY: playerRef.current.y,
+        endX: dest.x,
+        endY: dest.y,
+        progress: 0,
+      };
+      playSFX('magic', stateRef.current.soundOn);
+      showToast(`🚁 直升機起飛！正在俯瞰港珠澳飛往「${dest.name}」！`);
+      speakCantonese(`直升機起飛喇！前往${dest.name}！`, stateRef.current.soundOn);
+    },
+    [spendCoins, closeModal, showToast, stateRef]
+  );
+
+  const handleTakeFerry = useCallback(
+    (destPier: PierDef, fare: number) => {
+      if (fare > 0 && !spendCoins(fare)) {
+        playSFX('bonk', stateRef.current.soundOn);
+        showToast(`🪙 隨身現金不足（船票需 🪙 ${fare}）！`);
+        return;
+      }
+      closeModal();
+      playerRef.current.drivingVehicleUid = null;
+      playerRef.current.passengerVehicleUid = null;
+      setIsPassengerUi(false);
+      setDrivingLabel(null);
+      setDrivingCategory(null);
+      setDrivingFuel(null);
+      setDrivingHp(null);
+      setDrivingCanSideJob(false);
+
+      playerRef.current.x = destPier.disembarkX;
+      playerRef.current.y = destPier.disembarkY;
+      playerRef.current.targetX = null;
+      playerRef.current.targetY = null;
+      playSFX('win', stateRef.current.soundOn);
+      showToast(
+        `⛴️ 港澳高速客輪已安全靠泊「${destPier.name}」${fare > 0 ? `（船票 🪙 ${fare}）` : '（郵差免費！）'}！`
+      );
+      speakCantonese(`高速客輪已經抵達${destPier.name}，祝你港澳旅程愉快！`, stateRef.current.soundOn);
+    },
+    [spendCoins, closeModal, showToast, stateRef]
+  );
+
+  const handleBodyguardRepel = useCallback(
+    (robber: RobberEntity, actorId: 'local' | 'remote') => {
+      if (actorId !== 'local') return;
+      playSFX('win', stateRef.current.soundOn);
+      showToast(`🕶️ 西裝私人保鑣挺身而出，把「${robber.name}」直接嚇跑了！你的現金完好無缺！`);
+      speakCantonese('私人保鑣幫你嚇走咗小偷！現金安全無損！', stateRef.current.soundOn);
+    },
+    [showToast, stateRef]
+  );
+
+  const handleHzmbTollCross = useCallback(() => {
+    const fee = HZMB_TOLL_ZONE.tollFee;
+    if (stateRef.current.career === 'postman') {
+      playSFX('coin', stateRef.current.soundOn);
+      showToast('🛂 港珠澳大橋過關檢查站：📮 郵政急件公務免收過橋費！祝你順利跨橋前往澳門！');
+      return;
+    }
+    if (spendCoins(fee)) {
+      playSFX('coin', stateRef.current.soundOn);
+      showToast(`🛂 港珠澳大橋香港口岸：已繳交過橋費 🪙 ${fee}！歡迎沿跨海大橋前往澳門！`);
+      speakCantonese('已通過港珠澳大橋口岸，祝你旅途愉快！', stateRef.current.soundOn);
+    } else {
+      playSFX('bonk', stateRef.current.soundOn);
+      showToast(`🛂 港珠澳大橋口岸提醒：過橋費原價 🪙 ${fee}（目前現金不足，破例發放小偵探體驗通行證一次！）`);
+    }
+  }, [spendCoins, showToast, stateRef]);
+
   const handleFlightArrive = useCallback(() => {
-    const destBld = getBuildingById(flightAnimRef.current.destBuildingId);
+    const f = flightAnimRef.current;
+    const destBld = f.destBuildingId ? getBuildingById(f.destBuildingId) : undefined;
     if (destBld) {
       playerRef.current.x = destBld.doorX;
       playerRef.current.y = destBld.doorY;
       playSFX('win', stateRef.current.soundOn);
       showToast(`🛬 平安降落「${destBld.name}」！祝你探險愉快！`);
+    } else {
+      playerRef.current.x = f.endX;
+      playerRef.current.y = f.endY;
+      playSFX('win', stateRef.current.soundOn);
+      showToast(`🚁 直升機已平安降落「${f.toName}」！`);
     }
   }, [showToast, stateRef]);
 
@@ -2100,7 +2224,7 @@ export default function App() {
           return;
         }
         if (activeVeh.typeId === 'bike') {
-          showToast('🚲 自行車超環保不用加油喔！可以去修車噴漆廠幫單車換色改裝！');
+          showToast('🚲 單車超環保不用加油喔！可以去修車噴漆廠幫單車換色改裝！');
           return;
         }
         if (!spendCoins(15)) {
@@ -2134,6 +2258,26 @@ export default function App() {
       }
       if (b.kind === 'pet_shop') {
         setModal({ type: 'pet_shop' });
+        return;
+      }
+      if (b.kind === 'school_donate') {
+        setModal({ type: 'school_donate' });
+        return;
+      }
+      if (b.kind === 'bodyguard') {
+        setModal({ type: 'bodyguard_agency' });
+        return;
+      }
+      if (b.kind === 'helipad') {
+        setModal({ type: 'helipad' });
+        return;
+      }
+      if (b.kind === 'ferry_booth') {
+        setModal({ type: 'ferry', fromBuildingId: b.id });
+        return;
+      }
+      if (b.kind === 'toll_gate') {
+        handleHzmbTollCross();
         return;
       }
       if (b.kind === 'airport') {
@@ -2262,7 +2406,13 @@ export default function App() {
             playerRef.current.y = pier.disembarkY;
           }
         } else {
-          const safePos = findSafeVehicleExitPosition(veh, vehiclesRef.current, []);
+          const safePos = findSafeVehicleExitPosition(
+            veh,
+            vehiclesRef.current,
+            [],
+            stateRef.current.civicProjects.includes('civic_ped_bridge'),
+            stateRef.current.civicProjects.includes('civic_macau_shortcut')
+          );
           playerRef.current.x = safePos.x;
           playerRef.current.y = safePos.y;
         }
@@ -2284,7 +2434,7 @@ export default function App() {
       if (!veh) return;
       if (veh.typeId === 'bike') {
         playSFX('bonk', stateRef.current.soundOn);
-        showToast('🚲 單人自行車已被夥伴騎乘，請選擇雙人汽車或船隻共乘！');
+        showToast('🚲 單人單車已被夥伴騎乘，請選擇雙人汽車或船隻共乘！');
         return;
       }
       if (localRole === 'guest') {
@@ -2377,7 +2527,13 @@ export default function App() {
           );
           return;
         }
-        const safePos = findSafeVehicleExitPosition(veh, vehiclesRef.current, []);
+        const safePos = findSafeVehicleExitPosition(
+          veh,
+          vehiclesRef.current,
+          [],
+          stateRef.current.civicProjects.includes('civic_ped_bridge'),
+          stateRef.current.civicProjects.includes('civic_macau_shortcut')
+        );
         playerRef.current.x = safePos.x;
         playerRef.current.y = safePos.y;
         if (localRole === 'guest') {
@@ -2828,6 +2984,9 @@ export default function App() {
         onRobberHit={handleRobberHit}
         onPoliceCatchRobber={handlePoliceCatchRobber}
         onRobberReleased={handleRobberReleased}
+        onBodyguardRepel={handleBodyguardRepel}
+        onSixthSenseChange={setSixthSenseActive}
+        onHzmbTollCross={handleHzmbTollCross}
         onRecklessBump={handleRecklessBump}
         onInspectorCatch={handleInspectorCatch}
         onInspectorEvaded={handleInspectorEvaded}
@@ -2912,6 +3071,7 @@ export default function App() {
         weather={weatherUi}
         sprintBoostSec={sprintBoostUi}
         parkingAlert={parkingAlertUi}
+        sixthSenseActive={sixthSenseActive}
         miniMapCanvasRef={miniMapCanvasRef}
         dpadRef={dpadRef}
         onCycleCameraPreset={() => {
@@ -3103,10 +3263,15 @@ export default function App() {
           onFail={() => {
             clearWhistleStars();
             inspectorRef.current.active = false;
-            const fine = Math.min(stateRef.current.coins, 20);
+            const isPolice = stateRef.current.career === 'police';
+            const fine = Math.min(stateRef.current.coins, isPolice ? 40 : 20);
             if (fine > 0) spendCoins(fine);
             closeModal();
-            showToast(`📝 時間到了！繳交交通安全宣導費 ${fine} 🪙 後已消除哨子星！`);
+            showToast(
+              isPolice
+                ? `🚔 警察知法犯法加倍罰款！繳交雙倍交通安全費 ${fine} 🪙 後已消除哨子星！`
+                : `📝 時間到了！繳交交通安全宣導費 ${fine} 🪙 後已消除哨子星！`
+            );
           }}
         />
       )}
@@ -3140,6 +3305,7 @@ export default function App() {
           onBuyHouseUpgrade={buyHouseUpgrade}
           onRooftopGardenBonus={() => addCoins(10)}
           onRestAtHome={restAtHome}
+          onOpenHelipad={() => setModal({ type: 'helipad' })}
           onSaveVehicleToSlot={handleSaveVehicleToHouseSlot}
           onToast={showToast}
           onClose={closeModal}
@@ -3308,11 +3474,83 @@ export default function App() {
               peerClientRef.current?.sendReliable({
                 type: 'civic_sync',
                 projects: stateRef.current.civicProjects,
+                schoolStage: stateRef.current.schoolStage,
               });
             }
             return res;
           }}
+          onCollectBridgeDividend={collectBridgeDividend}
+          onOpenSchoolDonate={() => setModal({ type: 'school_donate' })}
           onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'ferry' && (
+        <FerryModal
+          currentBuildingId={modal.fromBuildingId}
+          coins={state.coins}
+          career={state.career}
+          onTakeFerry={handleTakeFerry}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'bodyguard_agency' && (
+        <BodyguardModal
+          coins={state.coins}
+          bodyguardPermanent={Boolean(state.bodyguardPermanent)}
+          bodyguardExpiresAt={state.bodyguardExpiresAt ?? 0}
+          onHire={(pkg) => {
+            const res = hireBodyguard(pkg.cost, pkg.durationMs, pkg.permanent);
+            if (res === 'hired') {
+              playSFX('win', stateRef.current.soundOn);
+              showToast(`🕶️ 已僱用「${pkg.name}」！西裝私人保鑣會緊跟在你身邊嚇跑小偷！`);
+              speakCantonese('西裝私人保鑣已經就位，會貼身保護你嘅現金安全！', stateRef.current.soundOn);
+              closeModal();
+            } else if (res === 'insufficient') {
+              playSFX('bonk', stateRef.current.soundOn);
+              showToast(`🪙 隨身現金不足 🪙 ${pkg.cost}！請先到香港銀行或 ATM 提款！`);
+            }
+          }}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'school_donate' && (
+        <SchoolDonateModal
+          coins={state.coins}
+          schoolStage={state.schoolStage ?? 0}
+          onDonate={(st) => {
+            const res = donateSchoolExpansion(st.stage, st.cost);
+            if (res === 'bought') {
+              playSFX('win', stateRef.current.soundOn);
+              showToast(
+                `🏫 感謝捐款擴建母校「油蔴地天主教小學」——「${st.name}」永久落成！中文答題金幣永久 +${st.quizMultiplierBonusPct}%！`
+              );
+              speakCantonese(`母校油蔴地天主教小學${st.name}正式落成！答對中文題目金幣大幅增加！`, stateRef.current.soundOn);
+              if (partnerConnected) {
+                peerClientRef.current?.sendReliable({
+                  type: 'civic_sync',
+                  projects: stateRef.current.civicProjects,
+                  schoolStage: stateRef.current.schoolStage,
+                });
+              }
+            } else if (res === 'insufficient') {
+              playSFX('bonk', stateRef.current.soundOn);
+              showToast(`🪙 隨身現金不足 🪙 ${st.cost}！請先到香港銀行或 ATM 提款！`);
+            }
+          }}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'helipad' && (
+        <HelipadModal
+          coins={state.coins}
+          career={state.career}
+          ownsPeakVilla={state.ownedHouses.includes('house_peak_villa')}
+          onFlyHelicopter={handleFlyHelicopter}
           onClose={closeModal}
         />
       )}

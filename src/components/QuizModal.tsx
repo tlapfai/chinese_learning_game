@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { playSFX, speakCantonese, speakThenWait2s, stopSpeech } from '../engine/audioEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { QuizQuestion, StationeryItemId } from '../types/game';
 import { FlagSvg } from './FlagSvg';
 import { ModalFrame, ProgressHeader } from './ModalFrame';
@@ -43,6 +44,7 @@ export function QuizModal({
   const [eliminatedIdx, setEliminatedIdx] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
   const [funDone, setFunDone] = useState<{ score: number; coinsWon: number } | null>(null);
+  const { lockSec, isLocked: wrongLocked, triggerLock, resetLock } = useWrongAnswerLock(10);
 
   const startTimeRef = useRef(Date.now());
   const cancelSpeechRef = useRef<(() => void) | null>(null);
@@ -52,6 +54,7 @@ export function QuizModal({
     if (!currentQ || funDone) return;
     startTimeRef.current = Date.now();
     setLocked(false);
+    resetLock();
     setWrongIdx(null);
     setCorrectIdx(null);
     setEliminatedIdx(null);
@@ -63,7 +66,7 @@ export function QuizModal({
     return () => {
       cancelSpeechRef.current?.();
     };
-  }, [idx, currentQ, soundOn, funDone]);
+  }, [idx, currentQ, soundOn, funDone, resetLock]);
 
   useEffect(() => {
     return () => {
@@ -164,7 +167,7 @@ export function QuizModal({
   };
 
   const handleSelectOption = (optIdx: number) => {
-    if (locked || eliminatedIdx === optIdx) return;
+    if (locked || wrongLocked || eliminatedIdx === optIdx) return;
     const opt = currentQ.options[optIdx];
     const elapsed = Date.now() - startTimeRef.current;
 
@@ -202,32 +205,17 @@ export function QuizModal({
         onSpamWrongPenalty();
       }
 
-      if (mode === 'fun') {
-        setLocked(true);
-        const correctOptIdx = currentQ.options.findIndex((o) => o.correct);
-        const correctText = currentQ.correctLabel || currentQ.options[correctOptIdx]?.label || '';
-        setCorrectIdx(correctOptIdx);
-        setFeedback({
-          text: `正確答案是「${correctText}」（朗讀完畢後 2 秒進入下一題）`,
-          kind: 'err',
-        });
-        cancelSpeechRef.current?.();
-        cancelSpeechRef.current = speakThenWait2s(
-          `你揀咗${opt.label}，正確答案係：${correctText}`,
-          soundOn,
-          () => advanceQuestion(score, true)
-        );
-      } else {
-        setFeedback({
-          text: `這個是「${opt.label}」，請再細心看題目試一次！（切勿連續亂猜喔）`,
-          kind: 'err',
-        });
-        cancelSpeechRef.current?.();
-        cancelSpeechRef.current = speakCantonese(
-          `呢個係${opt.label}，唔係正確答案，再試一次啦！`,
-          soundOn
-        );
-      }
+      // 10-second wrong-answer anti-spam lockout across ALL modes!
+      triggerLock();
+      setFeedback({
+        text: `答錯了！「${opt.label}」不是正確答案，請再仔細看看題目！`,
+        kind: 'err',
+      });
+      cancelSpeechRef.current?.();
+      cancelSpeechRef.current = speakCantonese(
+        `答錯咗！呢個係${opt.label}，唔係正確答案，請停十秒再仔細睇清楚題目啦！`,
+        soundOn
+      );
     }
   };
 
@@ -245,27 +233,38 @@ export function QuizModal({
         title={title}
         currentIdx={idx}
         total={questions.length}
+        disableClose={wrongLocked}
         onClose={() => {
+          if (wrongLocked) return;
           stopSpeech();
           onClose();
         }}
       />
       <div className="p-4 sm:p-5 text-center bg-gradient-to-b from-amber-50/50 to-white overflow-y-auto nice-scroll">
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="mb-3 rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-2.5 text-sm font-black text-rose-700 shadow-sm"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
+
         {inventory && onUseItem && (
           <div className="mb-3 flex justify-center gap-2">
             <button
               type="button"
-              disabled={locked || eliminatedIdx !== null || (inventory.magnifier ?? 0) <= 0}
+              disabled={locked || wrongLocked || eliminatedIdx !== null || (inventory.magnifier ?? 0) <= 0}
               onClick={handleUseMagnifier}
-              className="rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-800 hover:bg-sky-100 disabled:opacity-40 cursor-pointer"
+              className="rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-800 hover:bg-sky-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               🔍 部首放大鏡 ({inventory.magnifier ?? 0})
             </button>
             <button
               type="button"
-              disabled={locked || (inventory.skip_pass ?? 0) <= 0}
+              disabled={locked || wrongLocked || (inventory.skip_pass ?? 0) <= 0}
               onClick={handleUseSkip}
-              className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-800 hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-800 hover:bg-amber-100 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               🎫 跳題通行證 ({inventory.skip_pass ?? 0})
             </button>
@@ -309,9 +308,13 @@ export function QuizModal({
               ? 'bg-slate-100 border-slate-200 text-slate-300 line-through opacity-40'
               : isCorrectPick
                 ? 'bg-emerald-500 border-emerald-300 text-white'
-                : isWrongPick
-                  ? 'animate-shake bg-rose-100 border-rose-400 text-rose-900'
-                  : 'bg-white hover:bg-amber-50 border-amber-300 text-slate-800';
+                : wrongLocked
+                  ? isWrongPick
+                    ? 'animate-shake bg-slate-200 border-rose-300 text-slate-500 opacity-75'
+                    : 'bg-slate-200 border-slate-300 text-slate-400 opacity-70'
+                  : isWrongPick
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-white hover:bg-amber-50 border-amber-300 text-slate-800';
             const sizeClass = opt.label.length <= 2 ? 'text-4xl py-5' : 'text-base sm:text-lg py-3.5';
 
             return (
@@ -320,9 +323,9 @@ export function QuizModal({
                 type="button"
                 data-testid={`quiz-option-${oi}`}
                 data-correct={opt.correct ? 'true' : 'false'}
-                disabled={locked || isEliminated}
+                disabled={locked || wrongLocked || isEliminated}
                 onClick={() => handleSelectOption(oi)}
-                className={`btn-3d border-4 rounded-2xl px-4 font-black cursor-pointer disabled:cursor-default ${sizeClass} ${btnStyle}`}
+                className={`btn-3d border-4 rounded-2xl px-4 font-black cursor-pointer disabled:cursor-not-allowed ${sizeClass} ${btnStyle}`}
               >
                 <span className={opt.mirror ? 'mirror-char' : ''}>{opt.label}</span>
               </button>

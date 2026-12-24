@@ -18,6 +18,7 @@ interface HouseModalProps {
   onBuyHouseUpgrade?: (houseId: string, upgradeId: HouseUpgradeId, cost: number) => 'owned' | 'bought' | 'insufficient';
   onRooftopGardenBonus?: () => void;
   onRestAtHome: () => void;
+  onOpenHelipad?: () => void;
   onSaveVehicleToSlot: (houseId: string, slotIndex: number, typeId: VehicleTypeId) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
@@ -31,6 +32,7 @@ export function HouseModal({
   onBuyHouseUpgrade,
   onRooftopGardenBonus,
   onRestAtHome,
+  onOpenHelipad,
   onSaveVehicleToSlot,
   onToast,
   onClose,
@@ -272,6 +274,26 @@ export function HouseModal({
                   📖 開始 20 秒閱讀休息
                 </button>
               </div>
+
+              {house.id === 'house_peak_villa' && onOpenHelipad && (
+                <div className="bg-indigo-50 border-2 border-indigo-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-black text-base text-indigo-950">
+                      🚁 山頂別墅專屬：私人直升機停機坪
+                    </div>
+                    <div className="text-xs font-bold text-indigo-800">
+                      免費起降觀光直升機，俯瞰飛越香港島、九龍、青衣島、新界、大嶼山與澳門！
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenHelipad}
+                    className="btn-3d bg-indigo-600 hover:bg-indigo-500 text-white font-black px-5 py-2.5 rounded-2xl text-sm cursor-pointer"
+                  >
+                    🚁 前往起飛停機坪
+                  </button>
+                </div>
+              )}
 
               {onBuyHouseUpgrade && (
                 <div className="bg-white border-2 border-indigo-200 rounded-2xl p-4 space-y-2.5">

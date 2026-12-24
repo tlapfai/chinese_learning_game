@@ -36,7 +36,7 @@ export const CIVIC_PROJECTS: CivicProjectDef[] = [
     x: 3230,
     y: 1520,
     summary: '在市政廣場與青衣島南岸之間加建一條風景優美的跨海人行及單車大橋！',
-    effectText: '永久開啟南部跨海步行／大自行車／電單車捷徑，船隻照常橋下通行！',
+    effectText: '永久開啟南部跨海步行／單車／電單車捷徑，船隻照常橋下通行！',
   },
   {
     id: 'civic_school_park',
@@ -67,6 +67,83 @@ export const CIVIC_PROJECTS: CivicProjectDef[] = [
     y: 1420,
     summary: '替市民警察局升級藍金穹頂豪華監倉，改善社區治安與展示設施！',
     effectText: '警察每次成功抓捕小偷關進監獄 2 分鐘，額外獲得 +20 🪙 治安津貼！',
+  },
+  {
+    id: 'civic_macau_shortcut',
+    name: '港珠澳北線跨海捷徑大橋',
+    icon: '🌉',
+    cost: 10000,
+    x: 8855,
+    y: 1380,
+    summary: '斥巨資興建連接「新界」與「澳門半島」的宏偉跨海捷徑大橋！',
+    effectText: '永久縮短港珠澳跨區行車時間一半，並定期產生 +120 🪙 過橋費分紅（雙人同步可見）！',
+  },
+];
+
+export interface SchoolExpansionStage {
+  stage: 1 | 2 | 3;
+  name: string;
+  icon: string;
+  cost: number;
+  quizMultiplierBonusPct: number;
+  desc: string;
+}
+
+export const SCHOOL_EXPANSION_STAGES: SchoolExpansionStage[] = [
+  {
+    stage: 1,
+    name: '數碼圖書館翼樓',
+    icon: '💻',
+    cost: 3000,
+    quizMultiplierBonusPct: 15,
+    desc: '替母校「油蔴地天主教小學」永久興建玻璃幕牆數碼圖書館，答對中文題目金幣永久 +15%！',
+  },
+  {
+    stage: 2,
+    name: '室內冷氣運動場',
+    icon: '🏀',
+    cost: 5500,
+    quizMultiplierBonusPct: 30,
+    desc: '替母校永久擴建寬敞的室內運動場館，答對中文題目金幣永久提升至 +30%！',
+  },
+  {
+    stage: 3,
+    name: '校園星空天文台',
+    icon: '🔭',
+    cost: 8500,
+    quizMultiplierBonusPct: 50,
+    desc: '替母校校舍加建圓頂旋轉天文台！校園外觀全面壯大升級，答對中文題目金幣永久 +50%！',
+  },
+];
+
+export interface BodyguardPackageDef {
+  id: 'temp_10m' | 'permanent_vip';
+  name: string;
+  icon: string;
+  cost: number;
+  durationMs: number;
+  permanent: boolean;
+  desc: string;
+}
+
+export const BODYGUARD_PACKAGES: BodyguardPackageDef[] = [
+  {
+    id: 'temp_10m',
+    name: '金牌西裝保鑣（10 分鐘合約）',
+    icon: '🕶️',
+    cost: 1500,
+    durationMs: 10 * 60 * 1000,
+    permanent: false,
+    desc: '聘請西裝私人保鑣貼身跟隨（會一同上下車與登船），10 分鐘內見條紋衣小偷靠近即刻上前嚇跑！',
+  },
+  {
+    id: 'permanent_vip',
+    name: '終身尊貴私人保鑣（永久合約）',
+    icon: '🛡️',
+    cost: 6000,
+    durationMs: 0,
+    permanent: true,
+    desc: '一次付清永久隨行！無論穿任何職業制服（郵差、大廚、機師等）都能安心攜帶巨款暢遊港澳！',
   },
 ];
 
@@ -147,7 +224,7 @@ export const PET_CATALOG: PetCatalogItem[] = [
     price: 880,
     color: '#06b6d4',
     accent: '#fde047',
-    desc: '超級罕見的可愛小恐龍夥伴，陪你稱霸香港與青衣島大街小巷！',
+    desc: '超級罕見的可愛小恐龍夥伴，陪你稱霸港澳大街小巷！',
   },
 ];
 
@@ -168,13 +245,13 @@ export const GACHA_POOL: GachaItemDef[] = [
   { id: 'poster_kaitak', name: '啟德飛龍紀念海報', icon: '✈️', kind: 'poster', rarity: 'rare', desc: '超稀有的九龍城啟德機場經典時刻！' },
   { id: 'poster_dimsum', name: '港式飲茶點心圖鑑', icon: '🥟', kind: 'poster', rarity: 'common', desc: '蝦餃、燒賣、叉燒包齊聚一堂！' },
   { id: 'poster_neon', name: '廟街霓虹招牌畫作', icon: '🏮', kind: 'poster', rarity: 'rare', desc: '夜晚亮燈時最迷人的香港街景！' },
-  { id: 'poster_tsingma', name: '青馬大橋日落明信片', icon: '🌉', kind: 'poster', rarity: 'common', desc: '金色夕陽映照跨海大橋的絕美畫面！' },
+  { id: 'poster_tsingma', name: '港珠澳大橋日落明信片', icon: '🌉', kind: 'poster', rarity: 'common', desc: '金色夕陽映照跨海大橋的絕美畫面！' },
   { id: 'paint_sakura', name: '櫻花粉晶車漆', icon: '🌸', kind: 'paint', rarity: 'common', desc: '溫柔可愛的特別版塗裝色彩！', hex: '#f472b6' },
   { id: 'paint_gold', name: '皇家金箔車漆', icon: '🥇', kind: 'paint', rarity: 'rare', desc: '閃閃發光的冠軍專屬限定車色！', hex: '#eab308' },
   { id: 'paint_mint', name: '薄荷冰川車漆', icon: '🧊', kind: 'paint', rarity: 'common', desc: '清爽消暑的港式薄荷雪糕色！', hex: '#2dd4bf' },
   { id: 'paint_lavender', name: '紫羅蘭霓虹漆', icon: '💜', kind: 'paint', rarity: 'common', desc: '適合夜晚巡遊的時尚紫色車身！', hex: '#a855f7' },
   { id: 'paint_jade', name: '翡翠港灣車漆', icon: '💚', kind: 'paint', rarity: 'rare', desc: '如維港碧波般亮麗的金屬翡翠綠！', hex: '#059669' },
-  { id: 'trail_stars', name: '星光閃爍尾跡', icon: '✨', kind: 'trail', rarity: 'common', desc: '開車與騎大自行車時留下金色星光！', trailId: 'stars' },
+  { id: 'trail_stars', name: '星光閃爍尾跡', icon: '✨', kind: 'trail', rarity: 'common', desc: '開車與騎單車時留下金色星光！', trailId: 'stars' },
   { id: 'trail_rainbow', name: '彩虹飛馳尾跡', icon: '🌈', kind: 'trail', rarity: 'rare', desc: '七彩光點一路跟隨你的愛車飄散！', trailId: 'rainbow' },
   { id: 'trail_neon', name: '賽博霓虹尾跡', icon: '💠', kind: 'trail', rarity: 'rare', desc: '充滿活力的青藍電光行駛特效！', trailId: 'neon' },
   { id: 'trail_sakura', name: '櫻花飄落尾跡', icon: '🌸', kind: 'trail', rarity: 'common', desc: '沿途灑落粉嫩櫻花瓣，浪漫又可愛！', trailId: 'sakura' },
@@ -199,6 +276,9 @@ export const PASSPORT_STAMPS: PassportStampDef[] = [
   { id: 'tsingyi_lighthouse', buildingId: 'lighthouse', name: '青衣海角燈塔', icon: '🗼', districtLabel: '青衣島' },
   { id: 'clk_airport', buildingId: 'airport_island', name: '赤臘角機場', icon: '🛬', districtLabel: '大嶼山' },
   { id: 'hk_peak', buildingId: 'peak_lookout', name: '山頂觀景台', icon: '⛰️', districtLabel: '港島摩天區' },
+  { id: 'nt_tree', buildingId: 'taipo_tree', name: '大埔林村許願樹', icon: '🎋', districtLabel: '新界郊野' },
+  { id: 'macau_stpaul', buildingId: 'ruins_st_paul', name: '大三巴牌坊', icon: '🏛️', districtLabel: '澳門半島' },
+  { id: 'macau_cotai', buildingId: 'cotai_resort', name: '路氹金光渡假村', icon: '🏨', districtLabel: '澳門路氹城' },
 ];
 
 export interface DiscoveryZoneDef {
@@ -214,8 +294,10 @@ export const DISCOVERY_ZONES: DiscoveryZoneDef[] = [
   { id: 'park', name: '大角咀公園動物園', icon: '🦁', bounds: { x: 0, y: 1000, w: 1400, h: 980 } },
   { id: 'civic', name: '市政廣場與啟德濱海', icon: '🏛️', bounds: { x: 1400, y: 1000, w: 1550, h: 980 } },
   { id: 'tsingyi', name: '放大版青衣島', icon: '🏝️', bounds: { x: 3580, y: 100, w: 1760, h: 1850 } },
-  { id: 'cheklapkok_taio', name: '大嶼山與大澳離島', icon: '✈️', bounds: { x: 3900, y: 2050, w: 2400, h: 1150 } },
-  { id: 'hk_island_park', name: '港島山頂與郊野水塘', icon: '⛰️', bounds: { x: 0, y: 1980, w: 3200, h: 1220 } },
+  { id: 'new_territories', name: '新界郊野與沙田大埔', icon: '⛰️', bounds: { x: 5560, y: 120, w: 2800, h: 1780 } },
+  { id: 'cheklapkok_taio', name: '大嶼山、大澳與港珠澳口岸', icon: '✈️', bounds: { x: 3900, y: 2050, w: 4050, h: 1950 } },
+  { id: 'hk_island_park', name: '港島山頂與郊野水塘', icon: '⛰️', bounds: { x: 0, y: 1980, w: 3250, h: 1700 } },
+  { id: 'macau', name: '澳門半島與路氹城', icon: '🏛️', bounds: { x: 9250, y: 550, w: 3150, h: 4250 } },
 ];
 
 export const NO_PARKING_ZONES: { name: string; x: number; y: number; r: number }[] = [

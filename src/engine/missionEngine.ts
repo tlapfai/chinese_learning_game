@@ -73,6 +73,22 @@ const DISTRICT_PART_SPOTS: Record<DistrictId, { x: number; y: number }[]> = {
     { x: 860, y: 2860 },
     { x: 1160, y: 2300 },
   ],
+  new_territories: [
+    { x: 6120, y: 920 },
+    { x: 6680, y: 880 },
+    { x: 7240, y: 840 },
+    { x: 7780, y: 1080 },
+    { x: 6560, y: 1440 },
+    { x: 7340, y: 1460 },
+  ],
+  macau: [
+    { x: 9920, y: 1420 },
+    { x: 10540, y: 1320 },
+    { x: 11120, y: 1620 },
+    { x: 10180, y: 3620 },
+    { x: 10880, y: 3620 },
+    { x: 11260, y: 4160 },
+  ],
 };
 
 let missionCounter = 1;
@@ -100,29 +116,36 @@ export function createSpatialMission(
   if (type === 'delivery') {
     let candidates = pickByGrade(DELIVERY_TEMPLATES, grade);
     if (preferSeaDelivery) {
-      const seaOnly = candidates.filter((t) => t.seaRoute);
+      const seaOnly = candidates.filter((t) => t.seaRoute || t.macauCrossSea);
       if (seaOnly.length > 0) candidates = seaOnly;
     }
     const tpl = shuffle(candidates)[0];
-    const timeLimit = grade === 'high' ? Math.max(75, tpl.timeSec - 15) : tpl.timeSec;
-    const prefix = tpl.seaRoute
-      ? '🚤 海陸限時快遞'
-      : isEmergencyPhone
-        ? '☎️ 緊急電話快遞'
-        : '📦 海陸限時快遞';
+    const timeLimit = grade === 'high' ? Math.max(85, tpl.timeSec - 15) : tpl.timeSec;
+    const prefix = tpl.macauCrossSea
+      ? '🌉 港澳跨海高薪急件'
+      : tpl.seaRoute
+        ? '🚤 海陸限時快遞'
+        : isEmergencyPhone
+          ? '☎️ 緊急電話快遞'
+          : '📦 海陸限時快遞';
+    const baseDeliveryCoins = tpl.macauCrossSea ? 88 : tpl.seaRoute ? 40 : 28;
     return {
       id: uid,
       type: 'delivery',
       grade,
       title: `${prefix}：送達「${tpl.targetName}」`,
       brief: `請把「${tpl.item}」在限時內送到「${tpl.districtName}」的「${tpl.targetName}」！${
-        tpl.seaRoute ? '請步行至海濱木造碼頭登船航向離島！' : '走路、開車或搭公車都可以喔！'
+        tpl.macauCrossSea
+          ? '可開車經「港珠澳大橋」、搭「港澳高速客輪」或自駕快艇直達（高薪 3 倍報酬！）'
+          : tpl.seaRoute
+            ? '請步行至海濱碼頭登船或過跨海大橋前往！'
+            : '走路、騎單車、開車或搭巴士都可以喔！'
       }`,
       speakBrief: `接到快遞任務！請把${tpl.item}，送到${tpl.targetName}！`,
       giverName,
       giverIcon,
-      rewardCoins: (tpl.seaRoute ? 38 : 28) + bonusCoins + gradeBonus,
-      rewardStars: tpl.seaRoute || isEmergencyPhone ? 2 : 1,
+      rewardCoins: baseDeliveryCoins + bonusCoins + gradeBonus,
+      rewardStars: tpl.macauCrossSea ? 3 : tpl.seaRoute || isEmergencyPhone ? 2 : 1,
       timeLimitSec: timeLimit,
       timeLeftSec: timeLimit,
       targetBuildingId: tpl.targetBuildingId,

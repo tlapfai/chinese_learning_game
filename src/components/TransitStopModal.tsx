@@ -67,6 +67,7 @@ export function TransitStopModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {DISTRICT_LIST.filter((d) => d.id !== 'ocean').map((dist) => {
             const stops = TRANSIT_STOPS.filter((s) => s.district === dist.id);
+            if (stops.length === 0) return null;
             return (
               <div
                 key={dist.id}

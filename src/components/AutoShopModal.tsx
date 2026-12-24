@@ -46,7 +46,7 @@ export const AutoShopModal: React.FC<AutoShopModalProps> = ({
           <div>
             <h2 className="text-xl font-black text-slate-900">🔧 潮流修車噴漆廠</h2>
             <p className="text-xs font-bold text-slate-500">
-              維修車身、為愛車或大尺寸自行車換色改裝（停回私人車庫會永久保留！）
+              維修車身、為愛車或單車換色改裝（停回私人車庫會永久保留！）
             </p>
           </div>
           <div className="flex items-center gap-2">

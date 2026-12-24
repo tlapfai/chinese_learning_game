@@ -2,7 +2,7 @@ import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
-import { getCareerMasteryLevel } from '../engine/economyEngine';
+import { getCareerMasteryLevel, getSchoolQuizMultiplier, hasActiveBodyguard } from '../engine/economyEngine';
 import {
   QUICK_CHAT_BUBBLES,
   type PeerConnStatus,
@@ -58,6 +58,7 @@ interface HUDProps {
   weather?: WeatherKind;
   sprintBoostSec?: number;
   parkingAlert?: ParkingTicketAlert | null;
+  sixthSenseActive?: boolean;
   miniMapCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   dpadRef: MutableRefObject<DpadState>;
   onCycleCameraPreset: () => void;
@@ -117,6 +118,7 @@ export function HUD({
   weather = 'clear',
   sprintBoostSec = 0,
   parkingAlert = null,
+  sixthSenseActive = false,
   miniMapCanvasRef,
   dpadRef,
   onCycleCameraPreset,
@@ -146,6 +148,9 @@ export function HUD({
 
   const career = getCareerById(state.career);
   const masteryLv = getCareerMasteryLevel(state.careerExp?.[state.career] ?? 0);
+  const hasGuard = hasActiveBodyguard(state);
+  const hasAntiTheftPouch = (state.inventory?.anti_theft_pouch ?? 0) > 0;
+  const schoolBonusPct = Math.round((getSchoolQuizMultiplier(state.schoolStage ?? 0) - 1) * 100);
   const isNight = dayTime >= 0.72 || dayTime < 0.18;
   const isDusk = dayTime >= 0.62 && dayTime < 0.72;
   const envBadgeText =
@@ -185,6 +190,18 @@ export function HUD({
 
   return (
     <>
+      {/* Detective Passive Sixth Sense Edge Ripple (NEVER reveals robber on mini-map!) */}
+      {sixthSenseActive && (
+        <div
+          id="detective-sixth-sense-overlay"
+          className="pointer-events-none fixed inset-0 z-10 border-[6px] border-amber-400/70 shadow-[inset_0_0_55px_rgba(245,158,11,0.45)] animate-pulse"
+        >
+          <div className="fixed top-20 left-1/2 -translate-x-1/2 bg-amber-950/90 text-amber-200 border-2 border-amber-400 px-4 py-1.5 rounded-full text-xs sm:text-sm font-black shadow-xl">
+            🕵️ 第六感預警！附近街道感覺到條紋衣神秘人出沒，快繞道或通知警察夥伴！
+          </div>
+        </div>
+      )}
+
       {/* Top Responsive Single-Row HUD */}
       <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 p-2 sm:p-2.5 flex flex-wrap items-start justify-between gap-2">
         {/* Left Status Bar */}
@@ -288,6 +305,33 @@ export function HUD({
               {state.collectedRadicalIds.length}/{GOLDEN_RADICALS.length}
             </span>
           </div>
+
+          {hasGuard && (
+            <div
+              className="bg-slate-900 text-amber-300 border border-amber-400 text-[10px] font-black px-2 py-1 rounded-xl"
+              title="西裝私人保鑣貼身護駕中，見小偷即刻嚇跑！"
+            >
+              🕶️ 保鑣護駕
+            </div>
+          )}
+
+          {hasAntiTheftPouch && (
+            <div
+              className="bg-teal-100 text-teal-900 border border-teal-400 text-[10px] font-black px-2 py-1 rounded-xl"
+              title="已裝備防盜腰包，被偷金額永久減半！"
+            >
+              🛡️ 防盜腰包
+            </div>
+          )}
+
+          {schoolBonusPct > 0 && (
+            <div
+              className="bg-amber-50 text-amber-900 border border-amber-400 text-[10px] font-black px-2 py-1 rounded-xl"
+              title="捐款擴建母校油蔴地天主教小學的永久金幣加成！"
+            >
+              🏫 母校+{schoolBonusPct}%
+            </div>
+          )}
 
           {jailedRobbers.length > 0 && (
             <div

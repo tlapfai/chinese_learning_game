@@ -15,11 +15,21 @@ import type {
   TransitStopDef,
 } from '../types/game';
 
-export const WORLD_W = 6300;
-export const WORLD_H = 3200;
+export const WORLD_W = 12600;
+export const WORLD_H = 5000;
+export const MAINLAND_MAX_Y = 3620;
 
 export const COASTLINE_X = 2746;
 export const SEA_START_X = 2960;
+
+// HK-Zhuhai-Macau Bridge HK Port Toll Gate ($200 bridge toll crossing into Macau!)
+export const HZMB_TOLL_ZONE = {
+  x: 5420,
+  y: 3500,
+  w: 140,
+  h: 200,
+  tollFee: 200,
+};
 
 // Classic Kowloon core arterials (kept clean & intact, now connected to rich curved highways!)
 export const H_ROADS = [100, 550, 1000, 1450, 1900] as const;
@@ -84,24 +94,25 @@ export function getMainlandCoastX(y: number): number {
   if (y > 1945 && y < 2180) {
     return 2760 + bay * 0.35;
   }
-  // Southern HK Island headland curves smoothly eastward
+  // Southern HK Island headland curves smoothly eastward & tapers gently toward southern sea
   if (y >= 2180) {
-    return 3040 + Math.sin(y * 0.0055) * 110;
+    const southTaper = y > 3250 ? Math.max(0, (y - 3250) * 0.45) : 0;
+    return 3040 + Math.sin(y * 0.0055) * 110 - southTaper;
   }
   return 2950 + bay;
 }
 
 export const MAINLAND_COAST_SAMPLES: { x: number; y: number }[] = (() => {
   const pts: { x: number; y: number }[] = [];
-  for (let y = 0; y <= WORLD_H; y += 64) {
+  for (let y = 0; y <= MAINLAND_MAX_Y; y += 64) {
     pts.push({ x: Math.round(getMainlandCoastX(y)), y });
   }
-  pts.push({ x: Math.round(getMainlandCoastX(WORLD_H)), y: WORLD_H });
+  pts.push({ x: Math.round(getMainlandCoastX(MAINLAND_MAX_Y)), y: MAINLAND_MAX_Y });
   return pts;
 })();
 
 export function isPointInMainland(x: number, y: number): boolean {
-  if (x < 40 || y < 40 || y > WORLD_H - 40) return false;
+  if (x < 40 || y < 40 || y > MAINLAND_MAX_Y - 12) return false;
   // Victoria Harbour water channel cuts in from the east up to x=1480
   if (x > VICTORIA_HARBOUR.x && y > VICTORIA_HARBOUR.y && y < VICTORIA_HARBOUR.y + VICTORIA_HARBOUR.h) {
     return false;
@@ -310,6 +321,173 @@ const RAW_CURVED_ROADS: Omit<CurvedRoadDef, 'sampledPoints'>[] = [
       { x: 5130, y: 2835 },
     ],
   },
+  // ===== 港島山頂豪宅大道 =====
+  {
+    id: 'road_peak_villa_drive',
+    name: '山頂豪宅景觀道',
+    width: 66,
+    color: '#475569',
+    controlPoints: [
+      { x: 1680, y: 2450 },
+      { x: 1580, y: 2980 },
+      { x: 1780, y: 3440 },
+      { x: 2220, y: 3470 },
+      { x: 2660, y: 3340 },
+      { x: 2880, y: 2680 },
+    ],
+  },
+  // ===== 新界公路與大帽山郊野單車徑 =====
+  {
+    id: 'road_nt_highway',
+    name: '吐露港公路',
+    width: 74,
+    color: '#334155',
+    controlPoints: [
+      { x: 5650, y: 980 },
+      { x: 6150, y: 960 },
+      { x: 6780, y: 880 },
+      { x: 7420, y: 940 },
+      { x: 7980, y: 1020 },
+      { x: 8140, y: 1380 },
+    ],
+  },
+  {
+    id: 'road_nt_loop',
+    name: '新界大埔西貢環道',
+    width: 68,
+    color: '#334155',
+    controlPoints: [
+      { x: 5840, y: 970 },
+      { x: 5880, y: 1460 },
+      { x: 6550, y: 1620 },
+      { x: 7380, y: 1560 },
+      { x: 7980, y: 1380 },
+    ],
+  },
+  {
+    id: 'road_nt_mountain_trail',
+    name: '大帽山郊野單車徑',
+    width: 48,
+    isNarrowTrail: true,
+    color: '#92400e',
+    controlPoints: [
+      { x: 5820, y: 760 },
+      { x: 6020, y: 340 },
+      { x: 6580, y: 310 },
+      { x: 7180, y: 420 },
+      { x: 7740, y: 660 },
+      { x: 7960, y: 980 },
+    ],
+  },
+  // ===== 港珠澳大橋人工島接線道 =====
+  {
+    id: 'road_hzmb_hk_port',
+    name: '香港口岸人工島大道',
+    width: 76,
+    color: '#334155',
+    controlPoints: [
+      { x: 5110, y: 3320 },
+      { x: 5110, y: 3580 },
+      { x: 5340, y: 3600 },
+      { x: 5540, y: 3600 },
+    ],
+  },
+  {
+    id: 'road_hzmb_mid_island',
+    name: '港珠澳人工島景觀道',
+    width: 76,
+    color: '#334155',
+    controlPoints: [
+      { x: 7130, y: 3600 },
+      { x: 7480, y: 3600 },
+      { x: 7830, y: 3600 },
+    ],
+  },
+  // ===== 澳門半島多彎歷史街區 =====
+  {
+    id: 'road_macau_old_town',
+    name: '新馬路歷史彎道',
+    width: 66,
+    color: '#334155',
+    controlPoints: [
+      { x: 9520, y: 1650 },
+      { x: 9860, y: 1460 },
+      { x: 10360, y: 1480 },
+      { x: 10860, y: 1450 },
+      { x: 11380, y: 1560 },
+      { x: 11880, y: 1420 },
+    ],
+  },
+  {
+    id: 'road_macau_ring',
+    name: '澳門半島海濱環道',
+    width: 70,
+    closed: true,
+    color: '#334155',
+    controlPoints: [
+      { x: 9660, y: 840 },
+      { x: 10720, y: 780 },
+      { x: 11920, y: 860 },
+      { x: 11980, y: 1620 },
+      { x: 11860, y: 2300 },
+      { x: 10740, y: 2360 },
+      { x: 9660, y: 2280 },
+      { x: 9580, y: 1580 },
+    ],
+  },
+  {
+    id: 'road_macau_bridge_link',
+    name: '友誼大橋北接線',
+    width: 72,
+    color: '#334155',
+    controlPoints: [
+      { x: 10740, y: 1460 },
+      { x: 10740, y: 1960 },
+      { x: 10740, y: 2450 },
+    ],
+  },
+  // ===== 路氹城寬敞大道 =====
+  {
+    id: 'road_cotai_strip',
+    name: '路氹金光大道',
+    width: 82,
+    color: '#334155',
+    controlPoints: [
+      { x: 9460, y: 3600 },
+      { x: 10120, y: 3600 },
+      { x: 10740, y: 3600 },
+      { x: 11380, y: 3600 },
+      { x: 11920, y: 3600 },
+    ],
+  },
+  {
+    id: 'road_cotai_ring',
+    name: '氹仔路氹環島大道',
+    width: 74,
+    closed: true,
+    color: '#334155',
+    controlPoints: [
+      { x: 9660, y: 3120 },
+      { x: 10740, y: 3060 },
+      { x: 11920, y: 3120 },
+      { x: 11980, y: 3820 },
+      { x: 11900, y: 4440 },
+      { x: 10740, y: 4480 },
+      { x: 9660, y: 4420 },
+      { x: 9580, y: 3760 },
+    ],
+  },
+  {
+    id: 'road_cotai_bridge_link',
+    name: '友誼大橋南接線',
+    width: 74,
+    color: '#334155',
+    controlPoints: [
+      { x: 10740, y: 2940 },
+      { x: 10740, y: 3280 },
+      { x: 10740, y: 3600 },
+    ],
+  },
 ];
 
 export const CURVED_ROADS: CurvedRoadDef[] = RAW_CURVED_ROADS.map((r) => ({
@@ -320,29 +498,81 @@ export const CURVED_ROADS: CurvedRoadDef[] = RAW_CURVED_ROADS.map((r) => ({
 export const NARROW_TRAIL_GATES: NarrowTrailGate[] = [
   { id: 'gate_peak_west', x: 1710, y: 2560, w: 68, h: 48, label: '太平山窄徑入口（禁私家車）' },
   { id: 'gate_peak_east', x: 2830, y: 2790, w: 68, h: 48, label: '太平山窄徑東口（禁私家車）' },
+  { id: 'gate_nt_west', x: 5790, y: 740, w: 68, h: 48, label: '大帽山單車徑（禁私家車）' },
 ];
 
-// Cross-Harbour Bridges — Boats sail freely UNDERNEATH!
+// Cross-Harbour & HK-Zhuhai-Macau Bridges — Widened (116px) & seamlessly overlapping shore abutments so fast Patrol Cars glide smoothly!
+// Boats sail freely UNDERNEATH all bridges!
 export const BRIDGES: BridgeDef[] = [
   {
     id: 'bridge_tsingyi',
     name: '青衣跨海大橋',
-    x: 2760,
-    y: 952,
-    w: 1000,
-    h: 96,
+    x: 2730,
+    y: 942,
+    w: 1050,
+    h: 116,
     axis: 'h',
     deckHeight: 28,
   },
   {
     id: 'bridge_tsingma',
     name: '青馬跨海大橋',
-    x: 4476,
-    y: 1820,
-    w: 88,
-    h: 350,
+    x: 4462,
+    y: 1805,
+    w: 116,
+    h: 385,
     axis: 'v',
     deckHeight: 26,
+  },
+  {
+    id: 'bridge_tingkau',
+    name: '汀九跨海大橋',
+    x: 5210,
+    y: 922,
+    w: 485,
+    h: 116,
+    axis: 'h',
+    deckHeight: 26,
+  },
+  {
+    id: 'bridge_hzmb_hk_link',
+    name: '港珠澳香港口岸接線橋',
+    x: 5052,
+    y: 2995,
+    w: 116,
+    h: 375,
+    axis: 'v',
+    deckHeight: 24,
+  },
+  {
+    id: 'bridge_hzmb_east',
+    name: '港珠澳大橋（東段）',
+    x: 5495,
+    y: 3542,
+    w: 1680,
+    h: 116,
+    axis: 'h',
+    deckHeight: 34,
+  },
+  {
+    id: 'bridge_hzmb_west',
+    name: '港珠澳大橋（澳門段）',
+    x: 7785,
+    y: 3542,
+    w: 1710,
+    h: 116,
+    axis: 'h',
+    deckHeight: 34,
+  },
+  {
+    id: 'bridge_macau_friendship',
+    name: '澳門友誼跨海大橋',
+    x: 10682,
+    y: 2435,
+    w: 116,
+    h: 530,
+    axis: 'v',
+    deckHeight: 28,
   },
 ];
 
@@ -350,33 +580,70 @@ export const BRIDGES: BridgeDef[] = [
 export const CIVIC_PED_BRIDGE: BridgeDef = {
   id: 'bridge_civic_ped',
   name: '青衣南步行捷徑橋',
-  x: 2740,
-  y: 1520,
-  w: 990,
-  h: 52,
+  x: 2730,
+  y: 1514,
+  w: 1020,
+  h: 64,
   axis: 'h',
   deckHeight: 28,
 };
 
-export function isOnBridge(x: number, y: number, pad = 0, includeCivicPed = false): boolean {
-  for (const br of BRIDGES) {
-    if (x >= br.x - pad && x <= br.x + br.w + pad && y >= br.y - pad && y <= br.y + br.h + pad) {
-      return true;
-    }
+// Fundable Grand Northern HK-Macau Express Shortcut Bridge (新界 ⇄ 澳門半島, pays bridge toll dividends!)
+export const CIVIC_MACAU_BRIDGE: BridgeDef = {
+  id: 'bridge_civic_macau',
+  name: '港珠澳北線跨海捷徑大橋',
+  x: 8210,
+  y: 1322,
+  w: 1290,
+  h: 116,
+  axis: 'h',
+  deckHeight: 32,
+};
+
+function pointOnBridgeRect(x: number, y: number, br: BridgeDef, lateralInset = 0): boolean {
+  // NEVER shrink the entry/exit ends along the bridge's travel axis — only apply gentle lateral guardrail margin!
+  if (br.axis === 'h') {
+    return (
+      x >= br.x - 6 &&
+      x <= br.x + br.w + 6 &&
+      y >= br.y + lateralInset &&
+      y <= br.y + br.h - lateralInset
+    );
   }
-  if (
-    includeCivicPed &&
-    x >= CIVIC_PED_BRIDGE.x - pad &&
-    x <= CIVIC_PED_BRIDGE.x + CIVIC_PED_BRIDGE.w + pad &&
-    y >= CIVIC_PED_BRIDGE.y - pad &&
-    y <= CIVIC_PED_BRIDGE.y + CIVIC_PED_BRIDGE.h + pad
-  ) {
+  return (
+    x >= br.x + lateralInset &&
+    x <= br.x + br.w - lateralInset &&
+    y >= br.y - 6 &&
+    y <= br.y + br.h + 6
+  );
+}
+
+export function isOnBridge(
+  x: number,
+  y: number,
+  pad = 0,
+  includeCivicPed = false,
+  includeMacauShortcut = false
+): boolean {
+  const lateralInset = pad < 0 ? Math.min(4, Math.abs(pad)) : 0;
+  for (const br of BRIDGES) {
+    if (pointOnBridgeRect(x, y, br, lateralInset)) return true;
+  }
+  if (includeCivicPed && pointOnBridgeRect(x, y, CIVIC_PED_BRIDGE, lateralInset)) {
+    return true;
+  }
+  if (includeMacauShortcut && pointOnBridgeRect(x, y, CIVIC_MACAU_BRIDGE, lateralInset)) {
     return true;
   }
   return false;
 }
 
-export function getTerrainElevation(x: number, y: number, includeCivicPed = false): number {
+export function getTerrainElevation(
+  x: number,
+  y: number,
+  includeCivicPed = false,
+  includeMacauShortcut = false
+): number {
   for (const br of BRIDGES) {
     if (x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) {
       const t = br.axis === 'h' ? (x - br.x) / br.w : (y - br.y) / br.h;
@@ -392,6 +659,16 @@ export function getTerrainElevation(x: number, y: number, includeCivicPed = fals
   ) {
     const t = (x - CIVIC_PED_BRIDGE.x) / CIVIC_PED_BRIDGE.w;
     return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * CIVIC_PED_BRIDGE.deckHeight;
+  }
+  if (
+    includeMacauShortcut &&
+    x >= CIVIC_MACAU_BRIDGE.x &&
+    x <= CIVIC_MACAU_BRIDGE.x + CIVIC_MACAU_BRIDGE.w &&
+    y >= CIVIC_MACAU_BRIDGE.y &&
+    y <= CIVIC_MACAU_BRIDGE.y + CIVIC_MACAU_BRIDGE.h
+  ) {
+    const t = (x - CIVIC_MACAU_BRIDGE.x) / CIVIC_MACAU_BRIDGE.w;
+    return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI) * CIVIC_MACAU_BRIDGE.deckHeight;
   }
   return 0;
 }
@@ -415,26 +692,32 @@ export function distToSegmentSq(
 }
 
 export function isOnNarrowTrail(x: number, y: number, pad = 8): boolean {
-  const trail = CURVED_ROADS.find((r) => r.isNarrowTrail);
-  if (!trail) return false;
-  const halfSq = (trail.width / 2 + pad) ** 2;
-  const pts = trail.sampledPoints;
-  for (let i = 0; i < pts.length - 1; i++) {
-    if (distToSegmentSq(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= halfSq) {
-      return true;
+  for (const trail of CURVED_ROADS) {
+    if (!trail.isNarrowTrail) continue;
+    const halfSq = (trail.width / 2 + pad) ** 2;
+    const pts = trail.sampledPoints;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (distToSegmentSq(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= halfSq) {
+        return true;
+      }
     }
   }
   return false;
 }
 
-// Enlarged 青衣島 (~25.5% of mainland area!), 大嶼山 & Boat-Only Far-Offshore 大澳離島漁村!
+// Greater Bay Area Landmasses: 青衣島, 新界, 大嶼山, 大澳離島漁村, 港珠澳雙人工島, 澳門半島 & 路氹城!
 export const OCEAN_ISLANDS: IslandDef[] = [
   { id: 'tsing_yi', name: '青衣島', x: 3720, y: 180, w: 1540, h: 1680 },
+  { id: 'new_territories', name: '新界郊野與沙田大埔', x: 5640, y: 180, w: 2620, h: 1640 },
   { id: 'chek_lap_kok', name: '大嶼山', x: 4040, y: 2140, w: 1220, h: 900 },
   { id: 'tai_o', name: '大澳離島漁村', x: 5540, y: 2480, w: 560, h: 480 },
+  { id: 'hzmb_hk_port', name: '港珠澳大橋香港口岸人工島', x: 4720, y: 3320, w: 820, h: 520 },
+  { id: 'hzmb_mid_island', name: '港珠澳海上人工島', x: 7130, y: 3340, w: 700, h: 520 },
+  { id: 'macau_peninsula', name: '澳門半島', x: 9450, y: 650, w: 2700, h: 1830 },
+  { id: 'cotai', name: '澳門路氹城', x: 9450, y: 2920, w: 2700, h: 1700 },
 ];
 
-// Multi-Bay Wooden Piers (Mainland, Victoria Harbour, 青衣島 & Far-Offshore 大澳離島漁村!)
+// Multi-Bay Wooden Piers (HK Mainland, Victoria Harbour, 青衣島, 大澳, 新界西貢 & 澳門外港／氹仔客運碼頭!)
 export const WOODEN_PIERS: PierDef[] = [
   {
     id: 'pier_north',
@@ -451,7 +734,7 @@ export const WOODEN_PIERS: PierDef[] = [
   },
   {
     id: 'pier_south',
-    name: '海泓道碼頭',
+    name: '港澳客運碼頭（海泓道）',
     x: 2770,
     y: 1410,
     w: 180,
@@ -499,6 +782,45 @@ export const WOODEN_PIERS: PierDef[] = [
     disembarkY: 2515,
     boatSpotX: 5820,
     boatSpotY: 2272,
+    side: 'island',
+  },
+  {
+    id: 'pier_saikung',
+    name: '西貢公眾碼頭',
+    x: 8245,
+    y: 940,
+    w: 170,
+    h: 56,
+    disembarkX: 8210,
+    disembarkY: 968,
+    boatSpotX: 8465,
+    boatSpotY: 968,
+    side: 'island',
+  },
+  {
+    id: 'pier_macau_outer',
+    name: '澳門外港客運碼頭',
+    x: 9280,
+    y: 1620,
+    w: 185,
+    h: 60,
+    disembarkX: 9495,
+    disembarkY: 1650,
+    boatSpotX: 9225,
+    boatSpotY: 1650,
+    side: 'island',
+  },
+  {
+    id: 'pier_macau_taipa',
+    name: '澳門氹仔客運碼頭',
+    x: 9280,
+    y: 4160,
+    w: 185,
+    h: 60,
+    disembarkX: 9495,
+    disembarkY: 4190,
+    boatSpotX: 9225,
+    boatSpotY: 4190,
     side: 'island',
   },
 ];
@@ -556,23 +878,43 @@ export const DISTRICTS: Record<DistrictId, DistrictDef> = {
   },
   hk_island: {
     id: 'hk_island',
-    name: '港島摩天區與窄山徑',
-    shortName: '港島中環',
-    subtitle: '軒尼詩道叮叮電車 · 恒生銀行總行 · 太平山窄山徑',
+    name: '港島摩天區與山頂豪宅',
+    shortName: '港島山頂',
+    subtitle: '軒尼詩道叮叮電車 · 恒生銀行總行 · 山頂別墅停機坪',
     groundColor: '#e2e8f0',
     plazaColor: '#f1f5f9',
     accentColor: '#4f46e5',
-    bounds: { x: 1480, y: 2150, w: 1700, h: 1050 },
+    bounds: { x: 1480, y: 2150, w: 1700, h: 1470 },
   },
   ocean: {
     id: 'ocean',
-    name: '青衣島與大嶼山海灣',
+    name: '青衣島與大嶼山港珠澳海灣',
     shortName: '青衣大嶼山',
-    subtitle: '青衣跨海大橋 · 青怡花園 · 大嶼山赤臘角機場 · 大澳漁村',
+    subtitle: '青衣跨海大橋 · 青怡花園 · 大嶼山赤臘角機場 · 港珠澳大橋',
     groundColor: '#bae6fd',
     plazaColor: '#e0f2fe',
     accentColor: '#0369a1',
-    bounds: { x: 2800, y: 0, w: 3500, h: 3200 },
+    bounds: { x: 2800, y: 0, w: 6600, h: 5000 },
+  },
+  new_territories: {
+    id: 'new_territories',
+    name: '新界郊野與沙田大埔',
+    shortName: '新界郊野',
+    subtitle: '吐露港公路 · 大帽山單車徑 · 大埔許願樹 · 西貢海鮮街',
+    groundColor: '#bbf7d0',
+    plazaColor: '#dcfce7',
+    accentColor: '#15803d',
+    bounds: { x: 5640, y: 180, w: 2620, h: 1640 },
+  },
+  macau: {
+    id: 'macau',
+    name: '澳門半島與路氹城',
+    shortName: '澳門路氹',
+    subtitle: '大三巴牌坊 · 手信街葡撻 · 路氹金光渡假村 · 港澳高速客輪',
+    groundColor: '#fde68a',
+    plazaColor: '#fef9c3',
+    accentColor: '#b45309',
+    bounds: { x: 9450, y: 650, w: 2750, h: 4000 },
   },
 };
 
@@ -583,6 +925,8 @@ export const DISTRICT_LIST: DistrictDef[] = [
   DISTRICTS.civic,
   DISTRICTS.country_park,
   DISTRICTS.hk_island,
+  DISTRICTS.new_territories,
+  DISTRICTS.macau,
   DISTRICTS.ocean,
 ];
 
@@ -622,7 +966,7 @@ export const ROAD_LABELS: RoadLabelDef[] = [
   { name: '海泓道', x: 2700, y: 325, orientation: 'v' },
   { name: '海泓道', x: 2700, y: 775, orientation: 'v' },
   { name: '海泓道', x: 2700, y: 1225, orientation: 'v' },
-  // New curved highway & island labels
+  // New curved highway & Greater Bay Area labels
   { name: '海泓道彎道', x: 2925, y: 690, orientation: 'v' },
   { name: '青衣環島公路', x: 4500, y: 255, orientation: 'h' },
   { name: '青衣環島公路', x: 4500, y: 1765, orientation: 'h' },
@@ -630,15 +974,23 @@ export const ROAD_LABELS: RoadLabelDef[] = [
   { name: '城門蜿蜒山路', x: 520, y: 2910, orientation: 'h' },
   { name: '軒尼詩道電車路', x: 2360, y: 2380, orientation: 'h' },
   { name: '太平山窄山徑', x: 2240, y: 2920, orientation: 'h' },
+  { name: '山頂豪宅景觀道', x: 2220, y: 3470, orientation: 'h' },
   { name: '青馬連接路', x: 4520, y: 2185, orientation: 'v' },
   { name: '北大嶼山公路', x: 4840, y: 2255, orientation: 'h' },
   { name: '北大嶼山公路', x: 4620, y: 2955, orientation: 'h' },
   { name: '赤臘角機場大道', x: 4480, y: 2540, orientation: 'h' },
+  { name: '吐露港公路', x: 6780, y: 880, orientation: 'h' },
+  { name: '大帽山單車徑', x: 6580, y: 310, orientation: 'h' },
+  { name: '香港口岸大道', x: 5260, y: 3600, orientation: 'h' },
+  { name: '新馬路歷史彎道', x: 10360, y: 1480, orientation: 'h' },
+  { name: '路氹金光大道', x: 10740, y: 3600, orientation: 'h' },
+  { name: '氹仔環島大道', x: 10740, y: 4480, orientation: 'h' },
 ];
 
 export const PARKING_LOTS = [
   { x: 1135, y: 1742, w: 185, h: 82, label: '公園停車場' },
   { x: 4520, y: 1445, w: 200, h: 86, label: '青衣海濱停車場' },
+  { x: 11260, y: 3320, w: 210, h: 86, label: '路氹渡假村停車場' },
 ];
 
 export const CITY_ATMS: AtmDef[] = [
@@ -648,13 +1000,20 @@ export const CITY_ATMS: AtmDef[] = [
   { id: 'atm_civic', name: '佐敦道 ATM 提款機', district: 'civic', x: 1485, y: 1805 },
   { id: 'atm_tsingyi', name: '青衣城 ATM 提款機', district: 'ocean', x: 4280, y: 805 },
   { id: 'atm_hkisland', name: '中環站 ATM 提款機', district: 'hk_island', x: 2150, y: 2295 },
+  { id: 'atm_nt', name: '沙田廣場 ATM 提款機', district: 'new_territories', x: 6280, y: 1140 },
+  { id: 'atm_hzmb', name: '香港口岸 ATM 提款機', district: 'ocean', x: 4880, y: 3540 },
+  { id: 'atm_macau_north', name: '澳門新馬路 ATM 提款機', district: 'macau', x: 10440, y: 1580 },
+  { id: 'atm_cotai', name: '路氹城 ATM 提款機', district: 'macau', x: 10420, y: 3960 },
 ];
 
-// ===== HOUSE PRICES SWAPPED! =====
+// ===== HOUSE PRICES SWAPPED + ULTIMATE PEAK VILLA WITH HELIPAD! =====
 // 深水埗劏房: $1000
-// 青怡花園 (relocated to enlarged 青衣島!): $2000 (was $3200!)
-// 柏景灣 (Kowloon luxury estate!): $3200 (was $2000!)
-// 豪華海景別墅 (east 青衣島 cliffside): $5000
+// 青怡花園: $2000 (swapped!)
+// 柏景灣: $3200 (swapped!)
+// 豪華海景別墅: $5000
+// 山頂海景獨立屋: $7500
+// 私人遊艇會泊位: $9000
+// 山頂別墅（連直升機停機坪）: $15000 (Ultimate late-game trophy home!)
 export const CITY_HOUSES: HouseDef[] = [
   {
     id: 'house_apt',
@@ -729,8 +1088,8 @@ export const CITY_HOUSES: HouseDef[] = [
     name: '山頂海景獨立屋',
     district: 'hk_island',
     price: 7500,
-    styleLabel: '終極 3 格山頂車庫',
-    desc: '俯瞰整個維多利亞港的港島山頂超級豪宅！附設 3 格私人豪華車庫，歡迎雙人夥伴參觀！',
+    styleLabel: '豪華 3 格山頂車庫',
+    desc: '俯瞰整個維多利亞港的港島山頂豪宅！附設 3 格私人豪華車庫，歡迎雙人夥伴參觀！',
     hasParking: true,
     parkingZone: {
       x: 2540,
@@ -750,7 +1109,7 @@ export const CITY_HOUSES: HouseDef[] = [
     name: '私人遊艇會泊位',
     district: 'ocean',
     price: 9000,
-    styleLabel: '終極遊艇會＋2 格車庫',
+    styleLabel: '尊貴遊艇會＋2 格車庫',
     desc: '坐落於青衣島南岸海濱的尊貴遊艇會私人泊位，亦可停泊陸地愛車！',
     hasParking: true,
     parkingZone: {
@@ -761,6 +1120,27 @@ export const CITY_HOUSES: HouseDef[] = [
       slots: [
         { x: 4295, y: 1638 },
         { x: 4395, y: 1638 },
+      ],
+    },
+  },
+  {
+    id: 'house_peak_villa',
+    buildingId: 'house_peak_villa_bld',
+    name: '山頂別墅（連直升機停機坪）',
+    district: 'hk_island',
+    price: 15000,
+    styleLabel: '🚁 終極豪宅＋私人直升機停機坪',
+    desc: '位於香港島山頂至高點的傳奇豪宅！屋旁附設專屬私人直升機停機坪，買下後可免費駕駛觀光直升機飛越整個港珠澳大灣區！',
+    hasParking: true,
+    parkingZone: {
+      x: 1760,
+      y: 3270,
+      w: 240,
+      h: 92,
+      slots: [
+        { x: 1805, y: 3316 },
+        { x: 1880, y: 3316 },
+        { x: 1955, y: 3316 },
       ],
     },
   },
@@ -1855,6 +2235,420 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     icon: '🛥️',
     height: 50,
   },
+  // ================= Greater Bay Area & High-Tier Sinks =================
+  {
+    id: 'school_donate_sign',
+    name: '母校擴建捐款牌',
+    shortSign: '擴建母校',
+    district: 'campus',
+    kind: 'school_donate',
+    x: 170,
+    y: 356,
+    w: 92,
+    h: 44,
+    doorX: 216,
+    doorY: 414,
+    roofColor: '#f59e0b',
+    trimColor: '#fef3c7',
+    signBg: '#b45309',
+    icon: '🏫',
+    height: 22,
+  },
+  {
+    id: 'bodyguard_agency',
+    name: '香港私人保鑣事務所',
+    shortSign: '私人保鑣',
+    district: 'civic',
+    kind: 'bodyguard',
+    x: 2500,
+    y: 1272,
+    w: 136,
+    h: 110,
+    doorX: 2568,
+    doorY: 1396,
+    roofColor: '#0f172a',
+    trimColor: '#facc15',
+    signBg: '#1e293b',
+    icon: '🕶️',
+    height: 58,
+  },
+  {
+    id: 'ferry_hk_booth',
+    name: '港澳高速客輪售票處（香港）',
+    shortSign: '港澳客輪',
+    district: 'civic',
+    kind: 'ferry_booth',
+    x: 2560,
+    y: 1396,
+    w: 84,
+    h: 50,
+    doorX: 2602,
+    doorY: 1460,
+    roofColor: '#0284c7',
+    trimColor: '#e0f2fe',
+    signBg: '#0369a1',
+    icon: '⛴️',
+    height: 28,
+  },
+  {
+    id: 'house_peak_villa_bld',
+    name: '山頂別墅（連直升機停機坪）',
+    shortSign: '山頂別墅',
+    district: 'hk_island',
+    kind: 'house',
+    houseId: 'house_peak_villa',
+    x: 2050,
+    y: 3210,
+    w: 270,
+    h: 150,
+    doorX: 2185,
+    doorY: 3376,
+    roofColor: '#fef08a',
+    trimColor: '#d97706',
+    signBg: '#92400e',
+    icon: '👑',
+    height: 82,
+  },
+  {
+    id: 'peak_helipad',
+    name: '山頂私人直升機停機坪',
+    shortSign: '山頂停機坪',
+    district: 'hk_island',
+    kind: 'helipad',
+    x: 2365,
+    y: 3215,
+    w: 148,
+    h: 148,
+    doorX: 2439,
+    doorY: 3378,
+    roofColor: '#334155',
+    trimColor: '#facc15',
+    signBg: '#0f172a',
+    icon: '🚁',
+    height: 12,
+  },
+  // ================= 新界郊野與沙田大埔 =================
+  {
+    id: 'nt_country_camp',
+    name: '大帽山郊野公園',
+    shortSign: '大帽山郊野',
+    district: 'new_territories',
+    kind: 'campsite',
+    x: 6040,
+    y: 440,
+    w: 240,
+    h: 132,
+    doorX: 6160,
+    doorY: 588,
+    roofColor: '#15803d',
+    trimColor: '#dcfce7',
+    signBg: '#166534',
+    icon: '⛰️',
+    quizBankKey: 'botanical',
+  },
+  {
+    id: 'taipo_tree',
+    name: '大埔林村許願樹',
+    shortSign: '林村許願樹',
+    district: 'new_territories',
+    kind: 'park',
+    x: 6760,
+    y: 520,
+    w: 230,
+    h: 134,
+    doorX: 6875,
+    doorY: 670,
+    roofColor: '#ea580c',
+    trimColor: '#ffedd5',
+    signBg: '#c2410c',
+    icon: '🎋',
+    quizBankKey: 'park',
+  },
+  {
+    id: 'shatin_plaza',
+    name: '沙田新城市廣場',
+    shortSign: '沙田廣場',
+    district: 'new_territories',
+    kind: 'mall',
+    interiorType: 'mall',
+    interiorLabel: '大型商場內部',
+    x: 5980,
+    y: 1080,
+    w: 256,
+    h: 138,
+    doorX: 6108,
+    doorY: 1234,
+    roofColor: '#0284c7',
+    trimColor: '#e0f2fe',
+    signBg: '#0369a1',
+    icon: '🛍️',
+    height: 62,
+  },
+  {
+    id: 'saikung_seafood',
+    name: '西貢海鮮街',
+    shortSign: '西貢海鮮街',
+    district: 'new_territories',
+    kind: 'food',
+    acquirablePrice: 520,
+    factionId: 'food_guild',
+    x: 7520,
+    y: 1080,
+    w: 236,
+    h: 132,
+    doorX: 7638,
+    doorY: 1228,
+    roofColor: '#0d9488',
+    trimColor: '#ccfbf1',
+    signBg: '#0f766e',
+    icon: '🦞',
+    menu: [
+      { name: '西貢鮮蒸石斑', price: 16, stamina: 60, desc: '新界漁村即撈海鮮！' },
+      { name: '避風塘炒蟹飯', price: 22, stamina: 90, desc: '香辣惹味活力滿滿！' },
+      { name: '西貢海風凍檸茶', price: 9, stamina: 32, desc: '行山騎單車必備解渴！' },
+    ],
+  },
+  // ================= 港珠澳大橋人工島口岸 =================
+  {
+    id: 'hzmb_hk_customs',
+    name: '港珠澳大橋香港口岸',
+    shortSign: '香港口岸',
+    district: 'ocean',
+    kind: 'toll_gate',
+    x: 5190,
+    y: 3360,
+    w: 240,
+    h: 118,
+    doorX: 5310,
+    doorY: 3494,
+    roofColor: '#0369a1',
+    trimColor: '#bae6fd',
+    signBg: '#0c4a6e',
+    icon: '🛂',
+    height: 46,
+  },
+  {
+    id: 'hzmb_mid_lookout',
+    name: '港珠澳人工島觀景台',
+    shortSign: '海上人工島',
+    district: 'ocean',
+    kind: 'lookout',
+    x: 7340,
+    y: 3380,
+    w: 260,
+    h: 126,
+    doorX: 7470,
+    doorY: 3522,
+    roofColor: '#0ea5e9',
+    trimColor: '#e0f2fe',
+    signBg: '#0369a1',
+    icon: '🌊',
+    quizBankKey: 'ocean',
+    height: 44,
+  },
+  // ================= 澳門半島（歷史街區） =================
+  {
+    id: 'ruins_st_paul',
+    name: '大三巴牌坊',
+    shortSign: '大三巴牌坊',
+    district: 'macau',
+    kind: 'museum',
+    x: 10520,
+    y: 910,
+    w: 270,
+    h: 150,
+    doorX: 10655,
+    doorY: 1076,
+    roofColor: '#d97706',
+    trimColor: '#fef3c7',
+    signBg: '#92400e',
+    icon: '🏛️',
+    quizBankKey: 'culture',
+    height: 86,
+  },
+  {
+    id: 'macau_souvenir',
+    name: '澳門手信街',
+    shortSign: '澳門手信街',
+    district: 'macau',
+    kind: 'food',
+    acquirablePrice: 550,
+    factionId: 'food_guild',
+    x: 10120,
+    y: 1210,
+    w: 236,
+    h: 132,
+    doorX: 10238,
+    doorY: 1358,
+    roofColor: '#f59e0b',
+    trimColor: '#fef9c3',
+    signBg: '#b45309',
+    icon: '🥧',
+    menu: [
+      { name: '澳門炭燒杏仁餅', price: 10, stamina: 35, desc: '鬆化香脆澳門手信名產！' },
+      { name: '鮮烤脆皮豬扒包', price: 16, stamina: 65, desc: '澳門限定必食招牌美食！' },
+      { name: '金黃葡式蛋撻禮盒', price: 22, stamina: 100, desc: '熱辣香甜葡撻，體力回滿 100%！' },
+    ],
+  },
+  {
+    id: 'macau_teahouse',
+    name: '澳門舊式茶樓',
+    shortSign: '澳門舊茶樓',
+    district: 'macau',
+    kind: 'food',
+    acquirablePrice: 520,
+    factionId: 'food_guild',
+    x: 11060,
+    y: 1210,
+    w: 236,
+    h: 132,
+    doorX: 11178,
+    doorY: 1358,
+    roofColor: '#b91c1c',
+    trimColor: '#fee2e2',
+    signBg: '#7f1d1d',
+    icon: '🫖',
+    menu: [
+      { name: '懷舊一盅兩件', price: 12, stamina: 45, desc: '古色古香澳門老茶樓點心！' },
+      { name: '葡國木糠布甸', price: 14, stamina: 55, desc: '香滑細膩澳門限定甜品！' },
+      { name: '大三巴能量全餐', price: 24, stamina: 100, desc: '補滿 100% 體力繼續跨海探險！' },
+    ],
+  },
+  {
+    id: 'macau_auto',
+    name: '澳門海濱修車廠',
+    shortSign: '澳門修車廠',
+    district: 'macau',
+    kind: 'auto_shop',
+    x: 9740,
+    y: 1760,
+    w: 215,
+    h: 122,
+    doorX: 9848,
+    doorY: 1898,
+    roofColor: '#475569',
+    trimColor: '#e2e8f0',
+    signBg: '#0f172a',
+    icon: '🛠️',
+  },
+  {
+    id: 'ferry_macau_booth',
+    name: '澳門外港高速客輪售票處',
+    shortSign: '港澳客輪',
+    district: 'macau',
+    kind: 'ferry_booth',
+    x: 9505,
+    y: 1740,
+    w: 118,
+    h: 64,
+    doorX: 9564,
+    doorY: 1818,
+    roofColor: '#0284c7',
+    trimColor: '#e0f2fe',
+    signBg: '#0369a1',
+    icon: '⛴️',
+    height: 30,
+  },
+  {
+    id: 'macau_helipad',
+    name: '澳門半島觀光停機坪',
+    shortSign: '澳門停機坪',
+    district: 'macau',
+    kind: 'helipad',
+    x: 11480,
+    y: 1740,
+    w: 148,
+    h: 148,
+    doorX: 11554,
+    doorY: 1904,
+    roofColor: '#334155',
+    trimColor: '#facc15',
+    signBg: '#0f172a',
+    icon: '🚁',
+    height: 12,
+  },
+  // ================= 澳門路氹城（豪華渡假村與跨海終點） =================
+  {
+    id: 'hzmb_macau_port',
+    name: '港珠澳大橋澳門口岸',
+    shortSign: '澳門口岸',
+    district: 'macau',
+    kind: 'toll_gate',
+    x: 9690,
+    y: 3320,
+    w: 240,
+    h: 120,
+    doorX: 9810,
+    doorY: 3456,
+    roofColor: '#0f766e',
+    trimColor: '#ccfbf1',
+    signBg: '#115e59',
+    icon: '🛂',
+    height: 46,
+  },
+  {
+    id: 'cotai_bakery',
+    name: '氹仔葡撻專門店',
+    shortSign: '葡撻專門店',
+    district: 'macau',
+    kind: 'food',
+    acquirablePrice: 600,
+    factionId: 'food_guild',
+    x: 9980,
+    y: 3780,
+    w: 244,
+    h: 134,
+    doorX: 10102,
+    doorY: 3930,
+    roofColor: '#ea580c',
+    trimColor: '#fef08a',
+    signBg: '#c2410c',
+    icon: '🥐',
+    menu: [
+      { name: '招牌焦糖葡撻', price: 10, stamina: 38, desc: '剛出爐酥脆葡式蛋撻！' },
+      { name: '澳門厚切豬扒包', price: 15, stamina: 62, desc: '外脆內嫩澳門人氣王！' },
+      { name: '路氹豪華葡式茶餐', price: 24, stamina: 100, desc: '體力瞬間回滿 100%！' },
+    ],
+  },
+  {
+    id: 'cotai_resort',
+    name: '路氹金光渡假村',
+    shortSign: '金光渡假村',
+    district: 'macau',
+    kind: 'mall',
+    interiorType: 'mall',
+    interiorLabel: '路氹渡假村大堂',
+    x: 10520,
+    y: 3760,
+    w: 320,
+    h: 164,
+    doorX: 10680,
+    doorY: 3940,
+    roofColor: '#eab308',
+    trimColor: '#fef9c3',
+    signBg: '#a16207',
+    icon: '🏨',
+    height: 104,
+  },
+  {
+    id: 'macau_science',
+    name: '澳門科學文化館',
+    shortSign: '澳門科學館',
+    district: 'macau',
+    kind: 'museum',
+    x: 11260,
+    y: 3780,
+    w: 256,
+    h: 140,
+    doorX: 11388,
+    doorY: 3936,
+    roofColor: '#2563eb',
+    trimColor: '#dbeafe',
+    signBg: '#1d4ed8',
+    icon: '🔬',
+    quizBankKey: 'ocean',
+    height: 68,
+  },
 ];
 
 export const TRANSIT_STOPS: TransitStopDef[] = [
@@ -1870,6 +2664,9 @@ export const TRANSIT_STOPS: TransitStopDef[] = [
   { id: 'stop_tsingyi_taxi', name: '青怡花園的士站', district: 'ocean', mode: 'taxi', x: 4050, y: 580, roadX: 4050, roadY: 600 },
   { id: 'stop_lantau_bus', name: '大嶼山赤臘角巴士站', district: 'ocean', mode: 'bus', x: 4480, y: 2512, roadX: 4480, roadY: 2540 },
   { id: 'stop_hk_bus', name: '中環軒尼詩道巴士站', district: 'hk_island', mode: 'bus', x: 2040, y: 2450, roadX: 2040, roadY: 2430 },
+  { id: 'stop_nt_bus', name: '沙田新城市巴士站', district: 'new_territories', mode: 'bus', x: 6150, y: 998, roadX: 6150, roadY: 960 },
+  { id: 'stop_macau_bus', name: '澳門大三巴巴士站', district: 'macau', mode: 'bus', x: 10360, y: 1525, roadX: 10360, roadY: 1480 },
+  { id: 'stop_cotai_bus', name: '路氹金光大道巴士站', district: 'macau', mode: 'bus', x: 10680, y: 3648, roadX: 10680, roadY: 3600 },
 ];
 
 export const PHONE_BOOTHS: PhoneBoothDef[] = [
@@ -1878,6 +2675,7 @@ export const PHONE_BOOTHS: PhoneBoothDef[] = [
   { id: 'phone_park', district: 'park', x: 690, y: 1395, label: '柯士甸道電話亭' },
   { id: 'phone_civic', district: 'civic', x: 2170, y: 1395, label: '廣東道電話亭' },
   { id: 'phone_tsingyi', district: 'ocean', x: 4380, y: 1095, label: '青衣社區電話亭' },
+  { id: 'phone_macau', district: 'macau', x: 10840, y: 1525, label: '澳門新馬路電話亭' },
 ];
 
 export const CITY_NPCS: CityNpcDef[] = [
@@ -1903,7 +2701,7 @@ export const CITY_NPCS: CityNpcDef[] = [
     icon: '👨‍🏫',
     shirtColor: '#1d4ed8',
     preferredMission: 'typo_patrol',
-    greeting: '錯字小精靈又調皮了！快到街上巡邏找出寫錯的招牌修復好！',
+    greeting: '中文小偵探你好！錯字小精靈又調皮了，快到街上巡邏找出寫錯的招牌修復好！',
   },
   {
     id: 'npc_baker',
@@ -1963,41 +2761,68 @@ export const CITY_NPCS: CityNpcDef[] = [
     icon: '👮',
     shirtColor: '#1e3a8a',
     preferredMission: 'typo_patrol',
-    greeting: '小偵探你好！有 2 名條紋衣小偷在街上潛伏（小地圖看不到），穿上制服抓他們關進監獄 2 分鐘！',
+    greeting: '中文小偵探你好！有 2 名條紋衣小偷在街上潛伏（小地圖看不到），穿上制服抓他們關進監獄 2 分鐘！',
   },
   {
     id: 'npc_postman',
     name: '王郵差',
-    role: '快樂郵差',
+    role: '港澳快遞員',
     district: 'civic',
     x: 2482,
     y: 1305,
     icon: '📮',
     shirtColor: '#16a34a',
     preferredMission: 'delivery',
-    greeting: '這裡有一份限時急件！請看清楚訂單地址，可過青衣跨海大橋、開船或搭飛機送往青衣島喔！',
+    greeting: '這裡有限時急件與超高薪「港澳跨海／跨橋訂單」！過港珠澳大橋或搭港澳高速客輪都能送達澳門喔！',
+  },
+  {
+    id: 'npc_macau_chef',
+    name: '瑪嘉烈餅師',
+    role: '澳門葡撻師傅',
+    district: 'macau',
+    x: 10240,
+    y: 1410,
+    icon: '🥧',
+    shirtColor: '#d97706',
+    preferredMission: 'delivery',
+    greeting: '歡迎來到澳門！請幫我把新鮮出爐的葡撻和豬扒包跨海快遞送回香港，報酬 3 倍喔！',
+  },
+  {
+    id: 'npc_nt_guide',
+    name: '新界行山隊長',
+    role: '郊野嚮導',
+    district: 'new_territories',
+    x: 6875,
+    y: 720,
+    icon: '🥾',
+    shirtColor: '#15803d',
+    preferredMission: 'delivery',
+    greeting: '大帽山單車徑最適合步行與騎單車！要不要接一份港澳跨區特快任務？',
   },
 ];
 
 export const PEDESTRIAN_BUBBLES: string[] = [
-  '青衣跨海大橋開通啦，好壯觀！',
+  '港珠澳大橋直通澳門好壯觀！',
   '記得去香港銀行或 ATM 存錢防小偷！',
-  '青怡花園現在 2000 元就能買到囉！',
-  '太平山窄山徑只能步行或騎單車／電單車！',
+  '澳門手信街的葡撻和豬扒包好香呀～',
+  '太平山和大帽山單車徑最適合騎單車！',
   '聽說有兩個穿條紋衣的傢伙在街上晃…',
-  '坐港鐵或海底隧道去中環超方便！',
-  '聖安娜剛出爐的牛角包好香啊～',
+  '存夠錢可以買山頂別墅連直升機停機坪！',
+  '僱用私人保鑣就能把條紋衣小偷直接嚇跑！',
   '回家休息讀 20 秒學習卡好充實！',
 ];
 
 export function getDistrictAt(x: number, y: number): DistrictId {
+  if (x >= 9350) return 'macau';
+  if (x >= 5600 && x <= 8320 && y <= 1860) return 'new_territories';
   if (x >= 3680) return 'ocean';
   if (x > VICTORIA_HARBOUR.x && y >= VICTORIA_HARBOUR.y && y < VICTORIA_HARBOUR.y + VICTORIA_HARBOUR.h) {
     return 'ocean';
   }
-  if (y >= 2000) {
+  if (y >= 2000 && y <= MAINLAND_MAX_Y) {
     return x < 1480 ? 'country_park' : 'hk_island';
   }
+  if (y > MAINLAND_MAX_Y) return 'ocean';
   if (x >= 2780) return 'ocean';
   if (x < 1400 && y < 1000) return 'campus';
   if (x >= 1400 && y < 1000) return 'market';

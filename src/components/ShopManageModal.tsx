@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { getBuildingById } from '../data/cityMap';
 import { SHOP_RENOVATION_QUIZZES } from '../data/sandboxData';
 import { playSFX, speakCantonese } from '../engine/audioEngine';
+import { useWrongAnswerLock } from '../hooks/useWrongAnswerLock';
 import type { GameState } from '../types/game';
 
 interface ShopManageModalProps {
@@ -30,10 +31,12 @@ export const ShopManageModal: React.FC<ShopManageModalProps> = ({
 
   const [renovationIdx, setRenovationIdx] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string>('');
+  const { lockSec, isLocked: wrongLocked, triggerLock } = useWrongAnswerLock(10);
 
   if (!bld) return null;
 
   const handleAnswer = (correct: boolean, answerSpeak: string) => {
+    if (wrongLocked) return;
     if (correct) {
       playSFX('correct', state.soundOn);
       speakCantonese(answerSpeak, state.soundOn);
@@ -47,6 +50,7 @@ export const ShopManageModal: React.FC<ShopManageModalProps> = ({
         setFeedback('答對了！繼續下一題招牌驗收！');
       }
     } else {
+      triggerLock();
       playSFX('bonk', state.soundOn);
       setFeedback('哎呀不對喔！再仔細看一次繁體中文題目！');
     }
@@ -72,15 +76,31 @@ export const ShopManageModal: React.FC<ShopManageModalProps> = ({
             </span>
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-xl bg-slate-100 px-3 py-1.5 text-sm font-black text-slate-600 hover:bg-slate-200"
+              disabled={wrongLocked}
+              onClick={() => {
+                if (!wrongLocked) onClose();
+              }}
+              className={`rounded-xl px-3 py-1.5 text-sm font-black ${
+                wrongLocked
+                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
+              }`}
             >
               ✕ 離開
             </button>
           </div>
         </div>
 
-        {feedback && (
+        {wrongLocked && (
+          <div
+            data-testid="wrong-lock-banner"
+            className="mb-3 rounded-xl border-2 border-rose-400 bg-rose-50 px-3 py-2 text-xs font-black text-rose-700"
+          >
+            ⏳ 答錯了！請再仔細看看題目，<strong>{lockSec}</strong> 秒後可重新作答…（思考保護罩生效中 🛡️）
+          </div>
+        )}
+
+        {feedback && !wrongLocked && (
           <div className="mb-3 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-800">
             {feedback}
           </div>
@@ -100,8 +120,13 @@ export const ShopManageModal: React.FC<ShopManageModalProps> = ({
                 <button
                   key={opt.label}
                   type="button"
+                  disabled={wrongLocked}
                   onClick={() => handleAnswer(opt.correct, quizList[renovationIdx].answerSpeak)}
-                  className="w-full rounded-xl border-2 border-indigo-200 bg-white px-4 py-2.5 text-left text-sm font-black text-slate-900 hover:border-indigo-500 hover:bg-indigo-100"
+                  className={`w-full rounded-xl border-2 px-4 py-2.5 text-left text-sm font-black ${
+                    wrongLocked
+                      ? 'border-slate-300 bg-slate-200 text-slate-400 opacity-70 cursor-not-allowed'
+                      : 'border-indigo-200 bg-white text-slate-900 hover:border-indigo-500 hover:bg-indigo-100 cursor-pointer'
+                  }`}
                 >
                   {opt.label}
                 </button>

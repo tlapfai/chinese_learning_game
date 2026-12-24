@@ -74,7 +74,7 @@ export function WelcomeModal({
         <div className="bg-gradient-to-r from-sky-600 via-amber-500 to-orange-500 text-white p-4 sm:p-5 text-center">
           <div className="text-4xl sm:text-5xl mb-1 animate-float">🏙️✈️🤝</div>
           <h1 className="text-xl sm:text-3xl font-black tracking-wide">
-            城市文字大冒險：香港海陸雙人沙盒
+            中文小偵探：港澳大冒險
           </h1>
         </div>
 
@@ -238,7 +238,7 @@ export function WelcomeModal({
             <div className="flex items-start gap-2">
               <span className="text-base leading-none">🚨</span>
               <span>
-                真實駕駛與防盜規則：所有車輛與船隻具備<strong>實體碰撞無法穿透</strong>；非警察玩家即使開車或騎大單車撞到小偷也<strong>照樣會被偷錢</strong>，快去<strong>香港銀行或 ATM</strong> 存錢或轉帳給夥伴！
+                真實駕駛與防盜規則：所有車輛與船隻具備<strong>實體碰撞無法穿透</strong>；非警察玩家即使開車或騎單車撞到小偷也<strong>照樣會被偷錢</strong>，快去<strong>香港銀行或 ATM</strong> 存錢、購買<strong>防盜腰包</strong>或僱用<strong>私人保鑣</strong>！
               </span>
             </div>
           </div>
@@ -257,7 +257,7 @@ export function WelcomeModal({
               >
                 <div className="text-lg mb-0.5">🌱 低年級</div>
                 <div className="text-[11px] font-bold text-emerald-50 leading-snug">
-                  常用基礎字、附動態指引箭頭、輕鬆暢遊香港與青衣島
+                  常用基礎字、附動態指引箭頭、輕鬆暢遊港澳大灣區
                 </div>
               </button>
 
@@ -283,7 +283,7 @@ export function WelcomeModal({
               >
                 <div className="text-lg mb-0.5">🎓 高年級</div>
                 <div className="text-[11px] font-bold text-violet-100 leading-snug">
-                  形近字、成語線索，預設關閉箭頭純靠香港路名與招牌找路
+                  形近字、成語線索，預設關閉箭頭純靠港澳路名與招牌找路
                 </div>
               </button>
             </div>

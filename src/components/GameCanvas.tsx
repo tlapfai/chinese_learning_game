@@ -1,8 +1,9 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
-import { getDistrictAt } from '../data/cityMap';
+import { getDistrictAt, HZMB_TOLL_ZONE } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
 import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
+import { hasActiveBodyguard } from '../engine/economyEngine';
 import {
   createAmbientTraffic,
   createPedestrians,
@@ -95,6 +96,9 @@ interface GameCanvasProps {
   onRobberHit: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void;
   onPoliceCatchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void;
   onRobberReleased: (robber: RobberEntity) => void;
+  onBodyguardRepel?: (robber: RobberEntity, actorId: 'local' | 'remote') => void;
+  onSixthSenseChange?: (active: boolean) => void;
+  onHzmbTollCross?: () => void;
   onRecklessBump: () => void;
   onInspectorCatch: () => void;
   onInspectorEvaded: () => void;
@@ -180,6 +184,9 @@ export function GameCanvas({
   onRobberHit,
   onPoliceCatchRobber,
   onRobberReleased,
+  onBodyguardRepel,
+  onSixthSenseChange,
+  onHzmbTollCross,
   onRecklessBump,
   onInspectorCatch,
   onInspectorEvaded,
@@ -247,6 +254,9 @@ export function GameCanvas({
     onRobberHit,
     onPoliceCatchRobber,
     onRobberReleased,
+    onBodyguardRepel,
+    onSixthSenseChange,
+    onHzmbTollCross,
     onRecklessBump,
     onInspectorCatch,
     onInspectorEvaded,
@@ -276,6 +286,9 @@ export function GameCanvas({
     onRobberHit,
     onPoliceCatchRobber,
     onRobberReleased,
+    onBodyguardRepel,
+    onSixthSenseChange,
+    onHzmbTollCross,
     onRecklessBump,
     onInspectorCatch,
     onInspectorEvaded,
@@ -302,6 +315,8 @@ export function GameCanvas({
   const bumpSoundCooldownRef = useRef(0);
   const trafficHitCooldownRef = useRef(0);
   const remoteRobberImmunityRef = useRef(0);
+  const tollCooldownRef = useRef(0);
+  const lastSixthSenseRef = useRef(false);
 
   const lastDistrictRef = useRef<DistrictId>('campus');
   const lastPromptKeyRef = useRef('');
@@ -558,13 +573,13 @@ export function GameCanvas({
             if (moveX !== 0 || moveY !== 0) {
               const targetAngle = Math.atan2(moveY, moveX);
               const envRain = stageBRefs.current.worldEnvRef?.current.weather === 't3_rain';
-              const pilotBoost = st.career === 'pilot' ? 1.25 : 1;
-              const rainFactor = envRain ? (st.career === 'pilot' ? 0.94 : 0.82) : 1;
+              const pilotBoost = st.career === 'pilot' ? 1.45 : 1;
+              const rainFactor = envRain ? (st.career === 'pilot' ? 0.96 : 0.82) : 1;
               const maxBoatSpd = spec.maxSpeed * pilotBoost * rainFactor;
               activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
-              activeVeh.speed = Math.min(maxBoatSpd, activeVeh.speed + 460 * dt);
+              activeVeh.speed = Math.min(maxBoatSpd, activeVeh.speed + 480 * dt);
               if (envRain) {
-                activeVeh.angle += Math.sin(nowMs / 240) * (st.career === 'pilot' ? 0.15 : 0.45) * dt;
+                activeVeh.angle += Math.sin(nowMs / 240) * (st.career === 'pilot' ? 0.12 : 0.45) * dt;
               }
             } else {
               activeVeh.speed = Math.max(0, activeVeh.speed - 380 * dt);
@@ -604,14 +619,16 @@ export function GameCanvas({
             // ===== LAND DRIVING MODE (with Solid Vehicle-vs-Vehicle & Traffic Collisions!) =====
             const spec = getVehicleSpec(activeVeh.typeId);
             const custom = activeVeh.custom ?? st.vehicleCustoms[activeVeh.typeId];
-            const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y);
+            const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
+            const hasMacauShortcut = Boolean(st.civicProjects?.includes('civic_macau_shortcut'));
+            const onRoad = isOnAsphaltRoad(activeVeh.x, activeVeh.y, hasCivicPed, hasMacauShortcut);
             const turboMult = custom && custom.speedLevel >= 1 ? 1.18 : 1;
             const raceBoostMult = race.active && race.boostSec > 0 ? 1.25 : 1;
             const lowFuelMult = activeVeh.typeId !== 'bike' && activeVeh.fuel <= 1 ? 0.45 : 1;
             const lowHpMult = activeVeh.hp <= 15 ? 0.65 : 1;
-            const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
             const sprintMult = (stageBRefs.current.sprintBoostRef?.current ?? 0) > 0 ? 1.24 : 1;
-            const postmanBikeMult = st.career === 'postman' && activeVeh.typeId === 'bike' ? 1.28 : 1;
+            const postmanSpeedMult =
+              st.career === 'postman' ? (activeVeh.typeId === 'bike' ? 1.28 : 1.12) : 1;
             const maxSpd =
               (onRoad ? spec.maxSpeed : spec.maxSpeed * 0.58) *
               turboMult *
@@ -619,7 +636,7 @@ export function GameCanvas({
               lowFuelMult *
               lowHpMult *
               sprintMult *
-              postmanBikeMult;
+              postmanSpeedMult;
 
             let moveX = ix;
             let moveY = iy;
@@ -663,7 +680,8 @@ export function GameCanvas({
                 16,
                 true,
                 allowNarrowTrail,
-                hasCivicPed && allowNarrowTrail
+                hasCivicPed && allowNarrowTrail,
+                hasMacauShortcut
               );
               activeVeh.x = res.x;
               activeVeh.y = res.y;
@@ -674,11 +692,14 @@ export function GameCanvas({
                 if (player.safetyTipCooldown <= 0) {
                   player.safetyTipCooldown = 3.5;
                   cbRef.current.onSafetyTip(
-                    '🚶🚲 太平山窄山徑汽車進不去喔！請下車步行或改騎大自行車／電單車！'
+                    '🚶🚲 窄山徑／郊野單車徑汽車進不去喔！請下車步行或改騎單車／電單車！'
                   );
                 }
+              } else if (res.glancingSlide) {
+                // Smooth guardrail slide on bridges & curves — NO patrol car stuttering or stall!
+                activeVeh.speed *= 0.96;
               } else if (res.hitWall) {
-                activeVeh.speed *= 0.38;
+                activeVeh.speed *= 0.44;
                 activeVeh.hp = Math.max(10, activeVeh.hp - 5);
                 if (player.safetyTipCooldown <= 0) {
                   player.safetyTipCooldown = 3.2;
@@ -702,7 +723,9 @@ export function GameCanvas({
               vehicles,
               trafficRef.current,
               nowMs,
-              shieldedVehUid
+              shieldedVehUid,
+              hasCivicPed,
+              hasMacauShortcut
             );
             if (col.hitVehicle || col.hitTraffic) {
               activeVeh.hp = Math.max(10, activeVeh.hp - 2);
@@ -752,6 +775,7 @@ export function GameCanvas({
             const hungryPenalty = liveStaminaRef.current < 25 ? 0.72 : 1;
             const walkSpd = 228 * careerBoost * sprintMult * hungryPenalty;
             const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
+            const hasMacauShortcut = Boolean(st.civicProjects?.includes('civic_macau_shortcut'));
             let moving = false;
             let walkHitTraffic = false;
 
@@ -767,7 +791,8 @@ export function GameCanvas({
                 13,
                 vehicles,
                 trafficRef.current,
-                hasCivicPed
+                hasCivicPed,
+                hasMacauShortcut
               );
               player.x = res.x;
               player.y = res.y;
@@ -791,7 +816,8 @@ export function GameCanvas({
                   13,
                   vehicles,
                   trafficRef.current,
-                  hasCivicPed
+                  hasCivicPed,
+                  hasMacauShortcut
                 );
                 if (res.hitTraffic) walkHitTraffic = true;
                 if (Math.hypot(res.x - player.x, res.y - player.y) > 0.5) {
@@ -813,7 +839,8 @@ export function GameCanvas({
               13,
               vehicles,
               trafficRef.current,
-              hasCivicPed
+              hasCivicPed,
+              hasMacauShortcut
             );
             if (trafficPush.hitTraffic) {
               player.x = trafficPush.x;
@@ -860,6 +887,19 @@ export function GameCanvas({
             }
           }
 
+          // HZMB Hong Kong Port $200 Toll Gate Checkpoint detection!
+          tollCooldownRef.current = Math.max(0, tollCooldownRef.current - dt);
+          if (
+            tollCooldownRef.current <= 0 &&
+            player.x >= HZMB_TOLL_ZONE.x &&
+            player.x <= HZMB_TOLL_ZONE.x + HZMB_TOLL_ZONE.w &&
+            player.y >= HZMB_TOLL_ZONE.y &&
+            player.y <= HZMB_TOLL_ZONE.y + HZMB_TOLL_ZONE.h
+          ) {
+            tollCooldownRef.current = 18;
+            cbRef.current.onHzmbTollCross?.();
+          }
+
           // Auto-collect any of the 20 glowing Golden Radicals
           for (const gr of GOLDEN_RADICALS) {
             if (st.collectedRadicalIds.includes(gr.id)) continue;
@@ -890,6 +930,8 @@ export function GameCanvas({
                 shieldActive: player.shieldActive,
                 isDriving: Boolean(player.drivingVehicleUid || player.passengerVehicleUid),
                 robberImmunitySec: player.robberImmunitySec,
+                hasBodyguard: hasActiveBodyguard(st, nowMs),
+                isFastPostman: st.career === 'postman',
               },
             ];
             if (remote.connected) {
@@ -901,6 +943,7 @@ export function GameCanvas({
                 shieldActive: remote.shieldActive,
                 isDriving: Boolean(remote.drivingVehicleUid || remote.passengerVehicleUid),
                 robberImmunitySec: remoteRobberImmunityRef.current,
+                isFastPostman: remote.career === 'postman',
               });
             }
             updateRobbers(
@@ -912,8 +955,18 @@ export function GameCanvas({
                 cbRef.current.onRobberHit(robber, actorId, whileDriving);
               },
               cbRef.current.onPoliceCatchRobber,
-              cbRef.current.onRobberReleased
+              cbRef.current.onRobberReleased,
+              cbRef.current.onBodyguardRepel
             );
+          }
+
+          // Detective Passive Sixth Sense (detects nearby hidden robbers within 420px without showing on mini-map!)
+          const sixthSenseNow =
+            st.career === 'detective' &&
+            robbers.some((r) => r.jailedSec <= 0 && Math.hypot(r.x - player.x, r.y - player.y) < 420);
+          if (sixthSenseNow !== lastSixthSenseRef.current) {
+            lastSixthSenseRef.current = sixthSenseNow;
+            cbRef.current.onSixthSenseChange?.(sixthSenseNow);
           }
 
           updateInspector(

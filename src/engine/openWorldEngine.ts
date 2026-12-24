@@ -74,8 +74,13 @@ function roadHalfWidth(coord: number, isHorizontal: boolean): number {
   return coord === 100 || coord === 1400 || coord === 2700 ? MAIN_ROAD_W / 2 : SUB_ROAD_W / 2;
 }
 
-export function isOnAsphaltRoad(x: number, y: number): boolean {
-  if (isOnBridge(x, y)) return true;
+export function isOnAsphaltRoad(
+  x: number,
+  y: number,
+  includeCivicPed = false,
+  includeMacauShortcut = false
+): boolean {
+  if (isOnBridge(x, y, 0, includeCivicPed, includeMacauShortcut)) return true;
 
   const distRound = Math.hypot(x - ROUNDABOUT.x, y - ROUNDABOUT.y);
   if (distRound >= ROUNDABOUT.innerR && distRound <= ROUNDABOUT.outerR) return true;
@@ -103,10 +108,11 @@ export function isWalkableTerrain(
   x: number,
   y: number,
   allowPiers = true,
-  includeCivicPed = false
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): boolean {
   if (x < 42 || x > WORLD_W - 42 || y < 42 || y > WORLD_H - 42) return false;
-  if (isOnBridge(x, y, -4, includeCivicPed)) return true;
+  if (isOnBridge(x, y, -4, includeCivicPed, includeMacauShortcut)) return true;
   if (isPointInMainland(x, y)) return true;
   if (allowPiers) {
     for (const pier of WOODEN_PIERS) {
@@ -128,7 +134,7 @@ export function isSailableOcean(x: number, y: number, radius = 18): boolean {
   ) {
     return false;
   }
-  // Note: Bridges do NOT block boats — boats sail freely UNDER 青衣跨海大橋 & 青馬大橋!
+  // Note: Bridges do NOT block boats — boats sail freely UNDER all cross-sea bridges!
   if (isPointInMainland(x, y)) return false;
   if (isPointInMainland(x - radius, y) && isPointInMainland(x + radius, y)) return false;
   for (const isl of OCEAN_ISLANDS) {
@@ -150,11 +156,12 @@ export function collidesWithWorldObstacle(
   radius = 13,
   isLandVehicle = false,
   allowNarrowTrail = true,
-  includeCivicPed = false
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): boolean {
-  if (!isWalkableTerrain(x, y, !isLandVehicle, includeCivicPed)) return true;
+  if (!isWalkableTerrain(x, y, !isLandVehicle, includeCivicPed, includeMacauShortcut)) return true;
 
-  // Block wide 4-wheeled cars from entering narrow mountain trail (walk / big bike / motorcycle allowed!)
+  // Block wide 4-wheeled cars from entering narrow mountain trail (walk / 單車 / 電單車 allowed!)
   if (isLandVehicle && !allowNarrowTrail && isOnNarrowTrail(x, y, 2)) {
     return true;
   }
@@ -201,34 +208,82 @@ export function moveWithWallSlide(
   radius: number,
   isLandVehicle = false,
   allowNarrowTrail = true,
-  includeCivicPed = false
-): { x: number; y: number; hitWall: boolean; hitNarrowTrail: boolean } {
+  includeCivicPed = false,
+  includeMacauShortcut = false
+): { x: number; y: number; hitWall: boolean; hitNarrowTrail: boolean; glancingSlide: boolean } {
   let nx = x;
   let ny = y;
   let hitWall = false;
   let hitNarrowTrail = false;
+  let xBlocked = false;
+  let yBlocked = false;
+
+  // Try full diagonal step first — avoids false bridge-edge clipping when crossing onto a bridge!
+  if (
+    dx !== 0 &&
+    dy !== 0 &&
+    !collidesWithWorldObstacle(
+      nx + dx,
+      ny + dy,
+      radius,
+      isLandVehicle,
+      allowNarrowTrail,
+      includeCivicPed,
+      includeMacauShortcut
+    )
+  ) {
+    return { x: nx + dx, y: ny + dy, hitWall: false, hitNarrowTrail: false, glancingSlide: false };
+  }
 
   if (dx !== 0) {
-    if (!collidesWithWorldObstacle(nx + dx, ny, radius, isLandVehicle, allowNarrowTrail, includeCivicPed)) {
+    if (
+      !collidesWithWorldObstacle(
+        nx + dx,
+        ny,
+        radius,
+        isLandVehicle,
+        allowNarrowTrail,
+        includeCivicPed,
+        includeMacauShortcut
+      )
+    ) {
       nx += dx;
     } else {
       hitWall = true;
+      xBlocked = true;
       if (isLandVehicle && !allowNarrowTrail && isOnNarrowTrail(nx + dx, ny, 2)) {
         hitNarrowTrail = true;
       }
     }
   }
   if (dy !== 0) {
-    if (!collidesWithWorldObstacle(nx, ny + dy, radius, isLandVehicle, allowNarrowTrail, includeCivicPed)) {
+    if (
+      !collidesWithWorldObstacle(
+        nx,
+        ny + dy,
+        radius,
+        isLandVehicle,
+        allowNarrowTrail,
+        includeCivicPed,
+        includeMacauShortcut
+      )
+    ) {
       ny += dy;
     } else {
       hitWall = true;
+      yBlocked = true;
       if (isLandVehicle && !allowNarrowTrail && isOnNarrowTrail(nx, ny + dy, 2)) {
         hitNarrowTrail = true;
       }
     }
   }
-  return { x: nx, y: ny, hitWall, hitNarrowTrail };
+
+  const wantedDist = Math.hypot(dx, dy);
+  const movedDist = Math.hypot(nx - x, ny - y);
+  const glancingSlide =
+    hitWall && !(xBlocked && yBlocked) && wantedDist > 0.01 && movedDist >= wantedDist * 0.45;
+
+  return { x: nx, y: ny, hitWall, hitNarrowTrail, glancingSlide };
 }
 
 export function moveBoatWithSlide(
@@ -337,7 +392,13 @@ export function computeVehicleOverlap(
   return maxOverlap > 0 ? { overlap: maxOverlap, nx: bestNx, ny: bestNy } : null;
 }
 
-function applySafeVehiclePush(veh: WorldVehicle, dx: number, dy: number): boolean {
+function applySafeVehiclePush(
+  veh: WorldVehicle,
+  dx: number,
+  dy: number,
+  includeCivicPed = false,
+  includeMacauShortcut = false
+): boolean {
   if (veh.category === 'boat') {
     const moved = moveBoatWithSlide(veh.x, veh.y, dx, dy, 18);
     const actuallyMoved = Math.hypot(moved.x - veh.x, moved.y - veh.y) > 0.05;
@@ -345,7 +406,7 @@ function applySafeVehiclePush(veh: WorldVehicle, dx: number, dy: number): boolea
     veh.y = moved.y;
     return actuallyMoved;
   }
-  const moved = moveWithWallSlide(veh.x, veh.y, dx, dy, 16, true);
+  const moved = moveWithWallSlide(veh.x, veh.y, dx, dy, 16, true, true, includeCivicPed, includeMacauShortcut);
   const actuallyMoved = Math.hypot(moved.x - veh.x, moved.y - veh.y) > 0.05;
   veh.x = moved.x;
   veh.y = moved.y;
@@ -362,7 +423,9 @@ export function resolveVehicleCollisions(
   allVehicles: WorldVehicle[],
   ambientTraffic: TrafficCarEntity[],
   nowMs: number,
-  shieldedVehicleUid: string | null = null
+  shieldedVehicleUid: string | null = null,
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): { hitVehicle: boolean; hitPartnerVehicle: boolean; hitTraffic: boolean } {
   if (moving.jumpZ > 18) {
     return { hitVehicle: false, hitPartnerVehicle: false, hitTraffic: false };
@@ -407,16 +470,16 @@ export function resolveVehicleCollisions(
       const movingShare = otherShielded ? 1.0 : other.driverId ? 0.6 : 0.78;
       const otherShare = 1 - movingShare;
 
-      const pushedSelf = applySafeVehiclePush(moving, hit.nx * sep * movingShare, hit.ny * sep * movingShare);
+      const pushedSelf = applySafeVehiclePush(moving, hit.nx * sep * movingShare, hit.ny * sep * movingShare, includeCivicPed, includeMacauShortcut);
       if (otherShare > 0.01) {
-        const pushedOther = applySafeVehiclePush(other, -hit.nx * sep * otherShare, -hit.ny * sep * otherShare);
+        const pushedOther = applySafeVehiclePush(other, -hit.nx * sep * otherShare, -hit.ny * sep * otherShare, includeCivicPed, includeMacauShortcut);
         if (!pushedOther) {
-          applySafeVehiclePush(moving, hit.nx * sep * otherShare, hit.ny * sep * otherShare);
+          applySafeVehiclePush(moving, hit.nx * sep * otherShare, hit.ny * sep * otherShare, includeCivicPed, includeMacauShortcut);
         }
         other.dirtyUntil = nowMs + 900;
       }
       if (!pushedSelf && otherShare > 0) {
-        applySafeVehiclePush(other, -hit.nx * sep * movingShare, -hit.ny * sep * movingShare);
+        applySafeVehiclePush(other, -hit.nx * sep * movingShare, -hit.ny * sep * movingShare, includeCivicPed, includeMacauShortcut);
       }
     }
 
@@ -462,7 +525,7 @@ export function resolveVehicleCollisions(
 
       hitTraffic = true;
       const sep = hit.overlap + 2;
-      applySafeVehiclePush(moving, hit.nx * sep, hit.ny * sep);
+      applySafeVehiclePush(moving, hit.nx * sep, hit.ny * sep, includeCivicPed, includeMacauShortcut);
       moving.speed = Math.min(moving.speed * 0.18, 25);
       moving.dirtyUntil = nowMs + 900;
     }
@@ -538,7 +601,8 @@ export function resolvePersonTrafficCollision(
   personRadius: number,
   vehicles: WorldVehicle[],
   ambientTraffic: TrafficCarEntity[],
-  includeCivicPed = false
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): { x: number; y: number; hitTraffic: boolean } {
   const hitCar = collidesWithAmbientTraffic(px, py, personRadius + 1, ambientTraffic);
   if (!hitCar) {
@@ -553,7 +617,7 @@ export function resolvePersonTrafficCollision(
       const candX = px + Math.cos(ang) * dist;
       const candY = py + Math.sin(ang) * dist;
       if (
-        !collidesWithWorldObstacle(candX, candY, personRadius, false, true, includeCivicPed) &&
+        !collidesWithWorldObstacle(candX, candY, personRadius, false, true, includeCivicPed, includeMacauShortcut) &&
         !collidesWithAnyVehicle(candX, candY, personRadius, vehicles, ambientTraffic)
       ) {
         return { x: candX, y: candY, hitTraffic: true };
@@ -598,7 +662,8 @@ export function movePersonWithCollision(
   radius: number,
   vehicles: WorldVehicle[],
   ambientTraffic: TrafficCarEntity[],
-  includeCivicPed = false
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): { x: number; y: number; hitWall: boolean; hitVehicle: boolean; hitTraffic: boolean } {
   let nx = x;
   let ny = y;
@@ -607,7 +672,7 @@ export function movePersonWithCollision(
   let hitTraffic = false;
 
   if (dx !== 0) {
-    if (collidesWithWorldObstacle(nx + dx, ny, radius, false, true, includeCivicPed)) {
+    if (collidesWithWorldObstacle(nx + dx, ny, radius, false, true, includeCivicPed, includeMacauShortcut)) {
       hitWall = true;
     } else if (collidesWithAmbientTraffic(nx + dx, ny, radius, ambientTraffic)) {
       hitVehicle = true;
@@ -619,7 +684,7 @@ export function movePersonWithCollision(
     }
   }
   if (dy !== 0) {
-    if (collidesWithWorldObstacle(nx, ny + dy, radius, false, true, includeCivicPed)) {
+    if (collidesWithWorldObstacle(nx, ny + dy, radius, false, true, includeCivicPed, includeMacauShortcut)) {
       hitWall = true;
     } else if (collidesWithAmbientTraffic(nx, ny + dy, radius, ambientTraffic)) {
       hitVehicle = true;
@@ -641,7 +706,7 @@ export function movePersonWithCollision(
         const tx = nx + Math.cos(ang) * dist;
         const ty = ny + Math.sin(ang) * dist;
         if (
-          !collidesWithWorldObstacle(tx, ty, radius, false, true, includeCivicPed) &&
+          !collidesWithWorldObstacle(tx, ty, radius, false, true, includeCivicPed, includeMacauShortcut) &&
           !collidesWithAnyVehicle(tx, ty, radius, vehicles, ambientTraffic)
         ) {
           return { x: tx, y: ty, hitWall, hitVehicle: true, hitTraffic };
@@ -660,7 +725,9 @@ export function movePersonWithCollision(
 export function findSafeVehicleExitPosition(
   veh: WorldVehicle,
   vehicles: WorldVehicle[],
-  ambientTraffic: TrafficCarEntity[]
+  ambientTraffic: TrafficCarEntity[],
+  includeCivicPed = false,
+  includeMacauShortcut = false
 ): { x: number; y: number } {
   const perp = veh.angle + Math.PI / 2;
   const dirs = [
@@ -678,7 +745,7 @@ export function findSafeVehicleExitPosition(
       const cx = veh.x + Math.cos(ang) * dist;
       const cy = veh.y + Math.sin(ang) * dist;
       if (
-        !collidesWithWorldObstacle(cx, cy, 13, false, true) &&
+        !collidesWithWorldObstacle(cx, cy, 13, false, true, includeCivicPed, includeMacauShortcut) &&
         !collidesWithAnyVehicle(cx, cy, 13, vehicles, ambientTraffic, veh.uid)
       ) {
         return { x: cx, y: cy };
@@ -743,31 +810,71 @@ export function buildRoadRoute(
     return best;
   };
 
-  const startOnLantau = fromStop.x > 3950 && fromStop.y > 2050;
-  const endOnLantau = toStop.x > 3950 && toStop.y > 2050;
-  const startOnTsingYi = fromStop.x > 3680 && !startOnLantau;
-  const endOnTsingYi = toStop.x > 3680 && !endOnLantau;
-  const startOnHK = fromStop.y > 2100 && fromStop.x >= 1450 && fromStop.x <= 3400;
-  const endOnHK = toStop.y > 2100 && toStop.x >= 1450 && toStop.x <= 3400;
+  const getZone = (s: TransitStopDef) => {
+    if (s.x >= 9350 && s.y >= 2850) return 'cotai';
+    if (s.x >= 9350) return 'macau_north';
+    if (s.x >= 5550 && s.y <= 1900) return 'nt';
+    if (s.x >= 3950 && s.y >= 2050) return 'lantau';
+    if (s.x >= 3650) return 'tsingyi';
+    if (s.y >= 2100 && s.x >= 1450) return 'hk_island';
+    return 'kowloon';
+  };
 
-  if (startOnTsingYi || endOnTsingYi || startOnLantau || endOnLantau || startOnHK || endOnHK) {
+  const zA = getZone(fromStop);
+  const zB = getZone(toStop);
+
+  if (zA !== 'kowloon' || zB !== 'kowloon') {
     const pts: { x: number; y: number }[] = [{ x: fromStop.roadX, y: fromStop.roadY }];
-    const bridge = BRIDGES[0];
-    if (startOnLantau && !endOnLantau) {
-      pts.push({ x: 4520, y: 2235 }, { x: 4520, y: 1765 });
+    // Hub graph: kowloon <-> tsingyi <-> { nt, lantau <-> cotai <-> macau_north }, kowloon <-> hk_island
+    const bridgeTY = BRIDGES[0];
+    const pushBridge = (from: string, to: string) => {
+      if (from === 'hk_island' && to === 'kowloon') pts.push({ x: 1400, y: 2060 }, { x: 1400, y: 1900 });
+      if (from === 'kowloon' && to === 'hk_island') pts.push({ x: 1400, y: 1900 }, { x: 1400, y: 2060 });
+      if (from === 'kowloon' && to === 'tsingyi') pts.push({ x: 2700, y: 1000 }, { x: bridgeTY.x + bridgeTY.w - 20, y: 1000 });
+      if (from === 'tsingyi' && to === 'kowloon') pts.push({ x: bridgeTY.x + bridgeTY.w - 20, y: 1000 }, { x: 2700, y: 1000 });
+      if (from === 'tsingyi' && to === 'nt') pts.push({ x: 5210, y: 950 }, { x: 5680, y: 950 });
+      if (from === 'nt' && to === 'tsingyi') pts.push({ x: 5680, y: 950 }, { x: 5210, y: 950 });
+      if (from === 'tsingyi' && to === 'lantau') pts.push({ x: 4520, y: 1765 }, { x: 4520, y: 2235 });
+      if (from === 'lantau' && to === 'tsingyi') pts.push({ x: 4520, y: 2235 }, { x: 4520, y: 1765 });
+      if (from === 'lantau' && to === 'cotai') {
+        pts.push({ x: 4960, y: 2980 }, { x: 4960, y: 3600 }, { x: 7480, y: 3600 }, { x: 9600, y: 3600 });
+      }
+      if (from === 'cotai' && to === 'lantau') {
+        pts.push({ x: 9600, y: 3600 }, { x: 7480, y: 3600 }, { x: 4960, y: 3600 }, { x: 4960, y: 2980 });
+      }
+      if (from === 'cotai' && to === 'macau_north') pts.push({ x: 10740, y: 3000 }, { x: 10740, y: 2380 });
+      if (from === 'macau_north' && to === 'cotai') pts.push({ x: 10740, y: 2380 }, { x: 10740, y: 3000 });
+    };
+
+    const adj: Record<string, string[]> = {
+      hk_island: ['kowloon'],
+      kowloon: ['hk_island', 'tsingyi'],
+      tsingyi: ['kowloon', 'nt', 'lantau'],
+      nt: ['tsingyi'],
+      lantau: ['tsingyi', 'cotai'],
+      cotai: ['lantau', 'macau_north'],
+      macau_north: ['cotai'],
+    };
+    const q: string[] = [zA];
+    const prevZ = new Map<string, string | null>([[zA, null]]);
+    while (q.length > 0) {
+      const c = q.shift()!;
+      if (c === zB) break;
+      for (const nxt of adj[c] ?? []) {
+        if (!prevZ.has(nxt)) {
+          prevZ.set(nxt, c);
+          q.push(nxt);
+        }
+      }
     }
-    if ((startOnTsingYi || startOnLantau) && !(endOnTsingYi || endOnLantau)) {
-      pts.push({ x: bridge.x + bridge.w - 20, y: 1000 }, { x: 2700, y: 1000 });
-    } else if (!(startOnTsingYi || startOnLantau) && (endOnTsingYi || endOnLantau)) {
-      pts.push({ x: 2700, y: 1000 }, { x: bridge.x + bridge.w - 20, y: 1000 });
+    const chain: string[] = [];
+    let curZ: string | null = zB;
+    while (curZ) {
+      chain.unshift(curZ);
+      curZ = prevZ.get(curZ) ?? null;
     }
-    if (!startOnLantau && endOnLantau) {
-      pts.push({ x: 4520, y: 1765 }, { x: 4520, y: 2235 });
-    }
-    if (startOnHK && !endOnHK) {
-      pts.push({ x: 1400, y: 2060 }, { x: 1400, y: 1900 });
-    } else if (!startOnHK && endOnHK) {
-      pts.push({ x: 1400, y: 1900 }, { x: 1400, y: 2060 });
+    for (let i = 0; i < chain.length - 1; i++) {
+      pushBridge(chain[i], chain[i + 1]);
     }
     pts.push({ x: toStop.roadX, y: toStop.roadY });
     return pts;
@@ -834,6 +941,9 @@ export function createAmbientTraffic(): TrafficCarEntity[] {
   const lantauRing = CURVED_ROADS.find((r) => r.id === 'road_lantau_ring')?.sampledPoints;
   const tramLine = CURVED_ROADS.find((r) => r.id === 'road_hk_tramway')?.sampledPoints;
   const westArc = CURVED_ROADS.find((r) => r.id === 'road_west_kowloon_arc')?.sampledPoints;
+  const ntHighway = CURVED_ROADS.find((r) => r.id === 'road_nt_highway')?.sampledPoints;
+  const macauRing = CURVED_ROADS.find((r) => r.id === 'road_macau_ring')?.sampledPoints;
+  const cotaiRing = CURVED_ROADS.find((r) => r.id === 'road_cotai_ring')?.sampledPoints;
 
   const list: TrafficCarEntity[] = [
     { id: 't1', axis: 'h', laneCoord: 100 + 22, pos: 300, dir: 1, speed: 120, color: '#ef4444', kind: 'taxi' },
@@ -952,6 +1062,60 @@ export function createAmbientTraffic(): TrafficCarEntity[] {
       angle: 0,
     });
   }
+  if (ntHighway && ntHighway.length > 2) {
+    list.push({
+      id: 'tc_nt1',
+      axis: 'h',
+      laneCoord: 0,
+      pos: 0,
+      dir: 1,
+      speed: 118,
+      color: '#16a34a',
+      kind: 'taxi',
+      path: ntHighway,
+      segIdx: 2,
+      segT: 0,
+      x: ntHighway[2].x,
+      y: ntHighway[2].y,
+      angle: 0,
+    });
+  }
+  if (macauRing && macauRing.length > 2) {
+    list.push({
+      id: 'tc_macau1',
+      axis: 'h',
+      laneCoord: 0,
+      pos: 0,
+      dir: 1,
+      speed: 104,
+      color: '#f59e0b',
+      kind: 'bus',
+      path: macauRing,
+      segIdx: 3,
+      segT: 0,
+      x: macauRing[3].x,
+      y: macauRing[3].y,
+      angle: 0,
+    });
+  }
+  if (cotaiRing && cotaiRing.length > 2) {
+    list.push({
+      id: 'tc_cotai1',
+      axis: 'h',
+      laneCoord: 0,
+      pos: 0,
+      dir: -1,
+      speed: 116,
+      color: '#eab308',
+      kind: 'sedan',
+      path: cotaiRing,
+      segIdx: 6,
+      segT: 0,
+      x: cotaiRing[6].x,
+      y: cotaiRing[6].y,
+      angle: Math.PI,
+    });
+  }
   return list;
 }
 
@@ -1067,6 +1231,10 @@ export function createPedestrians(): PedestrianEntity[] {
     // 港島摩天區 & 郊野公園 pedestrians
     { district: 'hk_island', color: '#6366f1', pts: [{ x: 1760, y: 2350 }, { x: 2360, y: 2350 }, { x: 2360, y: 2510 }, { x: 1760, y: 2510 }] },
     { district: 'country_park', color: '#16a34a', pts: [{ x: 520, y: 2280 }, { x: 900, y: 2280 }, { x: 900, y: 2820 }, { x: 520, y: 2820 }] },
+    // 新界 & 澳門 pedestrians
+    { district: 'new_territories', color: '#22c55e', pts: [{ x: 6120, y: 1020 }, { x: 6580, y: 1020 }, { x: 6580, y: 1220 }, { x: 6120, y: 1220 }] },
+    { district: 'macau', color: '#f59e0b', pts: [{ x: 10040, y: 1500 }, { x: 10660, y: 1500 }, { x: 10660, y: 1640 }, { x: 10040, y: 1640 }] },
+    { district: 'macau', color: '#eab308', pts: [{ x: 10240, y: 3680 }, { x: 10960, y: 3680 }, { x: 10960, y: 3840 }, { x: 10240, y: 3840 }] },
   ];
 
   const hairColors = ['#1e293b', '#78350f', '#451a03', '#334155'];
@@ -1227,13 +1395,16 @@ export interface RobberTargetActor {
   shieldActive: boolean;
   isDriving: boolean;
   robberImmunitySec: number;
+  hasBodyguard?: boolean;
+  isFastPostman?: boolean;
 }
 
 /**
- * STAGE 3 UPGRADE:
+ * STAGE 3 & 4 UPGRADE:
  * - Authoritative Host runs this across BOTH players (Solo = 1 actor, 2P = 2 actors).
  * - Driving NO LONGER grants robber immunity! Non-police players on bikes/cars/boats
  *   who touch a robber still get pickpocketed (with 4.5s immunity cooldown).
+ * - Private Bodyguard (hasBodyguard) immediately steps up & scares robbers away!
  * - Police players (on foot OR in a vehicle) NEVER get stolen from — they trigger Arrest Quiz!
  * - Quiz Shield (shieldActive) strictly grants full immunity from robbery!
  */
@@ -1243,7 +1414,8 @@ export function updateRobbers(
   actors: RobberTargetActor[],
   onRobActor: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void,
   onPoliceTouchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void,
-  onRobberReleased: (robber: RobberEntity) => void
+  onRobberReleased: (robber: RobberEntity) => void,
+  onBodyguardRepel?: (robber: RobberEntity, actorId: 'local' | 'remote') => void
 ): void {
   for (const r of robbers) {
     r.cooldown = Math.max(0, r.cooldown - dt);
@@ -1285,12 +1457,50 @@ export function updateRobbers(
     }
     if (nearestPolice && nearestPolice.dist === 0) continue;
 
+    // 1b. Check Private Bodyguard deterrence (protects non-police player & scares robber away!)
+    let repelledByGuard = false;
+    for (const a of actors) {
+      if (a.isPolice || !a.hasBodyguard) continue;
+      const d = Math.hypot(a.x - r.x, a.y - r.y);
+      if (d < 108) {
+        const away = Math.atan2(r.y - a.y, r.x - a.x);
+        const pushSpd = r.cooldown <= 0 ? 48 : r.speed * 1.35 * dt;
+        const moved = moveWithWallSlide(
+          r.x,
+          r.y,
+          Math.cos(away) * pushSpd,
+          Math.sin(away) * pushSpd,
+          12,
+          false
+        );
+        r.x = moved.x;
+        r.y = moved.y;
+        r.walkPhase += dt * 13;
+        if (r.cooldown <= 0) {
+          r.cooldown = 8;
+          r.taunt = '哇！有西裝私人保鑣，快逃啊！';
+          r.tauntTimer = 3.5;
+          r.patrolIdx = (r.patrolIdx + 2) % r.patrol.length;
+          onBodyguardRepel?.(r, a.actorId);
+        }
+        repelledByGuard = true;
+        break;
+      }
+    }
+    if (repelledByGuard) continue;
+
     // 2. Check Civilian Robbery contact for EVERY non-police, non-shielded actor (BOTH ON FOOT AND DRIVING!)
     let robbedAnyone = false;
     for (const a of actors) {
-      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0 || a.hasBodyguard) continue;
       const d = Math.hypot(a.x - r.x, a.y - r.y);
-      const hitRadius = a.isDriving ? 46 : 30;
+      const hitRadius = a.isFastPostman
+        ? a.isDriving
+          ? 28
+          : 22
+        : a.isDriving
+          ? 46
+          : 30;
       if (d < hitRadius && r.cooldown <= 0) {
         robbedAnyone = true;
         onRobActor(r, a.actorId, a.isDriving);
@@ -1329,9 +1539,9 @@ export function updateRobbers(
     // 4. Chase nearby unshielded civilian (even if riding bike/driving slow!)
     let chaseTarget: { actor: RobberTargetActor; dist: number } | null = null;
     for (const a of actors) {
-      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0 || a.hasBodyguard) continue;
       const d = Math.hypot(a.x - r.x, a.y - r.y);
-      const chaseRange = a.isDriving ? 135 : 175;
+      const chaseRange = a.isFastPostman ? 95 : a.isDriving ? 135 : 175;
       if (r.cooldown <= 0 && d < chaseRange && (!chaseTarget || d < chaseTarget.dist)) {
         chaseTarget = { actor: a, dist: d };
       }
@@ -1845,6 +2055,16 @@ export function detectNearbyPrompt(
         label = `🏗️ 進入「${b.name}」（投資全城公共建設）`;
       } else if (b.kind === 'pet_shop') {
         label = `🐾 進入「${b.name}」（領養識字寵物）`;
+      } else if (b.kind === 'school_donate') {
+        label = `🏫 進入「${b.name}」（捐款永久擴建油蔴地天主教小學）`;
+      } else if (b.kind === 'bodyguard') {
+        label = `🕶️ 進入「${b.name}」（僱用西裝私人保鑣防小偷）`;
+      } else if (b.kind === 'helipad') {
+        label = `🚁 使用「${b.name}」（起降觀光直升機飛越港澳）`;
+      } else if (b.kind === 'ferry_booth') {
+        label = `⛴️ 進入「${b.name}」（搭乘港澳高速客輪往返香港／澳門）`;
+      } else if (b.kind === 'toll_gate') {
+        label = `🛂 經過「${b.name}」（港珠澳大橋口岸 · 過橋費 🪙200）`;
       } else if (b.interiorType) {
         label = `${b.icon} 進入「${b.name}」（${b.interiorLabel ?? '室內空間'}）`;
       } else if (shopState && shopState.pendingRent > 0) {
@@ -1923,7 +2143,7 @@ export function detectNearbyPrompt(
     }
 
     if (nearestVeh.category === 'boat') {
-      return { kind: 'boat', targetId: nearestVeh.uid, label: `🚤 登船駕駛「${spec.name}」`, sublabel: '按空白鍵出海航向青衣島' };
+      return { kind: 'boat', targetId: nearestVeh.uid, label: `🚤 登船駕駛「${spec.name}」`, sublabel: '按空白鍵出海航向青衣島／大澳／澳門' };
     }
     return {
       kind: 'vehicle',

@@ -43,6 +43,8 @@ const ALL_DISCOVERY_ZONES: DiscoveryZoneId[] = [
   'tsingyi',
   'cheklapkok_taio',
   'hk_island_park',
+  'new_territories',
+  'macau',
 ];
 
 const DEFAULT_VEHICLES: VehicleTypeId[] = [
@@ -86,12 +88,16 @@ export function createDefaultState(): GameState {
     houseUpgrades: {},
     savedHouseVehicles: [],
     ownedShops: {},
-    inventory: { magnifier: 1, hourglass: 1, skip_pass: 0 },
+    inventory: { magnifier: 1, hourglass: 1, skip_pass: 0, anti_theft_pouch: 0 },
     factionRep: { book_club: 0, food_guild: 0, ocean_guard: 0 },
     cleanedGraffitiIds: [],
     collectedRadicalIds: [],
     claimedRadicalMilestones: [],
     civicProjects: [],
+    schoolStage: 0,
+    bodyguardExpiresAt: 0,
+    bodyguardPermanent: false,
+    bridgeTollDividend: 0,
     ownedPets: {},
     activePetId: null,
     gachaOwnedIds: [],
@@ -185,6 +191,14 @@ function loadSavedState(): GameState {
         ? p.claimedRadicalMilestones
         : [],
       civicProjects: Array.isArray(p.civicProjects) ? (p.civicProjects as CivicProjectId[]) : [],
+      schoolStage: Number.isFinite(p.schoolStage)
+        ? Math.max(0, Math.min(3, Math.floor(p.schoolStage as number)))
+        : 0,
+      bodyguardExpiresAt: Number.isFinite(p.bodyguardExpiresAt) ? (p.bodyguardExpiresAt as number) : 0,
+      bodyguardPermanent: Boolean(p.bodyguardPermanent),
+      bridgeTollDividend: Number.isFinite(p.bridgeTollDividend)
+        ? Math.max(0, Math.floor(p.bridgeTollDividend as number))
+        : 0,
       ownedPets: p.ownedPets && typeof p.ownedPets === 'object' ? p.ownedPets : {},
       activePetId: p.activePetId ?? null,
       gachaOwnedIds: Array.isArray(p.gachaOwnedIds) ? p.gachaOwnedIds : [],
@@ -279,14 +293,18 @@ export function useGameStore() {
     [commit]
   );
 
-  const applyRobberSnatch = useCallback((): { lost: number } => {
+  const applyRobberSnatch = useCallback((): { lost: number; pouchProtected: boolean } => {
     const cur = stateRef.current;
-    if (cur.coins <= 0) return { lost: 0 };
+    if (cur.coins <= 0) return { lost: 0, pouchProtected: false };
     const ratio = cur.career === 'detective' ? 0.12 : 0.25;
     const minLoss = cur.career === 'detective' ? 3 : 5;
-    const lost = Math.min(cur.coins, Math.max(minLoss, Math.round(cur.coins * ratio)));
+    let lost = Math.min(cur.coins, Math.max(minLoss, Math.round(cur.coins * ratio)));
+    const pouchProtected = (cur.inventory?.anti_theft_pouch ?? 0) > 0;
+    if (pouchProtected) {
+      lost = Math.max(1, Math.round(lost * 0.5));
+    }
     commit({ ...cur, coins: cur.coins - lost });
-    return { lost };
+    return { lost, pouchProtected };
   }, [commit]);
 
   const setStamina = useCallback(
@@ -421,7 +439,7 @@ export function useGameStore() {
     [commit]
   );
 
-  // ===== STAGE 2: ACQUIRABLE SHOPS & PASSIVE DIVIDENDS =====
+  // ===== STAGE 2: ACQUIRABLE SHOPS & PASSIVE DIVIDENDS (+ MACAU SHORTCUT BRIDGE TOLLS!) =====
   const buyShop = useCallback(
     (buildingId: string, price: number): 'owned' | 'bought' | 'insufficient' => {
       const cur = stateRef.current;
@@ -463,7 +481,8 @@ export function useGameStore() {
   const tickShopDividends = useCallback(() => {
     const cur = stateRef.current;
     const keys = Object.keys(cur.ownedShops);
-    if (keys.length === 0) return;
+    const hasMacauShortcut = cur.civicProjects.includes('civic_macau_shortcut');
+    if (keys.length === 0 && !hasMacauShortcut) return;
     const nextShops = { ...cur.ownedShops };
     let changed = false;
     for (const k of keys) {
@@ -475,8 +494,16 @@ export function useGameStore() {
         changed = true;
       }
     }
+    let nextBridgeDiv = cur.bridgeTollDividend ?? 0;
+    if (hasMacauShortcut) {
+      const bumped = Math.min(2400, nextBridgeDiv + 120);
+      if (bumped !== nextBridgeDiv) {
+        nextBridgeDiv = bumped;
+        changed = true;
+      }
+    }
     if (changed) {
-      commit({ ...cur, ownedShops: nextShops });
+      commit({ ...cur, ownedShops: nextShops, bridgeTollDividend: nextBridgeDiv });
     }
   }, [commit]);
 
@@ -595,6 +622,7 @@ export function useGameStore() {
         nextClaimed.push(hitMilestone.count);
         if (hitMilestone.count === 10) {
           nextInv = {
+            ...nextInv,
             magnifier: nextInv.magnifier + 2,
             hourglass: nextInv.hourglass + 2,
             skip_pass: nextInv.skip_pass + 1,
@@ -1000,6 +1028,60 @@ export function useGameStore() {
     return true;
   }, [commit]);
 
+  const donateSchoolExpansion = useCallback(
+    (stage: number, cost: number): 'done' | 'bought' | 'insufficient' => {
+      const cur = stateRef.current;
+      if ((cur.schoolStage ?? 0) >= stage) return 'done';
+      if (cur.coins < cost) return 'insufficient';
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        schoolStage: stage,
+      });
+      return 'bought';
+    },
+    [commit]
+  );
+
+  const syncSchoolStage = useCallback(
+    (stage: number) => {
+      const cur = stateRef.current;
+      if (stage <= (cur.schoolStage ?? 0)) return;
+      commit({ ...cur, schoolStage: Math.min(3, stage) });
+    },
+    [commit]
+  );
+
+  const hireBodyguard = useCallback(
+    (cost: number, durationMs: number, permanent: boolean): 'owned' | 'hired' | 'insufficient' => {
+      const cur = stateRef.current;
+      if (cur.bodyguardPermanent) return 'owned';
+      if (cur.coins < cost) return 'insufficient';
+      const now = Date.now();
+      const baseExpiry = Math.max(now, cur.bodyguardExpiresAt ?? 0);
+      commit({
+        ...cur,
+        coins: cur.coins - cost,
+        bodyguardPermanent: permanent || cur.bodyguardPermanent,
+        bodyguardExpiresAt: permanent ? 0 : baseExpiry + durationMs,
+      });
+      return 'hired';
+    },
+    [commit]
+  );
+
+  const collectBridgeDividend = useCallback((): number => {
+    const cur = stateRef.current;
+    const amt = cur.bridgeTollDividend ?? 0;
+    if (amt <= 0) return 0;
+    commit({
+      ...cur,
+      coins: cur.coins + amt,
+      bridgeTollDividend: 0,
+    });
+    return amt;
+  }, [commit]);
+
   const toggleSound = useCallback(() => {
     const cur = stateRef.current;
     commit({ ...cur, soundOn: !cur.soundOn });
@@ -1064,6 +1146,10 @@ export function useGameStore() {
     addCareerExp,
     fundCivicProject,
     mergeCivicProjects,
+    donateSchoolExpansion,
+    syncSchoolStage,
+    hireBodyguard,
+    collectBridgeDividend,
     buyHouseUpgrade,
     buyPet,
     equipPet,

@@ -308,6 +308,13 @@ export const STATIONERY_ITEMS: StationeryItemDef[] = [
     price: 45,
     desc: '遇到困難測驗題目時使用，直接免答通過該題並獲得該題分數！',
   },
+  {
+    id: 'anti_theft_pouch',
+    name: '防盜腰包（永久裝備）',
+    icon: '👜',
+    price: 350,
+    desc: '任何職業裝備後，就算在街上不小心碰到條紋衣小偷，被偷金額永久減半！',
+  },
 ];
 
 export interface PaintColorOption {
@@ -598,7 +605,7 @@ export const INSPECTOR_QUIZ_POOL: QuizQuestion[] = [
     ],
   },
   {
-    prompt: '在街道開車或騎自行車遇到行人時，應該怎麼做？',
+    prompt: '在街道開車或騎單車遇到行人時，應該怎麼做？',
     speak: '喺街道開車或者踩單車遇到行人時，應該點做？',
     answerSpeak: '減速慢行，禮讓行人。',
     options: [
