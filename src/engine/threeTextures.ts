@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { LandmarkPlazaTheme } from '../data/landmarkAssets';
 
 const FONT_FAMILY = '"Noto Sans TC", "PingFang HK", "Microsoft JhengHei", sans-serif';
 
@@ -375,11 +376,14 @@ export function loadCanvasImageTexture(
 }
 
 /**
- * Generates a warm Macau Portuguese calçada cobblestone plaza texture with a soft
- * ambient-occlusion contact shadow so the Ruins of St. Paul's landmark sits
- * naturally on the Macau Peninsula terrain.
+ * Generates a themed grounded plaza texture (Macau calçada, HK granite, campus courtyard,
+ * traditional garden flagstones, airport apron, or Tai O timber boardwalk) with soft
+ * directional & contact shadows so illustrated Q-version landmarks sit organically on the terrain.
  */
-export function createMacauPlazaTexture(cacheKey = 'macau_stpaul_plaza'): THREE.DataTexture {
+export function createLandmarkPlazaTexture(
+  theme: LandmarkPlazaTheme,
+  cacheKey = `landmark_plaza_${theme}`
+): THREE.DataTexture {
   const existing = textureCache.get(cacheKey);
   if (existing) return existing;
 
@@ -394,64 +398,171 @@ export function createMacauPlazaTexture(cacheKey = 'macau_stpaul_plaza'): THREE.
 
   ctx.clearRect(0, 0, cw, ch);
 
-  // Soft warm sandstone plaza base with rounded edges
+  // 1. Base surface fill by theme
+  const palette: Record<
+    LandmarkPlazaTheme,
+    { top: string; mid: string; bot: string; border: string; grid: string }
+  > = {
+    macau_stone: {
+      top: '#f3e5c8',
+      mid: '#ebd9b5',
+      bot: '#e4cea3',
+      border: 'rgba(161, 126, 78, 0.55)',
+      grid: 'rgba(146, 114, 72, 0.14)',
+    },
+    hk_granite: {
+      top: '#e2e8f0',
+      mid: '#d5dde7',
+      bot: '#cbd5e1',
+      border: 'rgba(100, 116, 139, 0.55)',
+      grid: 'rgba(71, 85, 105, 0.16)',
+    },
+    campus_court: {
+      top: '#f1ebe0',
+      mid: '#e7dfd0',
+      bot: '#ddd2bf',
+      border: 'rgba(180, 83, 9, 0.45)',
+      grid: 'rgba(120, 95, 70, 0.15)',
+    },
+    garden_stone: {
+      top: '#e7e5d8',
+      mid: '#dcd9c6',
+      bot: '#d0ccb4',
+      border: 'rgba(120, 113, 88, 0.55)',
+      grid: 'rgba(87, 83, 68, 0.16)',
+    },
+    airport_apron: {
+      top: '#cbd5e1',
+      mid: '#bfc9d6',
+      bot: '#b1bdcc',
+      border: 'rgba(71, 85, 105, 0.55)',
+      grid: 'rgba(51, 65, 85, 0.15)',
+    },
+    timber_deck: {
+      top: '#7dd3fc',
+      mid: '#38bdf8',
+      bot: '#0284c7',
+      border: 'rgba(120, 74, 34, 0.65)',
+      grid: 'rgba(88, 52, 24, 0.25)',
+    },
+  };
+  const pal = palette[theme];
+
   drawRoundRectPath(ctx, 8, 8, cw - 16, ch - 16, 26);
   const bgGrad = ctx.createLinearGradient(0, 0, 0, ch);
-  bgGrad.addColorStop(0, '#f3e5c8');
-  bgGrad.addColorStop(0.55, '#ebd9b5');
-  bgGrad.addColorStop(1, '#e4cea3');
+  bgGrad.addColorStop(0, pal.top);
+  bgGrad.addColorStop(0.55, pal.mid);
+  bgGrad.addColorStop(1, pal.bot);
   ctx.fillStyle = bgGrad;
   ctx.fill();
 
-  // Clip interior for subtle Portuguese wave calçada paving tiles
   ctx.save();
   drawRoundRectPath(ctx, 14, 14, cw - 28, ch - 28, 22);
   ctx.clip();
 
-  // Subtle wavy Macau stone bands (calçada portuguesa)
-  ctx.lineWidth = 7;
-  for (let row = 20; row < ch; row += 26) {
-    ctx.beginPath();
-    for (let x = 0; x <= cw; x += 16) {
-      const y = row + Math.sin((x / cw) * Math.PI * 8) * 5;
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+  if (theme === 'macau_stone') {
+    // Subtle wavy Macau Portuguese calçada stone bands
+    ctx.lineWidth = 7;
+    for (let row = 20; row < ch; row += 26) {
+      ctx.beginPath();
+      for (let x = 0; x <= cw; x += 16) {
+        const y = row + Math.sin((x / cw) * Math.PI * 8) * 5;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = row % 52 === 20 ? 'rgba(180, 148, 102, 0.24)' : 'rgba(255, 250, 235, 0.36)';
+      ctx.stroke();
     }
-    ctx.strokeStyle = row % 52 === 20 ? 'rgba(180, 148, 102, 0.24)' : 'rgba(255, 250, 235, 0.36)';
-    ctx.stroke();
-  }
-
-  // Subtle stone block grid lines
-  ctx.strokeStyle = 'rgba(146, 114, 72, 0.14)';
-  ctx.lineWidth = 1.5;
-  for (let y = 24; y < ch - 16; y += 24) {
+  } else if (theme === 'timber_deck') {
+    // Tai O coastal water ripples + rustic wooden boardwalk deck in front
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.35)';
+    ctx.lineWidth = 3;
+    for (let row = 26; row < ch - 18; row += 28) {
+      ctx.beginPath();
+      for (let x = 16; x <= cw - 16; x += 18) {
+        const y = row + Math.sin((x / cw) * Math.PI * 10 + row) * 3;
+        if (x === 16) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    // Warm timber plank apron along front edge so player steps cleanly onto wooden jetty
+    ctx.fillStyle = '#c0905e';
+    ctx.fillRect(24, ch * 0.64, cw - 48, ch * 0.3);
+    ctx.strokeStyle = 'rgba(92, 56, 26, 0.38)';
+    ctx.lineWidth = 2;
+    for (let x = 28; x < cw - 24; x += 18) {
+      ctx.beginPath();
+      ctx.moveTo(x, ch * 0.64);
+      ctx.lineTo(x, ch * 0.94);
+      ctx.stroke();
+    }
+  } else if (theme === 'airport_apron') {
+    // Sleek airport tarmac expansion joints + crisp drop-off lane markings
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 2;
+    for (let x = 40; x < cw - 20; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 14);
+      ctx.lineTo(x, ch - 14);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.6)';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([16, 12]);
     ctx.beginPath();
-    ctx.moveTo(14, y);
-    ctx.lineTo(cw - 14, y);
+    ctx.moveTo(32, ch * 0.86);
+    ctx.lineTo(cw - 32, ch * 0.86);
     ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    // Crisp urban granite / courtyard / garden flagstone paver grid
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1.6;
+    const stepX = theme === 'garden_stone' ? 36 : 32;
+    const stepY = theme === 'garden_stone' ? 32 : 26;
+    for (let y = 20; y < ch - 14; y += stepY) {
+      ctx.beginPath();
+      ctx.moveTo(14, y);
+      ctx.lineTo(cw - 14, y);
+      ctx.stroke();
+    }
+    for (let x = 24; x < cw - 14; x += stepX) {
+      ctx.beginPath();
+      ctx.moveTo(x, 14);
+      ctx.lineTo(x, ch - 14);
+      ctx.stroke();
+    }
+    if (theme === 'campus_court') {
+      // Subtle terracotta courtyard inner border frame
+      drawRoundRectPath(ctx, 26, 26, cw - 52, ch - 52, 16);
+      ctx.strokeStyle = 'rgba(194, 65, 12, 0.25)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
   }
 
-  // Soft directional cast shadow behind the facade (sun is SE -> shadow casts gently NW)
-  const castGrad = ctx.createRadialGradient(cw * 0.46, ch * 0.52, 22, cw * 0.45, ch * 0.46, cw * 0.38);
-  castGrad.addColorStop(0, 'rgba(71, 51, 29, 0.34)');
-  castGrad.addColorStop(0.55, 'rgba(71, 51, 29, 0.16)');
-  castGrad.addColorStop(1, 'rgba(71, 51, 29, 0)');
+  // Soft directional cast shadow behind the landmark (sun is SE -> shadow casts gently NW)
+  const castGrad = ctx.createRadialGradient(cw * 0.46, ch * 0.52, 24, cw * 0.45, ch * 0.46, cw * 0.4);
+  castGrad.addColorStop(0, 'rgba(30, 24, 18, 0.30)');
+  castGrad.addColorStop(0.55, 'rgba(30, 24, 18, 0.14)');
+  castGrad.addColorStop(1, 'rgba(30, 24, 18, 0)');
   ctx.fillStyle = castGrad;
   ctx.fillRect(0, 0, cw, ch);
 
-  // Tighter ambient-occlusion contact shadow directly under the facade base & front steps
-  const aoGrad = ctx.createRadialGradient(cw * 0.5, ch * 0.78, 16, cw * 0.5, ch * 0.78, cw * 0.42);
-  aoGrad.addColorStop(0, 'rgba(58, 40, 20, 0.36)');
-  aoGrad.addColorStop(0.6, 'rgba(58, 40, 20, 0.14)');
-  aoGrad.addColorStop(1, 'rgba(58, 40, 20, 0)');
+  // Tighter ambient-occlusion contact shadow directly under the landmark base & steps
+  const aoGrad = ctx.createRadialGradient(cw * 0.5, ch * 0.78, 18, cw * 0.5, ch * 0.78, cw * 0.44);
+  aoGrad.addColorStop(0, 'rgba(24, 18, 12, 0.34)');
+  aoGrad.addColorStop(0.6, 'rgba(24, 18, 12, 0.13)');
+  aoGrad.addColorStop(1, 'rgba(24, 18, 12, 0)');
   ctx.fillStyle = aoGrad;
   ctx.fillRect(0, ch * 0.52, cw, ch * 0.48);
 
   ctx.restore();
 
-  // Warm carved granite plaza border trim
+  // Outer carved plaza curb trim
   drawRoundRectPath(ctx, 10, 10, cw - 20, ch - 20, 24);
-  ctx.strokeStyle = 'rgba(161, 126, 78, 0.55)';
+  ctx.strokeStyle = pal.border;
   ctx.lineWidth = 4;
   ctx.stroke();
 
@@ -459,4 +570,5 @@ export function createMacauPlazaTexture(cacheKey = 'macau_stpaul_plaza'): THREE.
   textureCache.set(cacheKey, tex);
   return tex;
 }
+
 

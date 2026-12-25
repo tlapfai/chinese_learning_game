@@ -27,21 +27,23 @@ import type {
   PlayerState,
   RemotePlayerState,
 } from '../types/game';
-import ruinsOfStPaulImgUrl from '../assets/ruins_of_st_paul.png';
+import { LANDMARK_ART_LIST } from '../data/landmarkAssets';
 import { getMissionGuideTarget } from './missionEngine';
 
-let ruinsMiniMapImg: HTMLImageElement | null = null;
-let ruinsMiniMapReady = false;
+const landmarkMiniMapCache = new Map<string, { img: HTMLImageElement; ready: boolean }>();
 
-function getRuinsMiniMapImg(): HTMLImageElement | null {
-  if (!ruinsMiniMapImg && typeof Image !== 'undefined') {
-    ruinsMiniMapImg = new Image();
-    ruinsMiniMapImg.onload = () => {
-      ruinsMiniMapReady = true;
+function getLandmarkMiniMapImg(id: string, url: string): HTMLImageElement | null {
+  let entry = landmarkMiniMapCache.get(id);
+  if (!entry && typeof Image !== 'undefined') {
+    const img = new Image();
+    entry = { img, ready: false };
+    landmarkMiniMapCache.set(id, entry);
+    img.onload = () => {
+      if (entry) entry.ready = true;
     };
-    ruinsMiniMapImg.src = ruinsOfStPaulImgUrl;
+    img.src = url;
   }
-  return ruinsMiniMapReady ? ruinsMiniMapImg : null;
+  return entry?.ready ? entry.img : null;
 }
 
 export function formatCountdown(sec: number): string {
@@ -256,14 +258,16 @@ export function drawOpenWorldMiniMap(
     );
   }
 
-  const ruinsBld = CITY_BUILDINGS.find((b) => b.id === 'ruins_st_paul');
-  const ruinsImg = getRuinsMiniMapImg();
-  if (ruinsBld && ruinsImg) {
-    const iconW = Math.max(12, ruinsBld.w * sx * 2.2);
-    const iconH = iconW * ((ruinsImg.naturalHeight || 768) / Math.max(1, ruinsImg.naturalWidth || 659));
-    const rx = (ruinsBld.x + ruinsBld.w / 2) * sx - iconW / 2;
-    const ry = (ruinsBld.y + ruinsBld.h) * sy - iconH + 1.5;
-    ctx.drawImage(ruinsImg, rx, ry, iconW, iconH);
+  for (const lm of LANDMARK_ART_LIST) {
+    const bld = CITY_BUILDINGS.find((b) => b.id === lm.buildingId);
+    const img = getLandmarkMiniMapImg(lm.buildingId, lm.imageUrl);
+    if (!bld || !img) continue;
+    const iconW = Math.max(10, bld.w * sx * lm.minimapScale);
+    const iconH =
+      iconW * ((img.naturalHeight || 512) / Math.max(1, img.naturalWidth || 512));
+    const rx = (bld.x + bld.w / 2) * sx - iconW / 2;
+    const ry = (bld.y + bld.h) * sy - iconH + 1.5;
+    ctx.drawImage(img, rx, ry, iconW, iconH);
   }
 
   // Clean Greater Bay Area region labels

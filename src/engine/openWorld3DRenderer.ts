@@ -79,9 +79,9 @@ import {
   type Robber3DHandle,
   type Vehicle3DHandle,
 } from './threeModels';
-import ruinsOfStPaulImgUrl from '../assets/ruins_of_st_paul.png';
+import { LANDMARK_ART_MAP } from '../data/landmarkAssets';
 import {
-  createMacauPlazaTexture,
+  createLandmarkPlazaTexture,
   createSignPlane,
   disposeTextureCache,
   DynamicLabelSprite,
@@ -1419,6 +1419,8 @@ export class OpenWorld3DRenderer {
       let customSignPos: [number, number, number] | null = null;
       let customSubPos: [number, number, number] | null = null;
 
+      const landmarkArt = LANDMARK_ART_MAP[b.id];
+
       if (b.kind === 'lighthouse') {
         // Iconic red-and-white striped lighthouse tower + rotating beam!
         const base = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.75, 16, b.h * 0.75), roofMat);
@@ -1464,10 +1466,10 @@ export class OpenWorld3DRenderer {
         );
         this.lighthouseBeam.position.set(cx, 102, cz);
         this.scene.add(this.lighthouseBeam);
-      } else if (b.id === 'ruins_st_paul') {
-        // Iconic Macau Ruins of St. Paul's (大三巴牌坊):
-        // Transparent Q-version facade PNG drawn via canvas drawImage + grounded Macau cobblestone plaza & ruins courtyard!
-        const plazaTex = createMacauPlazaTexture('macau_stpaul_plaza');
+      } else if (landmarkArt) {
+        // Iconic Hong Kong & Macau Landmark Showcase:
+        // Transparent Q-version PNG drawn via ctx.drawImage() + tailored plaza & subtle 3D grounding accents!
+        const plazaTex = createLandmarkPlazaTexture(landmarkArt.plazaTheme);
         const plazaMat = new THREE.MeshStandardMaterial({
           map: plazaTex,
           transparent: true,
@@ -1476,7 +1478,7 @@ export class OpenWorld3DRenderer {
           depthWrite: false,
         });
         const plazaMesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(b.w + 34, b.h + 30),
+          new THREE.PlaneGeometry(b.w + landmarkArt.plazaPadW, b.h + landmarkArt.plazaPadH),
           plazaMat
         );
         plazaMesh.rotation.x = -Math.PI / 2;
@@ -1484,63 +1486,120 @@ export class OpenWorld3DRenderer {
         plazaMesh.receiveShadow = true;
         this.scene.add(plazaMesh);
 
-        // Low weathered granite ruins walls framing the historic courtyard behind the freestanding facade
+        // Optional low rear stone walls / architectural curbs framing the footprint behind the facade
+        const isWarmStone =
+          landmarkArt.plazaTheme === 'macau_stone' ||
+          landmarkArt.plazaTheme === 'campus_court' ||
+          landmarkArt.plazaTheme === 'garden_stone';
         const stoneMat = new THREE.MeshStandardMaterial({
-          color: '#d6c3a3',
+          color: isWarmStone ? '#d6c3a3' : '#cbd5e1',
           roughness: 0.88,
           metalness: 0.02,
         });
         const stoneCapMat = new THREE.MeshStandardMaterial({
-          color: '#b99d74',
+          color: isWarmStone ? '#b99d74' : '#94a3b8',
           roughness: 0.82,
-          metalness: 0.02,
+          metalness: 0.04,
         });
-        wallMats.push(stoneMat, stoneCapMat);
 
-        const rearWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 68, 9, 10), stoneMat);
-        rearWall.position.set(cx, 7.8, b.y + 18);
-        rearWall.castShadow = true;
-        rearWall.receiveShadow = true;
-        const rearCap = new THREE.Mesh(new THREE.BoxGeometry(b.w - 64, 2.5, 12.5), stoneCapMat);
-        rearCap.position.set(cx, 13.2, b.y + 18);
-        rearCap.castShadow = true;
-        this.scene.add(rearWall, rearCap);
+        if (landmarkArt.rearStyle === 'ruins') {
+          wallMats.push(stoneMat, stoneCapMat);
+          const rearWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 68, 9, 10), stoneMat);
+          rearWall.position.set(cx, 7.8, b.y + 18);
+          rearWall.castShadow = true;
+          rearWall.receiveShadow = true;
+          const rearCap = new THREE.Mesh(new THREE.BoxGeometry(b.w - 64, 2.5, 12.5), stoneCapMat);
+          rearCap.position.set(cx, 13.2, b.y + 18);
+          rearCap.castShadow = true;
+          this.scene.add(rearWall, rearCap);
 
-        for (const side of [-1, 1]) {
-          const sx = cx + side * (b.w / 2 - 38);
-          const sideWall = new THREE.Mesh(new THREE.BoxGeometry(9, 7, b.h - 46), stoneMat);
-          sideWall.position.set(sx, 6.8, cz - 8);
-          sideWall.castShadow = true;
-          sideWall.receiveShadow = true;
-          this.scene.add(sideWall);
-
-          // Decorative Macau stone planters + warm manicured hedges flanking the grand steps
-          const planter = new THREE.Mesh(new THREE.BoxGeometry(20, 7, 20), stoneCapMat);
-          planter.position.set(cx + side * (b.w / 2 - 14), 6.8, b.y + b.h - 14);
-          planter.castShadow = true;
-          planter.receiveShadow = true;
-          const bush = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(11, 1),
-            new THREE.MeshStandardMaterial({ color: '#4d9a54', roughness: 0.85 })
-          );
-          bush.position.set(cx + side * (b.w / 2 - 14), 15.5, b.y + b.h - 14);
-          bush.scale.set(1.05, 0.85, 1.05);
-          bush.castShadow = true;
-          this.scene.add(planter, bush);
+          for (const side of [-1, 1]) {
+            const sx = cx + side * (b.w / 2 - 38);
+            const sideWall = new THREE.Mesh(new THREE.BoxGeometry(9, 7, b.h - 46), stoneMat);
+            sideWall.position.set(sx, 6.8, cz - 8);
+            sideWall.castShadow = true;
+            sideWall.receiveShadow = true;
+            this.scene.add(sideWall);
+          }
+        } else if (landmarkArt.rearStyle === 'low_curb') {
+          wallMats.push(stoneMat);
+          const rearCurb = new THREE.Mesh(new THREE.BoxGeometry(b.w - 36, 5, 7), stoneMat);
+          rearCurb.position.set(cx, 6.0, b.y + 12);
+          rearCurb.castShadow = true;
+          rearCurb.receiveShadow = true;
+          this.scene.add(rearCurb);
         }
 
-        // Transparent Q-version Ruins of St. Paul's facade (loaded via ctx.drawImage -> DataTexture)
-        const facadeW = 158;
-        const defaultAspect = 768 / 659;
-        const facadeH = facadeW * defaultAspect;
-        const tiltRad = -0.38; // Gentle ~21.8° tilt back so full pediment & cross stay below top HUD in all views
+        // Subtle 3D corner accents flanking the plaza entrance
+        if (landmarkArt.flankStyle !== 'none') {
+          for (const side of [-1, 1]) {
+            const fx = cx + side * (b.w / 2 - 12);
+            const fz = b.y + b.h - 12;
+            if (landmarkArt.flankStyle === 'hedges') {
+              const planter = new THREE.Mesh(new THREE.BoxGeometry(18, 6.5, 18), stoneCapMat);
+              planter.position.set(fx, 6.6, fz);
+              planter.castShadow = true;
+              planter.receiveShadow = true;
+              const bush = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(10, 1),
+                new THREE.MeshStandardMaterial({ color: '#4d9a54', roughness: 0.85 })
+              );
+              bush.position.set(fx, 14.8, fz);
+              bush.scale.set(1.05, 0.85, 1.05);
+              bush.castShadow = true;
+              this.scene.add(planter, bush);
+            } else if (landmarkArt.flankStyle === 'lanterns') {
+              const post = new THREE.Mesh(
+                new THREE.CylinderGeometry(2.4, 3.2, 22, 8),
+                new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.65 })
+              );
+              post.position.set(fx, 14.5, fz);
+              post.castShadow = true;
+              const lantern = new THREE.Mesh(
+                new THREE.SphereGeometry(5.5, 10, 10),
+                new THREE.MeshStandardMaterial({
+                  color: '#ef4444',
+                  emissive: '#f97316',
+                  emissiveIntensity: 0.55,
+                  roughness: 0.4,
+                })
+              );
+              lantern.position.set(fx, 26.5, fz);
+              lantern.scale.set(1.05, 0.88, 1.05);
+              this.scene.add(post, lantern);
+            } else if (landmarkArt.flankStyle === 'bollards') {
+              const bollard = new THREE.Mesh(
+                new THREE.CylinderGeometry(3.2, 3.8, 12, 10),
+                stoneCapMat
+              );
+              bollard.position.set(fx, 9.5, fz);
+              bollard.castShadow = true;
+              const cap = new THREE.Mesh(
+                new THREE.SphereGeometry(3.2, 8, 8),
+                new THREE.MeshStandardMaterial({
+                  color: '#fef08a',
+                  emissive: '#facc15',
+                  emissiveIntensity: 0.4,
+                  roughness: 0.35,
+                })
+              );
+              cap.position.set(fx, 16, fz);
+              this.scene.add(bollard, cap);
+            }
+          }
+        }
+
+        // Transparent Q-version landmark facade (loaded via ctx.drawImage -> DataTexture)
+        const facadeW = landmarkArt.facadeW;
+        const facadeH = facadeW * landmarkArt.defaultAspect;
+        const tiltRad = landmarkArt.tiltRad;
         const baseY = 3.8;
         const baseZ = b.y + b.h - 2;
 
         const facadeMat = new THREE.MeshStandardMaterial({
-          color: '#fffaf0',
-          emissive: '#4a3316',
-          emissiveIntensity: 0.14,
+          color: landmarkArt.tintColor ?? '#fffaf0',
+          emissive: landmarkArt.emissiveColor ?? '#4a3316',
+          emissiveIntensity: landmarkArt.emissiveIntensity ?? 0.14,
           transparent: true,
           alphaTest: 0.08,
           roughness: 0.92,
@@ -1560,7 +1619,7 @@ export class OpenWorld3DRenderer {
         facadeMesh.visible = false;
         this.scene.add(facadeMesh);
 
-        loadCanvasImageTexture('landmark_ruins_of_st_paul', ruinsOfStPaulImgUrl, (tex, nw, nh) => {
+        loadCanvasImageTexture(landmarkArt.cacheKey, landmarkArt.imageUrl, (tex, nw, nh) => {
           if (this.disposed) return;
           const exactH = facadeW * (nh / Math.max(1, nw));
           if (Math.abs(exactH - facadeH) > 1) {
@@ -1576,16 +1635,18 @@ export class OpenWorld3DRenderer {
           facadeMesh.visible = true;
         });
 
-        // Heritage signpost pole on the right side of the plaza so the signboard never blocks the facade or top HUD
-        const postX = cx + b.w / 2 + 12;
+        // Heritage signpost pole on the chosen plaza side so the signboard never blocks the facade, neighbors, or top HUD
+        const signDir = landmarkArt.signSide === 'left' ? -1 : 1;
+        const postX = cx + signDir * (b.w / 2 + landmarkArt.signPostOffsetX);
+        const postZ = b.y + b.h + landmarkArt.signPostOffsetZ;
         const postMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.7 });
         const signPost = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 46, 8), postMat);
-        signPost.position.set(postX, 26, b.y + b.h - 24);
+        signPost.position.set(postX, 26, postZ);
         signPost.castShadow = true;
         this.scene.add(signPost);
 
-        customSignPos = [postX, 62, b.y + b.h - 24];
-        customSubPos = [postX, 38, b.y + b.h - 16];
+        customSignPos = [postX, 62, postZ];
+        customSubPos = [postX, 38, postZ + 8];
       } else {
         // Main solid 3D building body
         const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), wallMat);
@@ -1654,14 +1715,17 @@ export class OpenWorld3DRenderer {
       // Crisp rooftop / elevated signboard (positioned cleanly toward front roof edge so top HUD never covers it!)
       const signSprite = new DynamicLabelSprite(512, 148, false);
       const isLong = b.shortSign.length > 8;
-      const isStPaul = b.id === 'ruins_st_paul';
       signSprite.update(
         `${b.icon} ${b.shortSign}`,
         b.signBg,
-        isStPaul ? '#fde68a' : '#ffffff',
+        landmarkArt ? landmarkArt.signBorderColor : '#ffffff',
         '#ffffff',
-        isStPaul ? 96 : isLong ? 148 : Math.min(138, Math.max(88, b.w * 0.72)),
-        isStPaul ? 26 : isLong ? 46 : 34,
+        landmarkArt
+          ? landmarkArt.signScaleW
+          : isLong
+            ? 148
+            : Math.min(138, Math.max(88, b.w * 0.72)),
+        landmarkArt ? landmarkArt.signScaleH : isLong ? 46 : 34,
         {
           allowWrap: isLong,
           fontSize: isLong ? 40 : 48,
@@ -2906,9 +2970,9 @@ export class OpenWorld3DRenderer {
       new THREE.CylinderGeometry(28, 32, 18, 18),
       new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35 })
     );
-    obsBase.position.set(310, 58, 275);
+    obsBase.position.set(301, 102, 260);
     const obsRotor = new THREE.Group();
-    obsRotor.position.set(310, 68, 275);
+    obsRotor.position.set(301, 112, 260);
     const obsDome = new THREE.Mesh(
       new THREE.SphereGeometry(28, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.45 })
@@ -2922,7 +2986,7 @@ export class OpenWorld3DRenderer {
     obsRotor.add(obsDome, scope);
     const obsSign = new DynamicLabelSprite(320, 64, false);
     obsSign.update('🔭 母校星空天文台 (+50%)', '#1e3a8a', '#fde047', '#fef08a', 112, 20);
-    obsSign.sprite.position.set(310, 114, 275);
+    obsSign.sprite.position.set(301, 156, 260);
     st3.add(obsBase, obsRotor, obsSign.sprite);
     st3.visible = false;
     this.scene.add(st3);
