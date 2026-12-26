@@ -408,6 +408,8 @@ export type LandmarkKind =
   | 'gacha_kiosk'
   | 'school_donate'
   | 'dogman_club'
+  | 'canada_match'
+  | 'venetian_prime'
   | 'helipad'
   | 'ferry_booth'
   | 'toll_gate';
@@ -926,6 +928,14 @@ export type ActiveModal =
   | { type: 'ferry'; fromBuildingId: string }
   | { type: 'school_donate' }
   | { type: 'dogman_quiz' }
+  | { type: 'canada_match' }
+  | { type: 'venetian_prime' }
+  | {
+      type: 'robber_defense';
+      robberName: string;
+      whileDriving: boolean;
+      question: QuizQuestion;
+    }
   | {
       type: 'bank_crisis';
       crisisKind: 'cyber_attack' | 'collapse';

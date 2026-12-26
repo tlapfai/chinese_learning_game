@@ -220,7 +220,7 @@ export function DogManQuizModal({ state, onFinishRound, onClose }: DogManQuizMod
     <ModalFrame maxWidthClass="max-w-2xl">
       <ModalHeader
         bgClass="bg-gradient-to-r from-blue-700 via-orange-500 to-amber-500"
-        title="🐶 Dog Man 漫畫書店 · Dog Man Comic Club"
+        title="🐶 Dog Man 漫畫店 · Dog Man Comic Club"
         onClose={onClose}
         disableClose={isLocked}
       />

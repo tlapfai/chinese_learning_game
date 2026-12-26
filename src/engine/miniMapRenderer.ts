@@ -257,19 +257,25 @@ export function drawOpenWorldMiniMap(
       policeBld.h * sy + 2
     );
   }
-  const dogManBld = CITY_BUILDINGS.find((b) => b.id === 'dogman_comic_club');
-  if (dogManBld) {
-    const dmx = (dogManBld.x + dogManBld.w / 2) * sx;
-    const dmy = (dogManBld.y + dogManBld.h / 2) * sy;
-    ctx.fillStyle = '#ea580c';
-    ctx.strokeStyle = '#facc15';
+  const specialMarkers: { id: string; bg: string; border: string; icon: string }[] = [
+    { id: 'dogman_comic_club', bg: '#ea580c', border: '#facc15', icon: '🐶' },
+    { id: 'macau_canada_match', bg: '#dc2626', border: '#ffffff', icon: '🍁' },
+    { id: 'venetian_macau', bg: '#d97706', border: '#fef08a', icon: '🏛️' },
+  ];
+  for (const sm of specialMarkers) {
+    const bld = CITY_BUILDINGS.find((b) => b.id === sm.id);
+    if (!bld) continue;
+    const cxm = (bld.x + bld.w / 2) * sx;
+    const cym = (bld.y + bld.h / 2) * sy;
+    ctx.fillStyle = sm.bg;
+    ctx.strokeStyle = sm.border;
     ctx.lineWidth = 1.2;
-    ctx.fillRect(dogManBld.x * sx - 1.5, dogManBld.y * sy - 1.5, dogManBld.w * sx + 3, dogManBld.h * sy + 3);
-    ctx.strokeRect(dogManBld.x * sx - 1.5, dogManBld.y * sy - 1.5, dogManBld.w * sx + 3, dogManBld.h * sy + 3);
+    ctx.fillRect(bld.x * sx - 1.5, bld.y * sy - 1.5, bld.w * sx + 3, bld.h * sy + 3);
+    ctx.strokeRect(bld.x * sx - 1.5, bld.y * sy - 1.5, bld.w * sx + 3, bld.h * sy + 3);
     ctx.font = 'bold 8px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🐶', dmx, dmy);
+    ctx.fillText(sm.icon, cxm, cym);
   }
 
   for (const lm of LANDMARK_ART_LIST) {

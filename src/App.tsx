@@ -99,6 +99,7 @@ import { ArrestQuizModal } from './components/ArrestQuizModal';
 import { AutoShopModal } from './components/AutoShopModal';
 import { BankCrisisModal } from './components/BankCrisisModal';
 import { BankModal } from './components/BankModal';
+import { CanadaMatchModal } from './components/CanadaMatchModal';
 import { CareerModal } from './components/CareerModal';
 import { CityRadioBar } from './components/CityRadioBar';
 import { CivicProjectsModal } from './components/CivicProjectsModal';
@@ -121,6 +122,7 @@ import { PokedexModal } from './components/PokedexModal';
 import { QuizModal } from './components/QuizModal';
 import { RadicalAssembleModal } from './components/RadicalAssembleModal';
 import { RestaurantModal } from './components/RestaurantModal';
+import { RobberDefenseModal } from './components/RobberDefenseModal';
 import { SchoolDonateModal } from './components/SchoolDonateModal';
 import { ShopManageModal } from './components/ShopManageModal';
 import { SideJobModal } from './components/SideJobModal';
@@ -129,6 +131,7 @@ import { StationeryModal } from './components/StationeryModal';
 import { TransitStopModal } from './components/TransitStopModal';
 import { TypoFixModal } from './components/TypoFixModal';
 import { VehicleShopModal } from './components/VehicleShopModal';
+import { VenetianPrimeModal } from './components/VenetianPrimeModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { WelcomeModal } from './components/WelcomeModal';
 import { isAnyWrongAnswerLockActive } from './hooks/useWrongAnswerLock';
@@ -379,7 +382,7 @@ export default function App() {
     recklessCount: 0,
   });
 
-  // Activate Quiz Shield automatically whenever player is answering a Chinese/English quiz or crisis modal!
+  // Activate Quiz Shield automatically whenever player is answering a Chinese/English/Math quiz or crisis modal!
   useEffect(() => {
     const isQuizShieldModal =
       modal.type === 'quiz' ||
@@ -393,6 +396,9 @@ export default function App() {
       modal.type === 'sidejob_ambulance' ||
       modal.type === 'sidejob_icecream' ||
       modal.type === 'dogman_quiz' ||
+      modal.type === 'canada_match' ||
+      modal.type === 'venetian_prime' ||
+      modal.type === 'robber_defense' ||
       modal.type === 'bank_crisis';
     playerRef.current.shieldActive = isQuizShieldModal;
   }, [modal.type]);
@@ -420,26 +426,22 @@ export default function App() {
   const applyLocalRobbery = useCallback(
     (robberName: string, whileDriving: boolean) => {
       if (playerRef.current.shieldActive) return;
-      playerRef.current.robberImmunitySec = 4.5;
-      const res = applyRobberSnatch();
-      playSFX('alarm', stateRef.current.soundOn);
-      if (res.lost > 0) {
-        const pouchNote = res.pouchProtected ? '（🛡️ 防盜腰包幫你保住一半現金！）' : '';
-        const msg = whileDriving
-          ? `💰 小心！開車也被小偷順手摸走 🪙 ${res.lost}${pouchNote}，快去香港銀行或 ATM 存錢！`
-          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}${pouchNote}！快去香港銀行或 ATM 存錢，或到文具店買防盜腰包！`;
-        showToast(msg);
-        speakCantonese(
-          whileDriving
-            ? `小心！開車都被小偷摸走咗${res.lost}個金幣！快去香港銀行或者ATM存錢！`
-            : `哎呀！被小偷搶走咗${res.lost}個金幣！快去香港銀行或者ATM存錢！`,
-          stateRef.current.soundOn
-        );
-      } else {
+      playerRef.current.robberImmunitySec = 6.0;
+      if (stateRef.current.coins <= 0) {
+        playSFX('bonk', stateRef.current.soundOn);
         showToast(`😄 小偷翻了翻口袋發現你身上沒有現金，只好空手溜走了！`);
+        return;
       }
+      playSFX('alarm', stateRef.current.soundOn);
+      const question = buildArrestQuestion(stateRef.current.gradeLevel);
+      setModal({
+        type: 'robber_defense',
+        robberName,
+        whileDriving,
+        question,
+      });
     },
-    [applyRobberSnatch, showToast, stateRef]
+    [showToast, stateRef]
   );
 
   const wasDayRef = useRef<boolean>(true);
@@ -1395,7 +1397,8 @@ export default function App() {
         if (
           modal.type === 'arrest_quiz' ||
           modal.type === 'inspector_quiz' ||
-          modal.type === 'bank_crisis'
+          modal.type === 'bank_crisis' ||
+          modal.type === 'robber_defense'
         )
           return;
         if (isAnyWrongAnswerLockActive()) return;
@@ -2346,6 +2349,14 @@ export default function App() {
       }
       if (b.kind === 'dogman_club') {
         setModal({ type: 'dogman_quiz' });
+        return;
+      }
+      if (b.kind === 'canada_match') {
+        setModal({ type: 'canada_match' });
+        return;
+      }
+      if (b.kind === 'venetian_prime') {
+        setModal({ type: 'venetian_prime' });
         return;
       }
       if (b.kind === 'helipad') {
@@ -3742,6 +3753,65 @@ export default function App() {
                   : `💥 答錯題目！銀行倒閉風暴導致損失 🪙 ${modal.pendingLost}，目前存款結餘 🪙 ${rem}。`
               );
             }
+          }}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'robber_defense' && (
+        <RobberDefenseModal
+          robberName={modal.robberName}
+          whileDriving={modal.whileDriving}
+          currentCoins={state.coins}
+          question={modal.question}
+          soundOn={state.soundOn}
+          onResolve={(saved) => {
+            playerRef.current.robberImmunitySec = 5.5;
+            if (saved) {
+              recordMastery(modal.question.trackChar, true, 2200);
+              showToast(
+                `🛡️ 防盜成功！答對中文題嚇退「${modal.robberName}」，隨身現金 🪙 ${stateRef.current.coins} 毫髮無損！`
+              );
+              return { lost: 0, pouchProtected: false };
+            }
+            recordMastery(modal.question.trackChar, false, 2200);
+            const res = applyRobberSnatch();
+            const pouchNote = res.pouchProtected ? '（🛡️ 防盜腰包幫你保住一半現金！）' : '';
+            showToast(
+              modal.whileDriving
+                ? `💰 答錯了！開車也被小偷摸走 🪙 ${res.lost}${pouchNote}，快去香港銀行或 ATM 存錢！`
+                : `💰 答錯了！被「${modal.robberName}」偷走 🪙 ${res.lost}${pouchNote}，快去香港銀行或 ATM 存錢！`
+            );
+            return res;
+          }}
+          onClose={() => {
+            playerRef.current.robberImmunitySec = 5.5;
+            closeModal();
+          }}
+        />
+      )}
+
+      {modal.type === 'canada_match' && (
+        <CanadaMatchModal
+          soundOn={state.soundOn}
+          onFinishRound={(res) => {
+            addCoins(res.coinsEarned);
+            showToast(
+              `🍁 加拿大城市配對完成！答對 ${res.correctCount}/10 題，獲得 +🪙 ${res.coinsEarned}！`
+            );
+          }}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'venetian_prime' && (
+        <VenetianPrimeModal
+          soundOn={state.soundOn}
+          onFinishRound={(res) => {
+            addCoins(res.coinsEarned);
+            showToast(
+              `🏛️ 威尼斯人質數挑戰完成！答對 ${res.correctCount}/10 題，獲得 +🪙 ${res.coinsEarned}！`
+            );
           }}
           onClose={closeModal}
         />

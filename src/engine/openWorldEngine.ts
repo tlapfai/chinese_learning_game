@@ -2024,6 +2024,10 @@ export function detectNearbyPrompt(
         label = `🏫 進入「${b.name}」（捐款永久擴建油蔴地天主教小學）`;
       } else if (b.kind === 'dogman_club') {
         label = `🐶 進入「${b.name}」（Dog Man 英文漫畫問答挑戰！）`;
+      } else if (b.kind === 'canada_match') {
+        label = `🍁 進入「${b.name}」（加拿大城市英文配對：猜省／區！）`;
+      } else if (b.kind === 'venetian_prime') {
+        label = `🏛️ 進入「${b.name}」（判斷 150 以內數字是否質數！）`;
       } else if (b.kind === 'helipad') {
         label = `🚁 使用「${b.name}」（起降觀光直升機飛越港澳）`;
       } else if (b.kind === 'ferry_booth') {

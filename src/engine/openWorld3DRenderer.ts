@@ -1712,7 +1712,9 @@ export class OpenWorld3DRenderer {
           b.kind === 'fruit' ||
           b.kind === 'clothing' ||
           b.kind === 'stationery' ||
-          b.kind === 'dogman_club'
+          b.kind === 'dogman_club' ||
+          b.kind === 'canada_match' ||
+          b.kind === 'venetian_prime'
         ) {
           const awning = new THREE.Mesh(
             new THREE.BoxGeometry(b.w - 14, 3.5, 14),
@@ -1757,6 +1759,61 @@ export class OpenWorld3DRenderer {
           });
           comicBubble.sprite.position.set(cx + b.w * 0.3, h + 28, cz - 18);
           this.scene.add(comicBubble.sprite);
+        }
+
+        // Canada City Match (Macau Peninsula): Red-White-Red Canadian Flag Roof & Maple Badge
+        if (b.kind === 'canada_match') {
+          const whiteMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
+          const redMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
+          const centerStripe = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.46, 3.2, b.h - 10), whiteMat);
+          centerStripe.position.set(cx, 2.8 + h + 7.2, cz);
+          const maplePillar = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 4, 8), redMat);
+          maplePillar.position.set(cx, 2.8 + h + 10, cz - 12);
+          this.scene.add(centerStripe, maplePillar);
+
+          const mapleBadge = new DynamicLabelSprite(256, 72, false);
+          mapleBadge.update('🍁 CANADA QUIZ!', '#ffffff', '#dc2626', '#b91c1c', 74, 20, {
+            fontSize: 28,
+            borderWidth: 8,
+            radius: 24,
+          });
+          mapleBadge.sprite.position.set(cx, h + 30, cz - 18);
+          this.scene.add(mapleBadge.sprite);
+        }
+
+        // Venetian Macau (Cotai): Grand Golden Dome, Twin Renaissance Towers & Canal Blue Accent
+        if (b.kind === 'venetian_prime') {
+          const goldMat = new THREE.MeshStandardMaterial({
+            color: '#facc15',
+            metalness: 0.35,
+            roughness: 0.35,
+          });
+          const canalMat = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.25 });
+          const creamMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.5 });
+
+          const crownTrim = new THREE.Mesh(new THREE.BoxGeometry(b.w + 10, 4.5, b.h + 10), goldMat);
+          crownTrim.position.set(cx, 2.8 + h + 7, cz);
+          const grandDome = new THREE.Mesh(
+            new THREE.SphereGeometry(34, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+            goldMat
+          );
+          grandDome.position.set(cx, 2.8 + h + 9, cz - 12);
+          const leftTower = new THREE.Mesh(new THREE.BoxGeometry(26, 26, 26), creamMat);
+          leftTower.position.set(cx - b.w * 0.36, 2.8 + h + 20, cz - 16);
+          const rightTower = new THREE.Mesh(new THREE.BoxGeometry(26, 26, 26), creamMat);
+          rightTower.position.set(cx + b.w * 0.36, 2.8 + h + 20, cz - 16);
+          const canalRibbon = new THREE.Mesh(new THREE.BoxGeometry(b.w - 24, 1.5, 16), canalMat);
+          canalRibbon.position.set(cx, 1.8, b.y + b.h + 9);
+          this.scene.add(crownTrim, grandDome, leftTower, rightTower, canalRibbon);
+
+          const primeBanner = new DynamicLabelSprite(280, 72, false);
+          primeBanner.update('🔢 PRIME ≤ 150', '#fef08a', '#b45309', '#78350f', 78, 20, {
+            fontSize: 28,
+            borderWidth: 8,
+            radius: 24,
+          });
+          primeBanner.sprite.position.set(cx, h + 52, cz - 12);
+          this.scene.add(primeBanner.sprite);
         }
       }
 
@@ -2269,6 +2326,10 @@ export class OpenWorld3DRenderer {
         subText = '✈️ 啟德 ⇄ 赤臘角 · $100';
       } else if (b.kind === 'dogman_club') {
         subText = '📖 Dog Man Comic Club · 英文問答';
+      } else if (b.kind === 'canada_match') {
+        subText = '🍁 Canada Cities · 英文省區配對';
+      } else if (b.kind === 'venetian_prime') {
+        subText = '🔢 150 以內質數智慧挑戰';
       }
 
       if (subText) {
