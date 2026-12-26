@@ -116,37 +116,6 @@ export const SCHOOL_EXPANSION_STAGES: SchoolExpansionStage[] = [
   },
 ];
 
-export interface BodyguardPackageDef {
-  id: 'temp_10m' | 'permanent_vip';
-  name: string;
-  icon: string;
-  cost: number;
-  durationMs: number;
-  permanent: boolean;
-  desc: string;
-}
-
-export const BODYGUARD_PACKAGES: BodyguardPackageDef[] = [
-  {
-    id: 'temp_10m',
-    name: '金牌西裝保鑣（10 分鐘合約）',
-    icon: '🕶️',
-    cost: 1500,
-    durationMs: 10 * 60 * 1000,
-    permanent: false,
-    desc: '聘請西裝私人保鑣貼身跟隨（會一同上下車與登船），10 分鐘內見條紋衣小偷靠近即刻上前嚇跑！',
-  },
-  {
-    id: 'permanent_vip',
-    name: '終身尊貴私人保鑣（永久合約）',
-    icon: '🛡️',
-    cost: 6000,
-    durationMs: 0,
-    permanent: true,
-    desc: '一次付清永久隨行！無論穿任何職業制服（郵差、大廚、機師等）都能安心攜帶巨款暢遊港澳！',
-  },
-];
-
 export interface HouseUpgradeDef {
   id: HouseUpgradeId;
   name: string;

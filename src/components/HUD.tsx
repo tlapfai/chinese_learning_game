@@ -2,7 +2,7 @@ import { useState, type MutableRefObject } from 'react';
 import { getCareerById } from '../data/careers';
 import { DISTRICTS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
-import { getCareerMasteryLevel, getSchoolQuizMultiplier, hasActiveBodyguard } from '../engine/economyEngine';
+import { getCareerMasteryLevel, getSchoolQuizMultiplier } from '../engine/economyEngine';
 import {
   QUICK_CHAT_BUBBLES,
   type PeerConnStatus,
@@ -81,6 +81,7 @@ interface HUDProps {
   onOpenPokedex: () => void;
   onStartReview: () => void;
   onToggleSound: () => void;
+  onToggleVoiceLang: () => void;
   onOpenParent: () => void;
 }
 
@@ -141,6 +142,7 @@ export function HUD({
   onOpenPokedex,
   onStartReview,
   onToggleSound,
+  onToggleVoiceLang,
   onOpenParent,
 }: HUDProps) {
   const [miniMapCollapsed, setMiniMapCollapsed] = useState(false);
@@ -148,7 +150,6 @@ export function HUD({
 
   const career = getCareerById(state.career);
   const masteryLv = getCareerMasteryLevel(state.careerExp?.[state.career] ?? 0);
-  const hasGuard = hasActiveBodyguard(state);
   const hasAntiTheftPouch = (state.inventory?.anti_theft_pouch ?? 0) > 0;
   const schoolBonusPct = Math.round((getSchoolQuizMultiplier(state.schoolStage ?? 0) - 1) * 100);
   const isNight = dayTime >= 0.72 || dayTime < 0.18;
@@ -305,15 +306,6 @@ export function HUD({
               {state.collectedRadicalIds.length}/{GOLDEN_RADICALS.length}
             </span>
           </div>
-
-          {hasGuard && (
-            <div
-              className="bg-slate-900 text-amber-300 border border-amber-400 text-[10px] font-black px-2 py-1 rounded-xl"
-              title="西裝私人保鑣貼身護駕中，見小偷即刻嚇跑！"
-            >
-              🕶️ 保鑣護駕
-            </div>
-          )}
 
           {hasAntiTheftPouch && (
             <div
@@ -481,6 +473,21 @@ export function HUD({
                 {reviewCount}
               </span>
             )}
+          </button>
+
+          <button
+            id="hud-lang-toggle"
+            type="button"
+            onClick={onToggleVoiceLang}
+            className={`btn-3d font-black rounded-2xl px-2.5 py-2 text-xs sm:text-sm flex items-center gap-1 border-2 cursor-pointer ${
+              state.voiceLang === 'zh-TW'
+                ? 'bg-amber-500 text-white border-amber-200'
+                : 'bg-white text-slate-800 border-slate-300'
+            }`}
+            title="隨時切換語音：廣東話（香港）⇄ 國語（台灣）"
+          >
+            <span>🗣️</span>
+            <span>{state.voiceLang === 'zh-TW' ? '國語(台)' : '廣東話'}</span>
           </button>
 
           <button

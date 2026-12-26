@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { normalizeRoomCode, type PeerConnStatus } from '../engine/multiplayerEngine';
-import type { GradeLevel, MultiplayerMode } from '../types/game';
+import type { GradeLevel, MultiplayerMode, VoiceLang } from '../types/game';
 
 interface WelcomeModalProps {
   mpMode: MultiplayerMode;
   peerStatus: PeerConnStatus;
   peerDetail: string;
   roomCode: string;
+  voiceLang: VoiceLang;
   initialInviteCode?: string;
   onSelectSolo: () => void;
   onCreateHostRoom: () => void;
   onJoinRoom: (code: string, preferRelay?: boolean) => void;
+  onSetVoiceLang: (lang: VoiceLang) => void;
   onStart: (grade: GradeLevel) => void;
 }
 
@@ -19,10 +21,12 @@ export function WelcomeModal({
   peerStatus,
   peerDetail,
   roomCode,
+  voiceLang,
   initialInviteCode = '',
   onSelectSolo,
   onCreateHostRoom,
   onJoinRoom,
+  onSetVoiceLang,
   onStart,
 }: WelcomeModalProps) {
   const normalizedInvite = normalizeRoomCode(initialInviteCode);
@@ -76,6 +80,32 @@ export function WelcomeModal({
           <h1 className="text-xl sm:text-3xl font-black tracking-wide">
             中文小偵探：港澳大冒險
           </h1>
+          <div className="mt-2 inline-flex items-center gap-1.5 bg-white/20 backdrop-blur-sm rounded-2xl p-1 border border-white/30">
+            <button
+              id="welcome-lang-yue"
+              type="button"
+              onClick={() => onSetVoiceLang('yue-HK')}
+              className={`rounded-xl px-3 py-1 text-xs font-black cursor-pointer transition ${
+                voiceLang === 'yue-HK'
+                  ? 'bg-white text-sky-900 shadow'
+                  : 'text-white hover:bg-white/15'
+              }`}
+            >
+              🇭🇰 廣東話
+            </button>
+            <button
+              id="welcome-lang-tw"
+              type="button"
+              onClick={() => onSetVoiceLang('zh-TW')}
+              className={`rounded-xl px-3 py-1 text-xs font-black cursor-pointer transition ${
+                voiceLang === 'zh-TW'
+                  ? 'bg-white text-sky-900 shadow'
+                  : 'text-white hover:bg-white/15'
+              }`}
+            >
+              🇹🇼 國語（台灣）
+            </button>
+          </div>
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto nice-scroll space-y-4">
@@ -238,7 +268,7 @@ export function WelcomeModal({
             <div className="flex items-start gap-2">
               <span className="text-base leading-none">🚨</span>
               <span>
-                真實駕駛與防盜規則：所有車輛與船隻具備<strong>實體碰撞無法穿透</strong>；非警察玩家即使開車或騎單車撞到小偷也<strong>照樣會被偷錢</strong>，快去<strong>香港銀行或 ATM</strong> 存錢、購買<strong>防盜腰包</strong>或僱用<strong>私人保鑣</strong>！
+                真實駕駛與理財規則：所有車輛與船隻具備<strong>實體碰撞無法穿透</strong>；非警察玩家即使開車或騎單車撞到小偷也<strong>照樣會被偷錢</strong>，可購買<strong>防盜腰包</strong>或存入<strong>香港銀行（年利率 7% 每日轉白天派息，但需留意網絡攻擊／倒閉風險）</strong>！
               </span>
             </div>
           </div>

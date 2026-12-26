@@ -68,12 +68,13 @@ export function BankModal({
 
   const parsedCustom = Math.max(0, Math.floor(Number(customAmt) || 0));
   const parsedTransfer = Math.max(0, Math.floor(Number(transferAmt) || 0));
+  const estDailyInterest = (state.bankBalance * 0.07) / 365;
 
   return (
     <ModalFrame>
       <ModalHeader
         bgClass="bg-teal-700"
-        title={`🏦 ${sourceName}（每任務派息 ${ratePct}%）`}
+        title={`🏦 ${sourceName}（年利率 ${ratePct}% · 每日轉白天派息）`}
         onClose={onClose}
       />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-teal-50/40 space-y-4">
@@ -85,16 +86,23 @@ export function BankModal({
             </div>
           </div>
           <div className="bg-white border-2 border-teal-400 rounded-2xl p-3.5 text-center">
-            <div className="text-xs font-bold text-teal-600">香港銀行安全存款</div>
+            <div className="text-xs font-bold text-teal-600">香港銀行存款（年利率 {ratePct}%）</div>
             <div data-testid="bank-balance" className="text-2xl font-black text-teal-800">
               🏦 {state.bankBalance}
+            </div>
+            <div className="text-[10px] font-bold text-teal-700 mt-0.5">
+              每日轉白天派息：{estDailyInterest.toFixed(2)} 🪙（存款×7%÷365）
             </div>
           </div>
         </div>
 
+        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-3 text-xs font-bold text-rose-900 leading-relaxed">
+          ⚠️ <strong>銀行風險提示</strong>：每日轉到白天會按「存款 × 7% × 1/365」派發利息（不足 1 元會自動累積，滿 1 元入帳）；但銀行亦有機會遭遇 <strong>網絡攻擊（Cyber Attack）</strong> 或 <strong>倒閉危機</strong>，可能令玩家失去部分或全部存款！建議分散資金投資物業或商鋪。
+        </div>
+
         <div className="bg-white border-2 border-teal-200 rounded-2xl p-3.5 space-y-2.5">
           <div className="text-xs font-black text-teal-900">
-            💰 辦理存款（銀行存款完全安全防小偷，完成任務自動派發 {ratePct}% 利息）
+            💰 辦理存款（防街頭小偷，每日轉白天按年利率 {ratePct}% ÷ 365 派息）
           </div>
           <div className="grid grid-cols-4 gap-2">
             {[10, 20, 50].map((v) => (

@@ -330,7 +330,6 @@ export type ReliableNetMessage =
       savedHouseVehicles: SavedHouseVehicle[];
       activePetId?: import('../types/game').PetId | null;
       activeTrail?: import('../types/game').DrivingTrailId;
-      hasBodyguard?: boolean;
     }
   | {
       type: 'world_full';

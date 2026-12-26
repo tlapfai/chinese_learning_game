@@ -1,3 +1,5 @@
+import type { VoiceLang } from '../types/game';
+
 export type SfxKind = 'correct' | 'bonk' | 'coin' | 'magic' | 'win' | 'alarm';
 
 let audioCtx: AudioContext | null = null;
@@ -5,6 +7,69 @@ let mobileUnlocked = false;
 let activeWaitTimer: ReturnType<typeof setTimeout> | null = null;
 let activeSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 let activeSpeechId = 0;
+let activeVoiceLang: VoiceLang = 'yue-HK';
+
+export function setVoiceLang(lang: VoiceLang): void {
+  activeVoiceLang = lang === 'zh-TW' ? 'zh-TW' : 'yue-HK';
+}
+
+export function getVoiceLang(): VoiceLang {
+  return activeVoiceLang;
+}
+
+/**
+ * Lightly adapts Cantonese colloquial sentences for natural Taiwan Mandarin (國語)
+ * playback while leaving single-character / short 2-char quiz targets untouched.
+ */
+function adaptTextForVoice(text: string, lang: VoiceLang): string {
+  if (lang !== 'zh-TW' || text.length <= 2) return text;
+  const replacements: [RegExp, string][] = [
+    [/我哋/g, '我們'],
+    [/你哋/g, '你們'],
+    [/佢哋/g, '他們'],
+    [/邊度/g, '哪裡'],
+    [/幾多/g, '多少'],
+    [/點解/g, '為什麼'],
+    [/點樣/g, '怎麼'],
+    [/呢個/g, '這個'],
+    [/嗰個/g, '那個'],
+    [/呢度/g, '這裡'],
+    [/嗰度/g, '那裡'],
+    [/唔該/g, '請問'],
+    [/唔見咗/g, '不見了'],
+    [/唔夠/g, '不夠'],
+    [/唔好/g, '不要'],
+    [/唔係/g, '不是'],
+    [/有冇/g, '有沒有'],
+    [/可唔可以/g, '可不可以'],
+    [/好味/g, '好吃'],
+    [/答啱/g, '答對'],
+    [/揸車/g, '開車'],
+    [/架車/g, '這台車'],
+    [/落車/g, '下車'],
+    [/快啲/g, '快點'],
+    [/慢慢嚟/g, '慢慢來'],
+    [/補充返啲/g, '補充一些'],
+    [/返去/g, '回去'],
+    [/嘅/g, '的'],
+    [/喺/g, '在'],
+    [/咗/g, '了'],
+    [/佢/g, '他'],
+    [/畀/g, '給'],
+    [/睇/g, '看'],
+    [/嚟/g, '來'],
+    [/攞/g, '拿'],
+    [/揀/g, '選'],
+    [/搵/g, '找'],
+    [/撳/g, '按'],
+    [/唔/g, '不'],
+  ];
+  let out = text;
+  for (const [re, sub] of replacements) {
+    out = out.replace(re, sub);
+  }
+  return out;
+}
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -47,7 +112,7 @@ export function unlockAudioForMobile(): void {
       window.speechSynthesis.getVoices();
       const primer = new SpeechSynthesisUtterance('');
       primer.volume = 0;
-      primer.lang = 'zh-HK';
+      primer.lang = activeVoiceLang === 'zh-TW' ? 'zh-TW' : 'zh-HK';
       window.speechSynthesis.speak(primer);
     } catch {
       // ignore primer errors
@@ -147,13 +212,23 @@ export function stopSpeech(): void {
   }
 }
 
-function pickCantoneseVoice(): SpeechSynthesisVoice | null {
+function pickVoiceForLang(lang: VoiceLang): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
+  if (lang === 'zh-TW') {
+    return (
+      voices.find((v) => /zh[-_]TW/i.test(v.lang)) ||
+      voices.find((v) => /taiwan|meijia|hsiaochen|yating|zhiwei|國語/i.test(v.name)) ||
+      voices.find((v) => /cmn|zh[-_]CN|zh[-_]Hans/i.test(v.lang)) ||
+      voices.find((v) => /zh/i.test(v.lang)) ||
+      null
+    );
+  }
   return (
     voices.find((v) => /zh[-_]HK/i.test(v.lang)) ||
     voices.find((v) => /yue/i.test(v.lang)) ||
+    voices.find((v) => /cantonese|sinji|廣東話|粵/i.test(v.name)) ||
     voices.find((v) => /zh[-_]TW/i.test(v.lang)) ||
     voices.find((v) => /zh/i.test(v.lang)) ||
     null
@@ -161,8 +236,8 @@ function pickCantoneseVoice(): SpeechSynthesisVoice | null {
 }
 
 /**
- * Speaks Cantonese text with an anti-freeze fallback timeout so Chrome and
- * iPad Safari never hang even when SpeechSynthesisUtterance.onend fails to fire.
+ * Speaks text in the currently selected language (Hong Kong Cantonese or Taiwan Mandarin)
+ * with an anti-freeze fallback timeout so Chrome and iPad Safari never hang.
  */
 export function speakCantonese(
   text: string,
@@ -197,13 +272,15 @@ export function speakCantonese(
 
   try {
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = pickCantoneseVoice();
+    const lang = activeVoiceLang;
+    const spoken = adaptTextForVoice(text, lang);
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    const voice = pickVoiceForLang(lang);
     if (voice) utterance.voice = voice;
-    utterance.lang = 'zh-HK';
+    utterance.lang = lang === 'zh-TW' ? 'zh-TW' : 'zh-HK';
     utterance.rate = 0.94;
 
-    const estimatedFallbackMs = Math.min(7000, Math.max(2400, text.length * 240 + 1800));
+    const estimatedFallbackMs = Math.min(7000, Math.max(2400, spoken.length * 240 + 1800));
     safetyTimer = setTimeout(done, estimatedFallbackMs);
     activeSafetyTimer = safetyTimer;
 
@@ -225,7 +302,7 @@ export function speakCantonese(
 }
 
 /**
- * Reusable "Speak Answer in Cantonese, Then Wait Exactly 2 Seconds" controller.
+ * Reusable "Speak Answer in selected voice language, Then Wait Exactly 2 Seconds" controller.
  * Includes anti-freeze fallback if speechSynthesis never fires onend.
  */
 export function speakThenWait2s(
@@ -271,13 +348,15 @@ export function speakThenWait2s(
 
   try {
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = pickCantoneseVoice();
+    const lang = activeVoiceLang;
+    const spoken = adaptTextForVoice(text, lang);
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    const voice = pickVoiceForLang(lang);
     if (voice) utterance.voice = voice;
-    utterance.lang = 'zh-HK';
+    utterance.lang = lang === 'zh-TW' ? 'zh-TW' : 'zh-HK';
     utterance.rate = 0.94;
 
-    const speechFallbackMs = Math.min(6200, Math.max(2000, text.length * 230 + 1500));
+    const speechFallbackMs = Math.min(6200, Math.max(2000, spoken.length * 230 + 1500));
     activeSafetyTimer = setTimeout(startPostSpeechDelay, speechFallbackMs);
 
     utterance.onend = startPostSpeechDelay;

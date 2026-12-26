@@ -407,10 +407,11 @@ export type LandmarkKind =
   | 'pet_shop'
   | 'gacha_kiosk'
   | 'school_donate'
-  | 'bodyguard'
   | 'helipad'
   | 'ferry_booth'
   | 'toll_gate';
+
+export type VoiceLang = 'yue-HK' | 'zh-TW';
 
 export interface CityBuilding {
   id: string;
@@ -809,6 +810,7 @@ export interface GameState {
   careerExp: Partial<Record<CareerId, number>>;
   ownedUniforms: CareerId[];
   soundOn: boolean;
+  voiceLang: VoiceLang;
   unlockAllCareers: boolean;
   showDpad: boolean;
   equipped: EquippedGear;
@@ -820,14 +822,14 @@ export interface GameState {
   savedHouseVehicles: SavedHouseVehicle[];
   ownedShops: Record<string, OwnedShopState>;
   inventory: Record<StationeryItemId, number>;
+  skipPassBoughtToday: number;
+  bankInterestFrac: number;
   factionRep: Record<FactionId, number>;
   cleanedGraffitiIds: string[];
   collectedRadicalIds: string[];
   claimedRadicalMilestones: number[];
   civicProjects: CivicProjectId[];
   schoolStage: number; // 0..3 (1=數碼圖書館, 2=室內運動場, 3=校園天文台)
-  bodyguardExpiresAt: number; // timestamp ms; > Date.now() means active
-  bodyguardPermanent: boolean;
   bridgeTollDividend: number;
   ownedPets: Record<string, OwnedPetState>;
   activePetId: PetId | null;
@@ -919,7 +921,6 @@ export type ActiveModal =
   | { type: 'inspector_quiz' }
   | { type: 'transit_stop'; stopId: string; mode: TransitMode }
   | { type: 'ferry'; fromBuildingId: string }
-  | { type: 'bodyguard_agency' }
   | { type: 'school_donate' }
   | { type: 'helipad' }
   | { type: 'typo_fix'; buildingId: string; target: TypoTarget }

@@ -832,15 +832,15 @@ export function buildRoadRoute(
       if (from === 'kowloon' && to === 'hk_island') pts.push({ x: 1400, y: 1900 }, { x: 1400, y: 2060 });
       if (from === 'kowloon' && to === 'tsingyi') pts.push({ x: 2700, y: 1000 }, { x: bridgeTY.x + bridgeTY.w - 20, y: 1000 });
       if (from === 'tsingyi' && to === 'kowloon') pts.push({ x: bridgeTY.x + bridgeTY.w - 20, y: 1000 }, { x: 2700, y: 1000 });
-      if (from === 'tsingyi' && to === 'nt') pts.push({ x: 5210, y: 950 }, { x: 5680, y: 950 });
-      if (from === 'nt' && to === 'tsingyi') pts.push({ x: 5680, y: 950 }, { x: 5210, y: 950 });
+      if (from === 'tsingyi' && to === 'nt') pts.push({ x: 5210, y: 980 }, { x: 5680, y: 980 });
+      if (from === 'nt' && to === 'tsingyi') pts.push({ x: 5680, y: 980 }, { x: 5210, y: 980 });
       if (from === 'tsingyi' && to === 'lantau') pts.push({ x: 4520, y: 1765 }, { x: 4520, y: 2235 });
       if (from === 'lantau' && to === 'tsingyi') pts.push({ x: 4520, y: 2235 }, { x: 4520, y: 1765 });
       if (from === 'lantau' && to === 'cotai') {
-        pts.push({ x: 4960, y: 2980 }, { x: 4960, y: 3600 }, { x: 7480, y: 3600 }, { x: 9600, y: 3600 });
+        pts.push({ x: 5110, y: 2960 }, { x: 5110, y: 3600 }, { x: 7480, y: 3600 }, { x: 9600, y: 3600 });
       }
       if (from === 'cotai' && to === 'lantau') {
-        pts.push({ x: 9600, y: 3600 }, { x: 7480, y: 3600 }, { x: 4960, y: 3600 }, { x: 4960, y: 2980 });
+        pts.push({ x: 9600, y: 3600 }, { x: 7480, y: 3600 }, { x: 5110, y: 3600 }, { x: 5110, y: 2960 });
       }
       if (from === 'cotai' && to === 'macau_north') pts.push({ x: 10740, y: 3000 }, { x: 10740, y: 2380 });
       if (from === 'macau_north' && to === 'cotai') pts.push({ x: 10740, y: 2380 }, { x: 10740, y: 3000 });
@@ -1395,7 +1395,6 @@ export interface RobberTargetActor {
   shieldActive: boolean;
   isDriving: boolean;
   robberImmunitySec: number;
-  hasBodyguard?: boolean;
   isFastPostman?: boolean;
 }
 
@@ -1404,7 +1403,6 @@ export interface RobberTargetActor {
  * - Authoritative Host runs this across BOTH players (Solo = 1 actor, 2P = 2 actors).
  * - Driving NO LONGER grants robber immunity! Non-police players on bikes/cars/boats
  *   who touch a robber still get pickpocketed (with 4.5s immunity cooldown).
- * - Private Bodyguard (hasBodyguard) immediately steps up & scares robbers away!
  * - Police players (on foot OR in a vehicle) NEVER get stolen from — they trigger Arrest Quiz!
  * - Quiz Shield (shieldActive) strictly grants full immunity from robbery!
  */
@@ -1414,8 +1412,7 @@ export function updateRobbers(
   actors: RobberTargetActor[],
   onRobActor: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void,
   onPoliceTouchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void,
-  onRobberReleased: (robber: RobberEntity) => void,
-  onBodyguardRepel?: (robber: RobberEntity, actorId: 'local' | 'remote') => void
+  onRobberReleased: (robber: RobberEntity) => void
 ): void {
   for (const r of robbers) {
     r.cooldown = Math.max(0, r.cooldown - dt);
@@ -1457,42 +1454,10 @@ export function updateRobbers(
     }
     if (nearestPolice && nearestPolice.dist === 0) continue;
 
-    // 1b. Check Private Bodyguard deterrence (protects non-police player & scares robber away!)
-    let repelledByGuard = false;
-    for (const a of actors) {
-      if (a.isPolice || !a.hasBodyguard) continue;
-      const d = Math.hypot(a.x - r.x, a.y - r.y);
-      if (d < 108) {
-        const away = Math.atan2(r.y - a.y, r.x - a.x);
-        const pushSpd = r.cooldown <= 0 ? 48 : r.speed * 1.35 * dt;
-        const moved = moveWithWallSlide(
-          r.x,
-          r.y,
-          Math.cos(away) * pushSpd,
-          Math.sin(away) * pushSpd,
-          12,
-          false
-        );
-        r.x = moved.x;
-        r.y = moved.y;
-        r.walkPhase += dt * 13;
-        if (r.cooldown <= 0) {
-          r.cooldown = 8;
-          r.taunt = '哇！有西裝私人保鑣，快逃啊！';
-          r.tauntTimer = 3.5;
-          r.patrolIdx = (r.patrolIdx + 2) % r.patrol.length;
-          onBodyguardRepel?.(r, a.actorId);
-        }
-        repelledByGuard = true;
-        break;
-      }
-    }
-    if (repelledByGuard) continue;
-
     // 2. Check Civilian Robbery contact for EVERY non-police, non-shielded actor (BOTH ON FOOT AND DRIVING!)
     let robbedAnyone = false;
     for (const a of actors) {
-      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0 || a.hasBodyguard) continue;
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
       const d = Math.hypot(a.x - r.x, a.y - r.y);
       const hitRadius = a.isFastPostman
         ? a.isDriving
@@ -1539,7 +1504,7 @@ export function updateRobbers(
     // 4. Chase nearby unshielded civilian (even if riding bike/driving slow!)
     let chaseTarget: { actor: RobberTargetActor; dist: number } | null = null;
     for (const a of actors) {
-      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0 || a.hasBodyguard) continue;
+      if (a.isPolice || a.shieldActive || a.robberImmunitySec > 0) continue;
       const d = Math.hypot(a.x - r.x, a.y - r.y);
       const chaseRange = a.isFastPostman ? 95 : a.isDriving ? 135 : 175;
       if (r.cooldown <= 0 && d < chaseRange && (!chaseTarget || d < chaseTarget.dist)) {
@@ -2057,8 +2022,6 @@ export function detectNearbyPrompt(
         label = `🐾 進入「${b.name}」（領養識字寵物）`;
       } else if (b.kind === 'school_donate') {
         label = `🏫 進入「${b.name}」（捐款永久擴建油蔴地天主教小學）`;
-      } else if (b.kind === 'bodyguard') {
-        label = `🕶️ 進入「${b.name}」（僱用西裝私人保鑣防小偷）`;
       } else if (b.kind === 'helipad') {
         label = `🚁 使用「${b.name}」（起降觀光直升機飛越港澳）`;
       } else if (b.kind === 'ferry_booth') {

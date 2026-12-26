@@ -7,10 +7,10 @@ import type {
   MissionType,
 } from '../types/game';
 
-export function getBankInterestRate(career: CareerId): number {
-  if (career === 'banker') return 0.08;
-  if (career === 'pilot') return 0.07;
-  return 0.05;
+export const BANK_ANNUAL_RATE = 0.07;
+
+export function getBankInterestRate(_career?: CareerId): number {
+  return BANK_ANNUAL_RATE;
 }
 
 export function getCareerClearBonus(
@@ -85,8 +85,100 @@ export function getSchoolQuizMultiplier(schoolStage = 0): number {
   return 1.0;
 }
 
-export function hasActiveBodyguard(state: GameState, nowMs = Date.now()): boolean {
-  return Boolean(state.bodyguardPermanent || (state.bodyguardExpiresAt ?? 0) > nowMs);
+export type DawnBankEvent =
+  | { kind: 'none' }
+  | { kind: 'interest'; credited: number; exactDaily: number; carriedFrac: number; balance: number }
+  | { kind: 'cyber_attack'; lost: number; remaining: number }
+  | { kind: 'collapse'; lost: number; remaining: number; wipedAll: boolean };
+
+/**
+ * Triggered every in-game morning when transitioning to daytime:
+ * 1. Resets daily skip-pass purchase limit (max 3/day).
+ * 2. Evaluates bank risk events (Cyber Attack / Bank Collapse) or pays exact
+ *    daily interest = bankBalance * 7% * (1 / 365) with fractional carry.
+ */
+export function processDawnBankEvents(
+  prevState: GameState,
+  riskRoll?: number,
+  severityRoll?: number
+): { nextState: GameState; event: DawnBankEvent } {
+  const baseReset: GameState = {
+    ...prevState,
+    skipPassBoughtToday: 0,
+  };
+
+  if (prevState.bankBalance <= 0) {
+    return { nextState: baseReset, event: { kind: 'none' } };
+  }
+
+  const r = riskRoll ?? Math.random();
+  const sev = severityRoll ?? Math.random();
+
+  // 3% chance of sudden bank collapse (lose 75% - 100% of bank deposit!)
+  if (r < 0.03) {
+    const lossRatio = sev < 0.5 ? 1.0 : 0.75 + sev * 0.25;
+    const lost = Math.min(prevState.bankBalance, Math.max(1, Math.round(prevState.bankBalance * lossRatio)));
+    const remaining = Math.max(0, prevState.bankBalance - lost);
+    const wipedAll = remaining === 0;
+    const logMsg = wipedAll
+      ? `💥 銀行倒閉危機！失去全部存款 🪙 ${lost} → 結餘 0`
+      : `💥 銀行倒閉危機！損失 🪙 ${lost} → 結餘 ${remaining}`;
+    return {
+      nextState: {
+        ...baseReset,
+        bankBalance: remaining,
+        bankInterestFrac: wipedAll ? 0 : prevState.bankInterestFrac ?? 0,
+        bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
+      },
+      event: { kind: 'collapse', lost, remaining, wipedAll },
+    };
+  }
+
+  // 9% chance of Cyber Attack (lose 20% - 45% of bank deposit!)
+  if (r < 0.12) {
+    const lossRatio = 0.2 + sev * 0.25;
+    const lost = Math.min(prevState.bankBalance, Math.max(1, Math.round(prevState.bankBalance * lossRatio)));
+    const remaining = Math.max(0, prevState.bankBalance - lost);
+    const logMsg = `💻 銀行遭網絡攻擊（Cyber Attack）！損失 🪙 ${lost} → 結餘 ${remaining}`;
+    return {
+      nextState: {
+        ...baseReset,
+        bankBalance: remaining,
+        bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
+      },
+      event: { kind: 'cyber_attack', lost, remaining },
+    };
+  }
+
+  // Normal Dawn: Annual 7% interest paid daily = deposit * 7% * (1 / 365)
+  const exactDaily = prevState.bankBalance * BANK_ANNUAL_RATE * (1 / 365);
+  const totalAcc = (prevState.bankInterestFrac ?? 0) + exactDaily;
+  const credited = Math.floor(totalAcc);
+  const carriedFrac = totalAcc - credited;
+  const nextBalance = prevState.bankBalance + credited;
+  const nextLog =
+    credited > 0
+      ? [
+          `+${credited} 每日利息（年利率 7% × 1/365）→ 結餘 ${nextBalance}`,
+          ...prevState.bankLog,
+        ].slice(0, 15)
+      : prevState.bankLog;
+
+  return {
+    nextState: {
+      ...baseReset,
+      bankBalance: nextBalance,
+      bankInterestFrac: carriedFrac,
+      bankLog: nextLog,
+    },
+    event: {
+      kind: 'interest',
+      credited,
+      exactDaily,
+      carriedFrac,
+      balance: nextBalance,
+    },
+  };
 }
 
 export function resolveRewardCompletion(
@@ -148,24 +240,14 @@ export function resolveRewardCompletion(
     missionType === 'arrest' ? prevState.arrestCount + 1 : prevState.arrestCount;
   const nextStamina = Math.max(10, Math.round(prevState.stamina - (prevState.career === 'doctor' ? 2 : 4)));
 
-  const rate = getBankInterestRate(prevState.career);
-  const interestRatePct = Math.round(rate * 100);
-  let nextBankBalance = prevState.bankBalance + autoBanked;
+  const interestRatePct = Math.round(BANK_ANNUAL_RATE * 100);
+  const nextBankBalance = prevState.bankBalance + autoBanked;
   let nextBankLog = [...prevState.bankLog];
-  let interestEarned = 0;
+  const interestEarned = 0; // Bank interest is now paid daily at dawn (7% annual / 365)!
 
   if (autoBanked > 0) {
     nextBankLog = [
       `+${autoBanked} 郵差自動入帳（防盜 50%）→ 結餘 ${nextBankBalance}`,
-      ...nextBankLog,
-    ].slice(0, 15);
-  }
-
-  if (nextBankBalance > 0) {
-    interestEarned = Math.max(1, Math.round(nextBankBalance * rate));
-    nextBankBalance += interestEarned;
-    nextBankLog = [
-      `+${interestEarned} 利息（${interestRatePct}%）→ 結餘 ${nextBankBalance}`,
       ...nextBankLog,
     ].slice(0, 15);
   }

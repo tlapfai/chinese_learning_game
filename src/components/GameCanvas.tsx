@@ -3,7 +3,6 @@ import { getDistrictAt, HZMB_TOLL_ZONE } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
 import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
-import { hasActiveBodyguard } from '../engine/economyEngine';
 import {
   createAmbientTraffic,
   createPedestrians,
@@ -96,7 +95,6 @@ interface GameCanvasProps {
   onRobberHit: (robber: RobberEntity, actorId: 'local' | 'remote', whileDriving: boolean) => void;
   onPoliceCatchRobber: (robber: RobberEntity, actorId: 'local' | 'remote') => void;
   onRobberReleased: (robber: RobberEntity) => void;
-  onBodyguardRepel?: (robber: RobberEntity, actorId: 'local' | 'remote') => void;
   onSixthSenseChange?: (active: boolean) => void;
   onHzmbTollCross?: () => void;
   onRecklessBump: () => void;
@@ -184,7 +182,6 @@ export function GameCanvas({
   onRobberHit,
   onPoliceCatchRobber,
   onRobberReleased,
-  onBodyguardRepel,
   onSixthSenseChange,
   onHzmbTollCross,
   onRecklessBump,
@@ -254,7 +251,6 @@ export function GameCanvas({
     onRobberHit,
     onPoliceCatchRobber,
     onRobberReleased,
-    onBodyguardRepel,
     onSixthSenseChange,
     onHzmbTollCross,
     onRecklessBump,
@@ -286,7 +282,6 @@ export function GameCanvas({
     onRobberHit,
     onPoliceCatchRobber,
     onRobberReleased,
-    onBodyguardRepel,
     onSixthSenseChange,
     onHzmbTollCross,
     onRecklessBump,
@@ -930,7 +925,6 @@ export function GameCanvas({
                 shieldActive: player.shieldActive,
                 isDriving: Boolean(player.drivingVehicleUid || player.passengerVehicleUid),
                 robberImmunitySec: player.robberImmunitySec,
-                hasBodyguard: hasActiveBodyguard(st, nowMs),
                 isFastPostman: st.career === 'postman',
               },
             ];
@@ -955,8 +949,7 @@ export function GameCanvas({
                 cbRef.current.onRobberHit(robber, actorId, whileDriving);
               },
               cbRef.current.onPoliceCatchRobber,
-              cbRef.current.onRobberReleased,
-              cbRef.current.onBodyguardRepel
+              cbRef.current.onRobberReleased
             );
           }
 

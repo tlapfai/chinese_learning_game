@@ -60,7 +60,7 @@ import {
   RAIN_WORD_POOL,
   TOURIST_CLUES,
 } from './data/stageBData';
-import { createSpecialNpcs, getDirectionHint } from './engine/stageBEngine';
+import { createSpecialNpcs, getDirectionHint, relocateStrayPet } from './engine/stageBEngine';
 import type {
   ActiveMission,
   ActiveModal,
@@ -89,6 +89,7 @@ import type {
   StreetRaceState,
   TransitStopDef,
   VehicleTypeId,
+  VoiceLang,
   WeatherKind,
   WorldEnvState,
   WorldVehicle,
@@ -97,7 +98,6 @@ import { AirportModal } from './components/AirportModal';
 import { ArrestQuizModal } from './components/ArrestQuizModal';
 import { AutoShopModal } from './components/AutoShopModal';
 import { BankModal } from './components/BankModal';
-import { BodyguardModal } from './components/BodyguardModal';
 import { CareerModal } from './components/CareerModal';
 import { CityRadioBar } from './components/CityRadioBar';
 import { CivicProjectsModal } from './components/CivicProjectsModal';
@@ -204,7 +204,9 @@ export default function App() {
     mergeCivicProjects,
     donateSchoolExpansion,
     syncSchoolStage,
-    hireBodyguard,
+    processNewDayDawn,
+    setVoiceLang,
+    toggleVoiceLang,
     collectBridgeDividend,
     buyHouseUpgrade,
     buyPet,
@@ -419,7 +421,7 @@ export default function App() {
         const pouchNote = res.pouchProtected ? '（🛡️ 防盜腰包幫你保住一半現金！）' : '';
         const msg = whileDriving
           ? `💰 小心！開車也被小偷順手摸走 🪙 ${res.lost}${pouchNote}，快去香港銀行或 ATM 存錢！`
-          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}${pouchNote}！快去香港銀行或 ATM 存錢，或僱用私人保鑣！`;
+          : `💰 哎呀！被${robberName}搶走了 🪙 ${res.lost}${pouchNote}！快去香港銀行或 ATM 存錢，或到文具店買防盜腰包！`;
         showToast(msg);
         speakCantonese(
           whileDriving
@@ -433,6 +435,91 @@ export default function App() {
     },
     [applyRobberSnatch, showToast, stateRef]
   );
+
+  const wasDayRef = useRef<boolean>(true);
+  const handleCheckNewDayDawn = useCallback(
+    (nextDayTime: number) => {
+      const isDayNow = nextDayTime >= 0.18 && nextDayTime < 0.62;
+      const enteredDay = !wasDayRef.current && isDayNow;
+      wasDayRef.current = isDayNow;
+      if (!enteredDay) return;
+
+      // Randomly relocate distant stray animals on a new morning!
+      if (mpModeRef.current !== 'guest') {
+        for (const n of specialNpcsRef.current) {
+          if (
+            n.kind === 'stray_pet' &&
+            Math.hypot(n.x - playerRef.current.x, n.y - playerRef.current.y) > 420
+          ) {
+            relocateStrayPet(n, specialNpcsRef.current);
+          }
+        }
+      }
+
+      const evt = processNewDayDawn();
+      if (evt.kind === 'collapse') {
+        playSFX('alarm', stateRef.current.soundOn);
+        const msg = evt.wipedAll
+          ? `💥 突發財經危機！銀行突然倒閉，失去全部銀行存款 🪙 ${evt.lost}！（跳題卷今日限購已重置）`
+          : `💥 突發財經危機！銀行遭遇倒閉風暴，失去 🪙 ${evt.lost} 存款，目前結餘 🪙 ${evt.remaining}！`;
+        showToast(msg);
+        speakCantonese(
+          evt.wipedAll
+            ? `突發財經新聞！銀行突然倒閉，你失去咗全部${evt.lost}個金幣存款！`
+            : `突發財經新聞！銀行遭遇倒閉風暴，你損失咗${evt.lost}個金幣存款！`,
+          stateRef.current.soundOn
+        );
+      } else if (evt.kind === 'cyber_attack') {
+        playSFX('alarm', stateRef.current.soundOn);
+        showToast(
+          `💻 銀行遭遇網絡攻擊（Cyber Attack）！損失 🪙 ${evt.lost} 存款，目前剩餘 🪙 ${evt.remaining}！`
+        );
+        speakCantonese(
+          `警報！銀行遭遇黑客網絡攻擊，存款損失咗${evt.lost}個金幣！`,
+          stateRef.current.soundOn
+        );
+      } else if (evt.kind === 'interest') {
+        if (evt.credited > 0) {
+          playSFX('coin', stateRef.current.soundOn);
+          showToast(
+            `☀️ 天亮了！香港銀行派發每日利息（存款 × 7% ÷ 365）：+🪙 ${evt.credited}！（跳題卷限購已重置為 3 張）`
+          );
+        } else {
+          showToast(
+            `☀️ 天亮了！香港銀行累計今日利息 +${evt.exactDaily.toFixed(2)}（存款 × 7% ÷ 365，累計 ${evt.carriedFrac.toFixed(2)} 元，滿 1 元自動入帳）`
+          );
+        }
+      } else {
+        showToast('☀️ 天亮了！新的一天開始，文具店跳題卷每日限購（3 張）已重置！');
+      }
+    },
+    [processNewDayDawn, showToast, stateRef]
+  );
+
+  const handleSetVoiceLang = useCallback(
+    (lang: VoiceLang) => {
+      setVoiceLang(lang);
+      playSFX('coin', stateRef.current.soundOn);
+      const label = lang === 'zh-TW' ? '台灣國語' : '香港廣東話';
+      showToast(`🗣️ 已切換語音為「${label}」！`);
+      speakCantonese(
+        lang === 'zh-TW' ? '已切換為台灣國語配音，歡迎暢遊港澳大冒險！' : '已經切換為香港廣東話配音，一齊暢遊港澳大冒險！',
+        stateRef.current.soundOn
+      );
+    },
+    [setVoiceLang, showToast, stateRef]
+  );
+
+  const handleToggleVoiceLang = useCallback(() => {
+    const next = toggleVoiceLang();
+    playSFX('coin', stateRef.current.soundOn);
+    const label = next === 'zh-TW' ? '台灣國語' : '香港廣東話';
+    showToast(`🗣️ 已切換語音為「${label}」！`);
+    speakCantonese(
+      next === 'zh-TW' ? '已切換為台灣國語配音！' : '已經切換為香港廣東話配音！',
+      stateRef.current.soundOn
+    );
+  }, [toggleVoiceLang, showToast, stateRef]);
 
   // ===== PEERJS DUAL-CHANNEL MESSAGE HANDLER (HOST-AUTHORITATIVE) =====
   const handleNetMessage = useCallback(
@@ -841,6 +928,7 @@ export default function App() {
         worldEnvRef.current.festival = msg.festival;
         setDayTimeUi(msg.dayTime);
         setWeatherUi(msg.weather);
+        handleCheckNewDayDawn(msg.dayTime);
         if (msg.riddleBestStreak !== undefined) updateRiddleBestStreak(msg.riddleBestStreak);
         return;
       }
@@ -1188,6 +1276,7 @@ export default function App() {
         const env = worldEnvRef.current;
         env.dayTime = (env.dayTime + 1 / 240) % 1;
         setDayTimeUi(env.dayTime);
+        handleCheckNewDayDawn(env.dayTime);
 
         // Periodic T3 Rain toggle every ~90s
         if (tick % 90 === 0) {
@@ -1911,16 +2000,6 @@ export default function App() {
     [spendCoins, closeModal, showToast, stateRef]
   );
 
-  const handleBodyguardRepel = useCallback(
-    (robber: RobberEntity, actorId: 'local' | 'remote') => {
-      if (actorId !== 'local') return;
-      playSFX('win', stateRef.current.soundOn);
-      showToast(`🕶️ 西裝私人保鑣挺身而出，把「${robber.name}」直接嚇跑了！你的現金完好無缺！`);
-      speakCantonese('私人保鑣幫你嚇走咗小偷！現金安全無損！', stateRef.current.soundOn);
-    },
-    [showToast, stateRef]
-  );
-
   const handleHzmbTollCross = useCallback(() => {
     const fee = HZMB_TOLL_ZONE.tollFee;
     if (stateRef.current.career === 'postman') {
@@ -2262,10 +2341,6 @@ export default function App() {
       }
       if (b.kind === 'school_donate') {
         setModal({ type: 'school_donate' });
-        return;
-      }
-      if (b.kind === 'bodyguard') {
-        setModal({ type: 'bodyguard_agency' });
         return;
       }
       if (b.kind === 'helipad') {
@@ -2984,7 +3059,6 @@ export default function App() {
         onRobberHit={handleRobberHit}
         onPoliceCatchRobber={handlePoliceCatchRobber}
         onRobberReleased={handleRobberReleased}
-        onBodyguardRepel={handleBodyguardRepel}
         onSixthSenseChange={setSixthSenseActive}
         onHzmbTollCross={handleHzmbTollCross}
         onRecklessBump={handleRecklessBump}
@@ -3108,6 +3182,7 @@ export default function App() {
           toggleSound();
           showToast(next ? '🔊 已開啟語音與音效' : '🔇 已靜音');
         }}
+        onToggleVoiceLang={handleToggleVoiceLang}
         onOpenParent={() => setModal({ type: 'parent' })}
       />
 
@@ -3117,10 +3192,12 @@ export default function App() {
           peerStatus={peerStatus}
           peerDetail={peerDetail}
           roomCode={roomCode}
+          voiceLang={state.voiceLang}
           initialInviteCode={initialInviteCode}
           onSelectSolo={handleSelectSolo}
           onCreateHostRoom={handleCreateHostRoom}
           onJoinRoom={handleJoinRoom}
+          onSetVoiceLang={handleSetVoiceLang}
           onStart={handleStartGame}
         />
       )}
@@ -3496,27 +3573,6 @@ export default function App() {
         />
       )}
 
-      {modal.type === 'bodyguard_agency' && (
-        <BodyguardModal
-          coins={state.coins}
-          bodyguardPermanent={Boolean(state.bodyguardPermanent)}
-          bodyguardExpiresAt={state.bodyguardExpiresAt ?? 0}
-          onHire={(pkg) => {
-            const res = hireBodyguard(pkg.cost, pkg.durationMs, pkg.permanent);
-            if (res === 'hired') {
-              playSFX('win', stateRef.current.soundOn);
-              showToast(`🕶️ 已僱用「${pkg.name}」！西裝私人保鑣會緊跟在你身邊嚇跑小偷！`);
-              speakCantonese('西裝私人保鑣已經就位，會貼身保護你嘅現金安全！', stateRef.current.soundOn);
-              closeModal();
-            } else if (res === 'insufficient') {
-              playSFX('bonk', stateRef.current.soundOn);
-              showToast(`🪙 隨身現金不足 🪙 ${pkg.cost}！請先到香港銀行或 ATM 提款！`);
-            }
-          }}
-          onClose={closeModal}
-        />
-      )}
-
       {modal.type === 'school_donate' && (
         <SchoolDonateModal
           coins={state.coins}
@@ -3608,7 +3664,12 @@ export default function App() {
               setParkingAlertUi({ ...parkingAlertRef.current });
             }
             const targetNpc = specialNpcsRef.current.find((n) => n.id === modal.npcId);
-            if (targetNpc) targetNpc.cooldownSec = 20;
+            if (targetNpc) {
+              targetNpc.cooldownSec = 20;
+              if (targetNpc.kind === 'stray_pet' && mpModeRef.current !== 'guest') {
+                relocateStrayPet(targetNpc, specialNpcsRef.current);
+              }
+            }
             showToast(msg);
             closeModal();
           }}
@@ -3677,12 +3738,14 @@ export default function App() {
         <ParentSettingsModal
           state={state}
           onChangeGrade={(g) => setGradeLevel(g)}
+          onSetVoiceLang={handleSetVoiceLang}
           onSetFestival={setFestivalMode}
           onSetEnvPreview={(dt, w) => {
             worldEnvRef.current.dayTime = dt;
             worldEnvRef.current.weather = w;
             setDayTimeUi(dt);
             setWeatherUi(w);
+            handleCheckNewDayDawn(dt);
             if (w === 't3_rain') {
               worldEnvRef.current.rainCards = RAIN_WORD_POOL.slice(0, 4).map((rw, idx) => ({
                 id: `rain_prev_${Date.now()}_${idx}`,

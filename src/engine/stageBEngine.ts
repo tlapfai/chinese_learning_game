@@ -1,6 +1,7 @@
 import { CURVED_ROADS } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { NO_PARKING_ZONES, TOURIST_CLUES } from '../data/stageBData';
+import { collidesWithWorldObstacle, isWalkableTerrain } from './openWorldEngine';
 import type {
   OwnedPetState,
   ParkingTicketAlert,
@@ -11,6 +12,74 @@ import type {
   WorldEnvState,
   WorldVehicle,
 } from '../types/game';
+
+/** Candidate scenic walkable spots across Kowloon, HK Island, Tsing Yi, NT, Lantau & Macau for random stray animals */
+const STRAY_ANIMAL_ANCHORS: { x: number; y: number }[] = [
+  { x: 520, y: 520 },
+  { x: 1080, y: 520 },
+  { x: 1750, y: 790 },
+  { x: 2350, y: 520 },
+  { x: 640, y: 1210 },
+  { x: 1090, y: 1410 },
+  { x: 1720, y: 1420 },
+  { x: 2420, y: 1450 },
+  { x: 1620, y: 2440 },
+  { x: 2220, y: 2440 },
+  { x: 2040, y: 3120 },
+  { x: 4050, y: 590 },
+  { x: 4160, y: 1220 },
+  { x: 4720, y: 1120 },
+  { x: 4460, y: 1520 },
+  { x: 4480, y: 2520 },
+  { x: 4860, y: 2880 },
+  { x: 5820, y: 2680 },
+  { x: 6150, y: 980 },
+  { x: 6820, y: 920 },
+  { x: 7520, y: 1420 },
+  { x: 10360, y: 1520 },
+  { x: 10920, y: 1840 },
+  { x: 10680, y: 3620 },
+];
+
+export function pickRandomStraySpot(
+  avoid: { x: number; y: number }[] = []
+): { x: number; y: number } {
+  // Shuffle anchors and add safe random jitter so stray animals never appear in the exact same spot
+  const indices = STRAY_ANIMAL_ANCHORS.map((_, i) => i);
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
+  for (const idx of indices) {
+    const base = STRAY_ANIMAL_ANCHORS[idx];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const rx = Math.round(base.x + (Math.random() - 0.5) * 180);
+      const ry = Math.round(base.y + (Math.random() - 0.5) * 180);
+      if (avoid.some((p) => Math.hypot(p.x - rx, p.y - ry) < 260)) continue;
+      if (isWalkableTerrain(rx, ry, false, false, false) && !collidesWithWorldObstacle(rx, ry, 18, false)) {
+        return { x: rx, y: ry };
+      }
+    }
+    if (
+      !avoid.some((p) => Math.hypot(p.x - base.x, p.y - base.y) < 220) &&
+      isWalkableTerrain(base.x, base.y, false, false, false) &&
+      !collidesWithWorldObstacle(base.x, base.y, 18, false)
+    ) {
+      return { x: base.x, y: base.y };
+    }
+  }
+  return STRAY_ANIMAL_ANCHORS[Math.floor(Math.random() * STRAY_ANIMAL_ANCHORS.length)];
+}
+
+export function relocateStrayPet(npc: SpecialNpcEntity, allNpcs: SpecialNpcEntity[]): void {
+  const avoid = allNpcs
+    .filter((o) => o.id !== npc.id && o.kind === 'stray_pet')
+    .map((o) => ({ x: o.x, y: o.y }));
+  avoid.push({ x: npc.x, y: npc.y });
+  const spot = pickRandomStraySpot(avoid);
+  npc.x = spot.x;
+  npc.y = spot.y;
+}
 
 export function createSpecialNpcs(): SpecialNpcEntity[] {
   const vendorRoad = CURVED_ROADS.find((r) => r.id === 'road_waterfront_curve');
@@ -25,6 +94,9 @@ export function createSpecialNpcs(): SpecialNpcEntity[] {
         ];
 
   const t = TOURIST_CLUES[0];
+  const strayPos1 = pickRandomStraySpot([]);
+  const strayPos2 = pickRandomStraySpot([strayPos1]);
+  const strayPos3 = pickRandomStraySpot([strayPos1, strayPos2]);
   return [
     {
       id: 'snpc_informant_cafe',
@@ -112,8 +184,8 @@ export function createSpecialNpcs(): SpecialNpcEntity[] {
       kind: 'stray_pet',
       name: '走失花貓',
       icon: '🐱',
-      x: 1750,
-      y: 790,
+      x: strayPos1.x,
+      y: strayPos1.y,
       vx: 0,
       vy: 0,
       angle: 0,
@@ -129,8 +201,8 @@ export function createSpecialNpcs(): SpecialNpcEntity[] {
       kind: 'stray_pet',
       name: '走失柴犬',
       icon: '🐕',
-      x: 4160,
-      y: 1220,
+      x: strayPos2.x,
+      y: strayPos2.y,
       vx: 0,
       vy: 0,
       angle: 0,
@@ -146,8 +218,8 @@ export function createSpecialNpcs(): SpecialNpcEntity[] {
       kind: 'stray_pet',
       name: '公園小猴',
       icon: '🐒',
-      x: 1090,
-      y: 1410,
+      x: strayPos3.x,
+      y: strayPos3.y,
       vx: 0,
       vy: 0,
       angle: 0,
@@ -330,8 +402,12 @@ export function updateSpecialNpcs(
         const dx = npc.x - player.x;
         const dy = npc.y - player.y;
         const len = Math.max(1, Math.hypot(dx, dy));
-        npc.x = Math.min(5200, Math.max(80, npc.x + (dx / len) * 95 * dt));
-        npc.y = Math.min(3050, Math.max(80, npc.y + (dy / len) * 95 * dt));
+        const nx = npc.x + (dx / len) * 95 * dt;
+        const ny = npc.y + (dy / len) * 95 * dt;
+        if (isWalkableTerrain(nx, ny, false, false, false) && !collidesWithWorldObstacle(nx, ny, 14, false)) {
+          npc.x = nx;
+          npc.y = ny;
+        }
         npc.walkPhase += dt * 11;
         npc.bubbleText = '呀！架車好大聲，快落車慢慢嚟！';
       } else {

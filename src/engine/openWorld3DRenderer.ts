@@ -58,7 +58,6 @@ import type {
   WorldEnvState,
   WorldVehicle,
 } from '../types/game';
-import { hasActiveBodyguard } from './economyEngine';
 import { formatCountdown } from './miniMapRenderer';
 import { getMissionGuideTarget } from './missionEngine';
 import {
@@ -167,7 +166,6 @@ function getBuildingHeight(b: CityBuilding): number {
   if (b.kind === 'airport') return 42;
   if (b.kind === 'helipad') return 8;
   if (b.kind === 'school_donate') return 22;
-  if (b.kind === 'bodyguard') return 44;
   if (b.kind === 'ferry_booth') return 30;
   if (b.kind === 'toll_gate') return 34;
   if (b.kind === 'school') return 48;
@@ -219,8 +217,6 @@ export class OpenWorld3DRenderer {
   private schoolStageGroups: THREE.Group[] = [];
   private observatoryDome: THREE.Group | null = null;
   private helipadRotors: THREE.Group[] = [];
-  private bodyguardGroup: THREE.Group | null = null;
-  private bodyguardPos = { x: 460, y: 510 };
   private ferrisWheelRotor: THREE.Group | null = null;
   private rainLines: THREE.LineSegments | null = null;
   private readonly fogPlanes = new Map<string, THREE.Mesh>();
@@ -828,6 +824,10 @@ export class OpenWorld3DRenderer {
           const railE = railW.clone();
           railE.position.x = br.x + br.w - 3;
           this.scene.add(railW, railE);
+
+          const dashV = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.5, segLen * 0.55), bDashMat);
+          dashV.position.set(sx, ym + 3.8, sz);
+          this.scene.add(dashV);
         }
       }
 
@@ -838,9 +838,14 @@ export class OpenWorld3DRenderer {
         const tx = br.axis === 'h' ? br.x + br.w * frac : cx;
         const tz = br.axis === 'v' ? br.y + br.h * frac : cz;
         const p1 = new THREE.Mesh(new THREE.BoxGeometry(14, 128, 14), towerMat);
-        p1.position.set(tx, 60, br.axis === 'h' ? br.y + 4 : tz - br.w / 2 + 4);
         const p2 = p1.clone();
-        p2.position.z = br.axis === 'h' ? br.y + br.h - 4 : tz + br.w / 2 - 4;
+        if (br.axis === 'h') {
+          p1.position.set(tx, 60, br.y + 4);
+          p2.position.set(tx, 60, br.y + br.h - 4);
+        } else {
+          p1.position.set(br.x + 4, 60, tz);
+          p2.position.set(br.x + br.w - 4, 60, tz);
+        }
         const cross = new THREE.Mesh(
           new THREE.BoxGeometry(br.axis === 'h' ? 10 : br.w + 8, 12, br.axis === 'h' ? br.h + 8 : 10),
           towerMat
@@ -854,6 +859,12 @@ export class OpenWorld3DRenderer {
         cable.position.set(cx, 106, br.y + 4);
         const cable2 = cable.clone();
         cable2.position.z = br.y + br.h - 4;
+        this.scene.add(cable, cable2);
+      } else {
+        const cable = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.5, br.h * 0.44), cableMat);
+        cable.position.set(br.x + 4, 106, cz);
+        const cable2 = cable.clone();
+        cable2.position.x = br.x + br.w - 4;
         this.scene.add(cable, cable2);
       }
 
@@ -3039,43 +3050,6 @@ export class OpenWorld3DRenderer {
       this.helipadRotors.push(rotor);
     }
 
-    // 4e. 3D Suited Private Bodyguard NPC Mesh (follows player & scares away stealth robbers!)
-    const bg = new THREE.Group();
-    const suitMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.55 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.7 });
-    const bgTorso = new THREE.Mesh(new THREE.BoxGeometry(16, 17, 10), suitMat);
-    bgTorso.position.y = 15;
-    bgTorso.castShadow = true;
-    const bgTie = new THREE.Mesh(
-      new THREE.BoxGeometry(3, 10, 1.5),
-      new THREE.MeshBasicMaterial({ color: '#ef4444' })
-    );
-    bgTie.position.set(0, 15, 5.2);
-    const bgHead = new THREE.Mesh(new THREE.SphereGeometry(6.8, 12, 10), skinMat);
-    bgHead.position.y = 28;
-    const shades = new THREE.Mesh(
-      new THREE.BoxGeometry(10, 3, 2.5),
-      new THREE.MeshBasicMaterial({ color: '#020617' })
-    );
-    shades.position.set(0, 28.5, 5.8);
-    const bgLegL = new THREE.Mesh(new THREE.BoxGeometry(5.5, 11, 5.5), suitMat);
-    bgLegL.position.set(-4, 5.5, 0);
-    const bgLegR = bgLegL.clone();
-    bgLegR.position.x = 4;
-    const bgRing = new THREE.Mesh(
-      new THREE.RingGeometry(15, 19, 20),
-      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.65, side: THREE.DoubleSide })
-    );
-    bgRing.rotation.x = -Math.PI / 2;
-    bgRing.position.y = 1.6;
-    const bgLabel = new DynamicLabelSprite(256, 56, false);
-    bgLabel.update('🕶️ 私人保鑣', '#0f172a', '#facc15', '#fef08a', 64, 14);
-    bgLabel.sprite.position.set(0, 44, 0);
-    bg.add(bgTorso, bgTie, bgHead, shades, bgLegL, bgLegR, bgRing, bgLabel.sprite);
-    bg.visible = false;
-    this.scene.add(bg);
-    this.bodyguardGroup = bg;
-
     // 5. 3D T3 Rain Streak Field (follows camera focus)
     const rainCount = 340;
     const rainPositions = new Float32Array(rainCount * 6);
@@ -3244,36 +3218,8 @@ export class OpenWorld3DRenderer {
       r.rotation.y = t * 3.8;
     }
 
-    // 3b. Active Suited Private Bodyguard following player smoothly!
     const hasPedBridge = Boolean(state.civicProjects?.includes('civic_ped_bridge'));
     const hasMacauBridge = Boolean(state.civicProjects?.includes('civic_macau_shortcut'));
-    if (this.bodyguardGroup) {
-      const activeGuard = hasActiveBodyguard(state, nowMs) && !extras.flightAnim.active;
-      this.bodyguardGroup.visible = activeGuard;
-      if (activeGuard) {
-        const targetBgX = player.x - Math.cos(player.angle) * 34 + 16;
-        const targetBgY = player.y - Math.sin(player.angle) * 34 + 12;
-        if (Math.hypot(targetBgX - this.bodyguardPos.x, targetBgY - this.bodyguardPos.y) > 280) {
-          this.bodyguardPos.x = targetBgX;
-          this.bodyguardPos.y = targetBgY;
-        } else {
-          const a = Math.min(1, dt * 8);
-          this.bodyguardPos.x += (targetBgX - this.bodyguardPos.x) * a;
-          this.bodyguardPos.y += (targetBgY - this.bodyguardPos.y) * a;
-        }
-        const bgElev = getTerrainElevation(
-          this.bodyguardPos.x,
-          this.bodyguardPos.y,
-          hasPedBridge,
-          hasMacauBridge
-        );
-        this.bodyguardGroup.position.set(
-          this.bodyguardPos.x,
-          2.2 + bgElev + Math.abs(Math.sin(t * 7)) * 1.4,
-          this.bodyguardPos.y
-        );
-      }
-    }
 
     // 4. Toggle Exploration Fog Cloud Planes
     this.fogPlanes.forEach((plane, zoneId) => {

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CAREERS } from '../data/careers';
 import { FLASH_SALE_CANDIDATES, RADICAL_MILESTONES } from '../data/sandboxData';
-import { computeHonorLevel, resolveRewardCompletion } from '../engine/economyEngine';
+import {
+  computeHonorLevel,
+  processDawnBankEvents,
+  resolveRewardCompletion,
+  type DawnBankEvent,
+} from '../engine/economyEngine';
+import { setVoiceLang as applyAudioVoiceLang } from '../engine/audioEngine';
 import type {
   CareerId,
   CivicProjectId,
@@ -21,9 +27,12 @@ import type {
   StationeryItemId,
   VehicleCustomization,
   VehicleTypeId,
+  VoiceLang,
   WardrobeSlot,
 } from '../types/game';
 import { GACHA_POOL, COLLECTOR_VEHICLE_IDS } from '../data/stageBData';
+
+export const MAX_SKIP_PASS_PER_DAY = 3;
 
 const STORAGE_KEY = 'city_word_adventure_stage2_v3';
 
@@ -78,6 +87,7 @@ export function createDefaultState(): GameState {
     careerExp: { detective: 0 },
     ownedUniforms: ['detective'],
     soundOn: true,
+    voiceLang: 'yue-HK',
     unlockAllCareers: false,
     showDpad: false,
     equipped: { hat: 'detective', cape: 'none', acc: 'none', outfit: 'uniform' },
@@ -89,14 +99,14 @@ export function createDefaultState(): GameState {
     savedHouseVehicles: [],
     ownedShops: {},
     inventory: { magnifier: 1, hourglass: 1, skip_pass: 0, anti_theft_pouch: 0 },
+    skipPassBoughtToday: 0,
+    bankInterestFrac: 0,
     factionRep: { book_club: 0, food_guild: 0, ocean_guard: 0 },
     cleanedGraffitiIds: [],
     collectedRadicalIds: [],
     claimedRadicalMilestones: [],
     civicProjects: [],
     schoolStage: 0,
-    bodyguardExpiresAt: 0,
-    bodyguardPermanent: false,
     bridgeTollDividend: 0,
     ownedPets: {},
     activePetId: null,
@@ -181,6 +191,13 @@ function loadSavedState(): GameState {
         ...def.inventory,
         ...(p.inventory && typeof p.inventory === 'object' ? p.inventory : {}),
       },
+      voiceLang: p.voiceLang === 'zh-TW' ? 'zh-TW' : 'yue-HK',
+      skipPassBoughtToday: Number.isFinite(p.skipPassBoughtToday)
+        ? Math.max(0, Math.floor(p.skipPassBoughtToday as number))
+        : 0,
+      bankInterestFrac: Number.isFinite(p.bankInterestFrac)
+        ? Math.max(0, Math.min(0.9999, p.bankInterestFrac as number))
+        : 0,
       factionRep: {
         ...def.factionRep,
         ...(p.factionRep && typeof p.factionRep === 'object' ? p.factionRep : {}),
@@ -194,8 +211,6 @@ function loadSavedState(): GameState {
       schoolStage: Number.isFinite(p.schoolStage)
         ? Math.max(0, Math.min(3, Math.floor(p.schoolStage as number)))
         : 0,
-      bodyguardExpiresAt: Number.isFinite(p.bodyguardExpiresAt) ? (p.bodyguardExpiresAt as number) : 0,
-      bodyguardPermanent: Boolean(p.bodyguardPermanent),
       bridgeTollDividend: Number.isFinite(p.bridgeTollDividend)
         ? Math.max(0, Math.floor(p.bridgeTollDividend as number))
         : 0,
@@ -250,6 +265,7 @@ export function useGameStore() {
   }, []);
 
   useEffect(() => {
+    applyAudioVoiceLang(state.voiceLang);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -553,9 +569,16 @@ export function useGameStore() {
     (itemId: StationeryItemId, price: number): boolean => {
       const cur = stateRef.current;
       if (cur.coins < price) return false;
+      if (itemId === 'skip_pass' && (cur.skipPassBoughtToday ?? 0) >= MAX_SKIP_PASS_PER_DAY) {
+        return false;
+      }
       commit({
         ...cur,
         coins: cur.coins - price,
+        skipPassBoughtToday:
+          itemId === 'skip_pass'
+            ? (cur.skipPassBoughtToday ?? 0) + 1
+            : cur.skipPassBoughtToday ?? 0,
         inventory: {
           ...cur.inventory,
           [itemId]: (cur.inventory[itemId] ?? 0) + 1,
@@ -1052,23 +1075,29 @@ export function useGameStore() {
     [commit]
   );
 
-  const hireBodyguard = useCallback(
-    (cost: number, durationMs: number, permanent: boolean): 'owned' | 'hired' | 'insufficient' => {
+  const processNewDayDawn = useCallback((): DawnBankEvent => {
+    const cur = stateRef.current;
+    const { nextState, event } = processDawnBankEvents(cur);
+    commit(nextState);
+    return event;
+  }, [commit]);
+
+  const setVoiceLang = useCallback(
+    (lang: VoiceLang) => {
       const cur = stateRef.current;
-      if (cur.bodyguardPermanent) return 'owned';
-      if (cur.coins < cost) return 'insufficient';
-      const now = Date.now();
-      const baseExpiry = Math.max(now, cur.bodyguardExpiresAt ?? 0);
-      commit({
-        ...cur,
-        coins: cur.coins - cost,
-        bodyguardPermanent: permanent || cur.bodyguardPermanent,
-        bodyguardExpiresAt: permanent ? 0 : baseExpiry + durationMs,
-      });
-      return 'hired';
+      applyAudioVoiceLang(lang);
+      commit({ ...cur, voiceLang: lang });
     },
     [commit]
   );
+
+  const toggleVoiceLang = useCallback((): VoiceLang => {
+    const cur = stateRef.current;
+    const next: VoiceLang = cur.voiceLang === 'yue-HK' ? 'zh-TW' : 'yue-HK';
+    applyAudioVoiceLang(next);
+    commit({ ...cur, voiceLang: next });
+    return next;
+  }, [commit]);
 
   const collectBridgeDividend = useCallback((): number => {
     const cur = stateRef.current;
@@ -1148,7 +1177,9 @@ export function useGameStore() {
     mergeCivicProjects,
     donateSchoolExpansion,
     syncSchoolStage,
-    hireBodyguard,
+    processNewDayDawn,
+    setVoiceLang,
+    toggleVoiceLang,
     collectBridgeDividend,
     buyHouseUpgrade,
     buyPet,

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { playSFX } from '../engine/audioEngine';
-import type { FestivalMode, GameState, GradeLevel, WeatherKind } from '../types/game';
+import type { FestivalMode, GameState, GradeLevel, VoiceLang, WeatherKind } from '../types/game';
 import { ModalFrame, ModalHeader } from './ModalFrame';
 
 interface ParentSettingsModalProps {
   state: GameState;
   onChangeGrade: (grade: GradeLevel) => void;
+  onSetVoiceLang: (lang: VoiceLang) => void;
   onSetFestival?: (mode: FestivalMode) => void;
   onSetEnvPreview?: (dayTime: number, weather: WeatherKind) => void;
   onToggleArrow: () => void;
@@ -20,6 +21,7 @@ interface ParentSettingsModalProps {
 export function ParentSettingsModal({
   state,
   onChangeGrade,
+  onSetVoiceLang,
   onSetFestival,
   onSetEnvPreview,
   onToggleArrow,
@@ -62,8 +64,38 @@ export function ParentSettingsModal({
 
   return (
     <ModalFrame maxWidthClass="max-w-lg">
-      <ModalHeader bgClass="bg-slate-800" title="⚙️ 年級難度、節日與遊戲設定" onClose={onClose} />
+      <ModalHeader bgClass="bg-slate-800" title="⚙️ 年級難度、語言與遊戲設定" onClose={onClose} />
       <div className="p-4 sm:p-5 overflow-y-auto nice-scroll bg-slate-50 space-y-3">
+        {/* Voice Language Selector: Cantonese (HK) vs Mandarin (TW) */}
+        <div className="bg-white border-2 border-amber-300 rounded-2xl p-3.5">
+          <div className="font-black text-sm text-slate-800 mb-2">🗣️ 隨時切換遊戲語音（廣東話／台灣國語）</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ['yue-HK', '🇭🇰 廣東話（香港）'],
+                ['zh-TW', '🇹🇼 國語（台灣）'],
+              ] as const
+            ).map(([lang, label]) => (
+              <button
+                key={lang}
+                id={`parent-lang-${lang}`}
+                type="button"
+                onClick={() => {
+                  onSetVoiceLang(lang);
+                  playSFX('coin', state.soundOn);
+                }}
+                className={`btn-3d py-2 rounded-xl font-black text-xs cursor-pointer ${
+                  state.voiceLang === lang
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-amber-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Grade Level Selector */}
         <div className="bg-white border-2 border-indigo-200 rounded-2xl p-3.5">
           <div className="font-black text-sm text-slate-800 mb-2">🎓 切換年級難度</div>
@@ -141,8 +173,8 @@ export function ParentSettingsModal({
               <button
                 type="button"
                 onClick={() => {
-                  onSetEnvPreview(0.42, 'clear');
                   onToast('☀️ 已切換為晴朗白天！');
+                  onSetEnvPreview(0.42, 'clear');
                 }}
                 className="btn-3d bg-sky-100 hover:bg-sky-200 text-sky-900 py-1.5 rounded-xl font-black text-[11px] cursor-pointer"
               >
