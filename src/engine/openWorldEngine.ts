@@ -2022,6 +2022,8 @@ export function detectNearbyPrompt(
         label = `🐾 進入「${b.name}」（領養識字寵物）`;
       } else if (b.kind === 'school_donate') {
         label = `🏫 進入「${b.name}」（捐款永久擴建油蔴地天主教小學）`;
+      } else if (b.kind === 'dogman_club') {
+        label = `🐶 進入「${b.name}」（Dog Man 英文漫畫問答挑戰！）`;
       } else if (b.kind === 'helipad') {
         label = `🚁 使用「${b.name}」（起降觀光直升機飛越港澳）`;
       } else if (b.kind === 'ferry_booth') {

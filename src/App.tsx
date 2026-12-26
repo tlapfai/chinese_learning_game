@@ -97,11 +97,13 @@ import type {
 import { AirportModal } from './components/AirportModal';
 import { ArrestQuizModal } from './components/ArrestQuizModal';
 import { AutoShopModal } from './components/AutoShopModal';
+import { BankCrisisModal } from './components/BankCrisisModal';
 import { BankModal } from './components/BankModal';
 import { CareerModal } from './components/CareerModal';
 import { CityRadioBar } from './components/CityRadioBar';
 import { CivicProjectsModal } from './components/CivicProjectsModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
+import { DogManQuizModal } from './components/DogManQuizModal';
 import { FerryModal } from './components/FerryModal';
 import { GachaModal } from './components/GachaModal';
 import { GameCanvas } from './components/GameCanvas';
@@ -205,6 +207,8 @@ export default function App() {
     donateSchoolExpansion,
     syncSchoolStage,
     processNewDayDawn,
+    resolveBankCrisis,
+    recordDogManRound,
     setVoiceLang,
     toggleVoiceLang,
     collectBridgeDividend,
@@ -375,7 +379,7 @@ export default function App() {
     recklessCount: 0,
   });
 
-  // Activate Quiz Shield automatically whenever player is answering a Chinese quiz / modal!
+  // Activate Quiz Shield automatically whenever player is answering a Chinese/English quiz or crisis modal!
   useEffect(() => {
     const isQuizShieldModal =
       modal.type === 'quiz' ||
@@ -387,7 +391,9 @@ export default function App() {
       modal.type === 'special_npc' ||
       modal.type === 'sidejob_fire' ||
       modal.type === 'sidejob_ambulance' ||
-      modal.type === 'sidejob_icecream';
+      modal.type === 'sidejob_icecream' ||
+      modal.type === 'dogman_quiz' ||
+      modal.type === 'bank_crisis';
     playerRef.current.shieldActive = isQuizShieldModal;
   }, [modal.type]);
 
@@ -457,27 +463,17 @@ export default function App() {
       }
 
       const evt = processNewDayDawn();
-      if (evt.kind === 'collapse') {
+      if (evt.kind === 'collapse' || evt.kind === 'cyber_attack') {
         playSFX('alarm', stateRef.current.soundOn);
-        const msg = evt.wipedAll
-          ? `💥 突發財經危機！銀行突然倒閉，失去全部銀行存款 🪙 ${evt.lost}！（跳題卷今日限購已重置）`
-          : `💥 突發財經危機！銀行遭遇倒閉風暴，失去 🪙 ${evt.lost} 存款，目前結餘 🪙 ${evt.remaining}！`;
-        showToast(msg);
-        speakCantonese(
-          evt.wipedAll
-            ? `突發財經新聞！銀行突然倒閉，你失去咗全部${evt.lost}個金幣存款！`
-            : `突發財經新聞！銀行遭遇倒閉風暴，你損失咗${evt.lost}個金幣存款！`,
-          stateRef.current.soundOn
-        );
-      } else if (evt.kind === 'cyber_attack') {
-        playSFX('alarm', stateRef.current.soundOn);
-        showToast(
-          `💻 銀行遭遇網絡攻擊（Cyber Attack）！損失 🪙 ${evt.lost} 存款，目前剩餘 🪙 ${evt.remaining}！`
-        );
-        speakCantonese(
-          `警報！銀行遭遇黑客網絡攻擊，存款損失咗${evt.lost}個金幣！`,
-          stateRef.current.soundOn
-        );
+        const question = buildArrestQuestion(stateRef.current.gradeLevel);
+        setModal({
+          type: 'bank_crisis',
+          crisisKind: evt.kind,
+          pendingLost: evt.pendingLost,
+          wipedAll: evt.kind === 'collapse' ? evt.wipedAll : false,
+          bankBalance: evt.bankBalance,
+          question,
+        });
       } else if (evt.kind === 'interest') {
         if (evt.credited > 0) {
           playSFX('coin', stateRef.current.soundOn);
@@ -1396,7 +1392,12 @@ export default function App() {
     if (modal.type === 'none') return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (modal.type === 'arrest_quiz' || modal.type === 'inspector_quiz') return;
+        if (
+          modal.type === 'arrest_quiz' ||
+          modal.type === 'inspector_quiz' ||
+          modal.type === 'bank_crisis'
+        )
+          return;
         if (isAnyWrongAnswerLockActive()) return;
         closeModal();
       }
@@ -2341,6 +2342,10 @@ export default function App() {
       }
       if (b.kind === 'school_donate') {
         setModal({ type: 'school_donate' });
+        return;
+      }
+      if (b.kind === 'dogman_club') {
+        setModal({ type: 'dogman_quiz' });
         return;
       }
       if (b.kind === 'helipad') {
@@ -3687,6 +3692,57 @@ export default function App() {
           onWithdraw={withdrawBank}
           onTransferToPartner={handleTransferToPartner}
           onToast={showToast}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'dogman_quiz' && (
+        <DogManQuizModal
+          state={state}
+          onFinishRound={(res) => {
+            recordDogManRound(res.coinsEarned, res.correctCount, res.questionIds);
+            const trophyNames = res.newlyUnlockedTrophies
+              .map((t) => `${t.icon} ${t.name}`)
+              .join('、');
+            if (trophyNames) {
+              showToast(
+                `🐶 Dog Man 問答完成！獲得 +🪙 ${res.coinsEarned}，並解鎖新獎盃：${trophyNames}（可回家展示）！`
+              );
+            } else {
+              showToast(
+                `🐶 Dog Man 問答完成！答對 ${res.correctCount}/10 題，獲得 +🪙 ${res.coinsEarned}！`
+              );
+            }
+          }}
+          onClose={closeModal}
+        />
+      )}
+
+      {modal.type === 'bank_crisis' && (
+        <BankCrisisModal
+          crisisKind={modal.crisisKind}
+          pendingLost={modal.pendingLost}
+          wipedAll={modal.wipedAll}
+          bankBalance={modal.bankBalance}
+          question={modal.question}
+          soundOn={state.soundOn}
+          onResolve={(saved) => {
+            resolveBankCrisis(modal.crisisKind, modal.pendingLost, saved);
+            if (saved) {
+              showToast(
+                modal.crisisKind === 'cyber_attack'
+                  ? `🛡️ 成功答對中文題，攔截駭客網絡攻擊！銀行存款 🪙 ${modal.bankBalance} 毫髮無損！`
+                  : `🛡️ 成功答對中文題，緊急撤資避開銀行倒閉風暴！存款 🪙 ${modal.bankBalance} 全數保住！`
+              );
+            } else {
+              const rem = Math.max(0, modal.bankBalance - modal.pendingLost);
+              showToast(
+                modal.crisisKind === 'cyber_attack'
+                  ? `💻 答錯題目！銀行遭駭客入侵損失 🪙 ${modal.pendingLost}，目前存款結餘 🪙 ${rem}。`
+                  : `💥 答錯題目！銀行倒閉風暴導致損失 🪙 ${modal.pendingLost}，目前存款結餘 🪙 ${rem}。`
+              );
+            }
+          }}
           onClose={closeModal}
         />
       )}

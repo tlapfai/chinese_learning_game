@@ -97,7 +97,7 @@ export function BankModal({
         </div>
 
         <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-3 text-xs font-bold text-rose-900 leading-relaxed">
-          ⚠️ <strong>銀行風險提示</strong>：每日轉到白天會按「存款 × 7% × 1/365」派發利息（不足 1 元會自動累積，滿 1 元入帳）；但銀行亦有機會遭遇 <strong>網絡攻擊（Cyber Attack）</strong> 或 <strong>倒閉危機</strong>，可能令玩家失去部分或全部存款！建議分散資金投資物業或商鋪。
+          ⚠️ <strong>銀行風險與搶救提示</strong>：每日轉到白天會按「存款 × 7% × 1/365」派發利息（不足 1 元會自動累積，滿 1 元入帳）；銀行亦有機會遭遇 <strong>網絡攻擊（Cyber Attack）</strong> 或 <strong>倒閉危機</strong>，屆時只要<strong>答對 1 題繁體中文搶救題即可免受任何存款損失</strong>！
         </div>
 
         <div className="bg-white border-2 border-teal-200 rounded-2xl p-3.5 space-y-2.5">

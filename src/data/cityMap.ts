@@ -1331,6 +1331,24 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signBg: '#9f1239',
     icon: '🚇',
   },
+  {
+    id: 'dogman_comic_club',
+    name: 'Dog Man 漫畫書店',
+    shortSign: 'Dog Man 漫畫書店',
+    district: 'campus',
+    kind: 'dogman_club',
+    x: 830,
+    y: 814,
+    w: 224,
+    h: 116,
+    doorX: 942,
+    doorY: 942,
+    roofColor: '#2563eb',
+    trimColor: '#facc15',
+    signBg: '#ea580c',
+    icon: '🐶',
+    height: 46,
+  },
 
   // ================= 2. 熱鬧商店街 =================
   {

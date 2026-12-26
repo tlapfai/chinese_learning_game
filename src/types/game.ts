@@ -407,6 +407,7 @@ export type LandmarkKind =
   | 'pet_shop'
   | 'gacha_kiosk'
   | 'school_donate'
+  | 'dogman_club'
   | 'helipad'
   | 'ferry_booth'
   | 'toll_gate';
@@ -848,6 +849,8 @@ export interface GameState {
   flashSaleBuildingId: string;
   mastery: Record<string, MasteryEntry>;
   completedMissionIds: string[];
+  dogManTotalCorrect: number;
+  dogManRecentIds: number[];
 }
 
 export interface MissionCompletionSummary {
@@ -922,6 +925,15 @@ export type ActiveModal =
   | { type: 'transit_stop'; stopId: string; mode: TransitMode }
   | { type: 'ferry'; fromBuildingId: string }
   | { type: 'school_donate' }
+  | { type: 'dogman_quiz' }
+  | {
+      type: 'bank_crisis';
+      crisisKind: 'cyber_attack' | 'collapse';
+      pendingLost: number;
+      wipedAll: boolean;
+      bankBalance: number;
+      question: QuizQuestion;
+    }
   | { type: 'helipad' }
   | { type: 'typo_fix'; buildingId: string; target: TypoTarget }
   | { type: 'graffiti_clean'; graffiti: FactionGraffitiDef }

@@ -1711,7 +1711,8 @@ export class OpenWorld3DRenderer {
           b.kind === 'bookstore' ||
           b.kind === 'fruit' ||
           b.kind === 'clothing' ||
-          b.kind === 'stationery'
+          b.kind === 'stationery' ||
+          b.kind === 'dogman_club'
         ) {
           const awning = new THREE.Mesh(
             new THREE.BoxGeometry(b.w - 14, 3.5, 14),
@@ -1720,6 +1721,42 @@ export class OpenWorld3DRenderer {
           awning.position.set(cx, 17, b.y + b.h + 6);
           awning.castShadow = true;
           this.scene.add(awning);
+        }
+
+        // Dog Man Comic Club vibrant comic-book styling (yellow trim, giant 3D open comic book & comic bubble!)
+        if (b.kind === 'dogman_club') {
+          const trimMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 });
+          const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(b.w + 8, 3.5, b.h + 8), trimMat);
+          roofTrim.position.set(cx, 2.8 + h + 7, cz);
+          this.scene.add(roofTrim);
+
+          // Giant 3D open comic book on the left rooftop
+          const bookGrp = new THREE.Group();
+          bookGrp.position.set(cx - b.w * 0.28, 2.8 + h + 11, cz - 14);
+          const coverMat = new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.45 });
+          const pageMat = new THREE.MeshStandardMaterial({ color: '#fffbeb', roughness: 0.7 });
+          const spineMat = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.45 });
+          const leftPage = new THREE.Mesh(new THREE.BoxGeometry(24, 2.6, 30), pageMat);
+          leftPage.position.set(-11, 2.5, 0);
+          leftPage.rotation.z = 0.22;
+          const rightPage = new THREE.Mesh(new THREE.BoxGeometry(24, 2.6, 30), pageMat);
+          rightPage.position.set(11, 2.5, 0);
+          rightPage.rotation.z = -0.22;
+          const baseCover = new THREE.Mesh(new THREE.BoxGeometry(50, 2.2, 33), coverMat);
+          const spine = new THREE.Mesh(new THREE.BoxGeometry(5, 4.5, 33.5), spineMat);
+          spine.position.y = 1.2;
+          bookGrp.add(baseCover, spine, leftPage, rightPage);
+          this.scene.add(bookGrp);
+
+          // Comic speech bubble accent on right rooftop
+          const comicBubble = new DynamicLabelSprite(256, 72, false);
+          comicBubble.update('💬 POW! COMICS!', '#facc15', '#1d4ed8', '#1e3a8a', 68, 19, {
+            fontSize: 30,
+            borderWidth: 8,
+            radius: 26,
+          });
+          comicBubble.sprite.position.set(cx + b.w * 0.3, h + 28, cz - 18);
+          this.scene.add(comicBubble.sprite);
         }
       }
 
@@ -2230,6 +2267,8 @@ export class OpenWorld3DRenderer {
             : `⭐ 我的店 Lv.${ownedShop.level}`;
       } else if (b.kind === 'airport') {
         subText = '✈️ 啟德 ⇄ 赤臘角 · $100';
+      } else if (b.kind === 'dogman_club') {
+        subText = '📖 Dog Man Comic Club · 英文問答';
       }
 
       if (subText) {

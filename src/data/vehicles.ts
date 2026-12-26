@@ -309,7 +309,7 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     // Kowloon Core
     ['v_campus_bike', 'bike', 665, 912, 0, 'campus'],
     ['v_campus_moto', 'motorcycle', 610, 495, 0, 'campus'],
-    ['v_campus_sedan', 'sedan', 960, 880, 0, 'campus'],
+    ['v_campus_sedan', 'sedan', 1145, 880, 0, 'campus'],
     ['v_campus_bus', 'school_bus', 1245, 880, 0, 'campus'],
     ['v_campus_taxi', 'taxi_cab', 850, 498, 0, 'campus'],
     ['v_market_van', 'delivery_van', 2010, 910, Math.PI, 'market'],

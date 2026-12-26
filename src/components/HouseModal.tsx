@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DISTRICTS } from '../data/cityMap';
+import { DOG_MAN_TROPHIES } from '../data/dogman_questions';
 import { getReadingCardsForGrade } from '../data/readingCards';
 import { FACTION_INFO, GOLDEN_RADICALS, RADICAL_MILESTONES } from '../data/sandboxData';
 import { HOUSE_UPGRADES } from '../data/stageBData';
@@ -417,6 +418,38 @@ export function HouseModal({
                         {info.icon} {info.name}
                       </div>
                       <div className="text-xs font-black text-indigo-700 mt-0.5">聲望 {rep} / 100</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Dog Man Comic Club Trophy Showcase */}
+            <div className="bg-white border-2 border-blue-300 rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-sm text-blue-900">
+                  🐶 Dog Man 漫畫獎盃展示櫃
+                </span>
+                <span className="text-[11px] font-black text-orange-700">
+                  累積答對 {state.dogManTotalCorrect ?? 0} 題
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {DOG_MAN_TROPHIES.map((t) => {
+                  const unlocked = (state.dogManTotalCorrect ?? 0) >= t.reqCorrect;
+                  const remain = Math.max(0, t.reqCorrect - (state.dogManTotalCorrect ?? 0));
+                  return (
+                    <div
+                      key={t.id}
+                      className={`rounded-xl border-2 p-2.5 text-center ${
+                        unlocked ? t.colorClass : 'bg-slate-50 border-slate-200 text-slate-400'
+                      }`}
+                    >
+                      <div className="text-2xl">{unlocked ? t.icon : '🔒'}</div>
+                      <div className="text-xs font-black mt-0.5">{t.name}</div>
+                      <div className="text-[10px] font-bold mt-0.5">
+                        {unlocked ? '✨ 展示中' : `需答對 ${t.reqCorrect} 題（差 ${remain} 題）`}
+                      </div>
                     </div>
                   );
                 })}

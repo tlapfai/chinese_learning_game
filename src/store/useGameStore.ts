@@ -4,6 +4,7 @@ import { FLASH_SALE_CANDIDATES, RADICAL_MILESTONES } from '../data/sandboxData';
 import {
   computeHonorLevel,
   processDawnBankEvents,
+  resolveBankCrisisOutcome,
   resolveRewardCompletion,
   type DawnBankEvent,
 } from '../engine/economyEngine';
@@ -125,6 +126,8 @@ export function createDefaultState(): GameState {
     flashSaleBuildingId: 'fruit_stand',
     mastery: {},
     completedMissionIds: [],
+    dogManTotalCorrect: 0,
+    dogManRecentIds: [],
   };
 }
 
@@ -248,6 +251,12 @@ function loadSavedState(): GameState {
           : 'fruit_stand',
       mastery: p.mastery && typeof p.mastery === 'object' ? p.mastery : {},
       completedMissionIds: Array.isArray(p.completedMissionIds) ? p.completedMissionIds : [],
+      dogManTotalCorrect: Number.isFinite(p.dogManTotalCorrect)
+        ? Math.max(0, Math.floor(p.dogManTotalCorrect as number))
+        : 0,
+      dogManRecentIds: Array.isArray(p.dogManRecentIds)
+        ? (p.dogManRecentIds.filter((x) => typeof x === 'number' && Number.isFinite(x)) as number[]).slice(-40)
+        : [],
     };
   } catch {
     return def;
@@ -1082,6 +1091,31 @@ export function useGameStore() {
     return event;
   }, [commit]);
 
+  const resolveBankCrisis = useCallback(
+    (crisisKind: 'cyber_attack' | 'collapse', pendingLost: number, saved: boolean) => {
+      const cur = stateRef.current;
+      const next = resolveBankCrisisOutcome(cur, crisisKind, pendingLost, saved);
+      commit(next);
+    },
+    [commit]
+  );
+
+  const recordDogManRound = useCallback(
+    (coinsEarned: number, correctCount: number, questionIds: number[]) => {
+      const cur = stateRef.current;
+      const mergedRecent = Array.from(
+        new Set([...(cur.dogManRecentIds ?? []), ...questionIds])
+      ).slice(-40);
+      commit({
+        ...cur,
+        coins: Math.max(0, cur.coins + Math.max(0, Math.floor(coinsEarned))),
+        dogManTotalCorrect: (cur.dogManTotalCorrect ?? 0) + Math.max(0, Math.floor(correctCount)),
+        dogManRecentIds: mergedRecent,
+      });
+    },
+    [commit]
+  );
+
   const setVoiceLang = useCallback(
     (lang: VoiceLang) => {
       const cur = stateRef.current;
@@ -1178,6 +1212,8 @@ export function useGameStore() {
     donateSchoolExpansion,
     syncSchoolStage,
     processNewDayDawn,
+    resolveBankCrisis,
+    recordDogManRound,
     setVoiceLang,
     toggleVoiceLang,
     collectBridgeDividend,

@@ -88,14 +88,15 @@ export function getSchoolQuizMultiplier(schoolStage = 0): number {
 export type DawnBankEvent =
   | { kind: 'none' }
   | { kind: 'interest'; credited: number; exactDaily: number; carriedFrac: number; balance: number }
-  | { kind: 'cyber_attack'; lost: number; remaining: number }
-  | { kind: 'collapse'; lost: number; remaining: number; wipedAll: boolean };
+  | { kind: 'cyber_attack'; pendingLost: number; remaining: number; bankBalance: number }
+  | { kind: 'collapse'; pendingLost: number; remaining: number; wipedAll: boolean; bankBalance: number };
 
 /**
  * Triggered every in-game morning when transitioning to daytime:
  * 1. Resets daily skip-pass purchase limit (max 3/day).
- * 2. Evaluates bank risk events (Cyber Attack / Bank Collapse) or pays exact
- *    daily interest = bankBalance * 7% * (1 / 365) with fractional carry.
+ * 2. Evaluates bank risk events (Cyber Attack / Bank Collapse) — returns pending crisis so player
+ *    can answer 1 Traditional Chinese question to prevent loss!
+ * 3. Otherwise pays exact daily interest = bankBalance * 7% * (1 / 365) with fractional carry.
  */
 export function processDawnBankEvents(
   prevState: GameState,
@@ -114,39 +115,43 @@ export function processDawnBankEvents(
   const r = riskRoll ?? Math.random();
   const sev = severityRoll ?? Math.random();
 
-  // 3% chance of sudden bank collapse (lose 75% - 100% of bank deposit!)
+  // 3% chance of sudden bank collapse (risk losing 75% - 100% unless player passes Chinese rescue quiz!)
   if (r < 0.03) {
     const lossRatio = sev < 0.5 ? 1.0 : 0.75 + sev * 0.25;
-    const lost = Math.min(prevState.bankBalance, Math.max(1, Math.round(prevState.bankBalance * lossRatio)));
-    const remaining = Math.max(0, prevState.bankBalance - lost);
+    const pendingLost = Math.min(
+      prevState.bankBalance,
+      Math.max(1, Math.round(prevState.bankBalance * lossRatio))
+    );
+    const remaining = Math.max(0, prevState.bankBalance - pendingLost);
     const wipedAll = remaining === 0;
-    const logMsg = wipedAll
-      ? `💥 銀行倒閉危機！失去全部存款 🪙 ${lost} → 結餘 0`
-      : `💥 銀行倒閉危機！損失 🪙 ${lost} → 結餘 ${remaining}`;
     return {
-      nextState: {
-        ...baseReset,
-        bankBalance: remaining,
-        bankInterestFrac: wipedAll ? 0 : prevState.bankInterestFrac ?? 0,
-        bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
+      nextState: baseReset,
+      event: {
+        kind: 'collapse',
+        pendingLost,
+        remaining,
+        wipedAll,
+        bankBalance: prevState.bankBalance,
       },
-      event: { kind: 'collapse', lost, remaining, wipedAll },
     };
   }
 
-  // 9% chance of Cyber Attack (lose 20% - 45% of bank deposit!)
+  // 9% chance of Cyber Attack (risk losing 20% - 45% unless player passes Chinese rescue quiz!)
   if (r < 0.12) {
     const lossRatio = 0.2 + sev * 0.25;
-    const lost = Math.min(prevState.bankBalance, Math.max(1, Math.round(prevState.bankBalance * lossRatio)));
-    const remaining = Math.max(0, prevState.bankBalance - lost);
-    const logMsg = `💻 銀行遭網絡攻擊（Cyber Attack）！損失 🪙 ${lost} → 結餘 ${remaining}`;
+    const pendingLost = Math.min(
+      prevState.bankBalance,
+      Math.max(1, Math.round(prevState.bankBalance * lossRatio))
+    );
+    const remaining = Math.max(0, prevState.bankBalance - pendingLost);
     return {
-      nextState: {
-        ...baseReset,
-        bankBalance: remaining,
-        bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
+      nextState: baseReset,
+      event: {
+        kind: 'cyber_attack',
+        pendingLost,
+        remaining,
+        bankBalance: prevState.bankBalance,
       },
-      event: { kind: 'cyber_attack', lost, remaining },
     };
   }
 
@@ -178,6 +183,42 @@ export function processDawnBankEvents(
       carriedFrac,
       balance: nextBalance,
     },
+  };
+}
+
+/**
+ * Resolves a Bank Cyber Attack or Collapse crisis after the player answers the Chinese rescue quiz:
+ * - saved === true: ZERO deposit loss! Logs successful defense.
+ * - saved === false: Deducts pendingLost from bankBalance and logs the loss.
+ */
+export function resolveBankCrisisOutcome(
+  prevState: GameState,
+  crisisKind: 'cyber_attack' | 'collapse',
+  pendingLost: number,
+  saved: boolean
+): GameState {
+  const label = crisisKind === 'cyber_attack' ? '駭客網絡攻擊' : '銀行倒閉危機';
+  if (saved) {
+    const logMsg = `🛡️ 答題成功攔截「${label}」！免受損失，全額保住存款 🪙 ${prevState.bankBalance}`;
+    return {
+      ...prevState,
+      bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
+    };
+  }
+  const actualLost = Math.min(prevState.bankBalance, Math.max(0, pendingLost));
+  const remaining = Math.max(0, prevState.bankBalance - actualLost);
+  const wipedAll = remaining === 0;
+  const logMsg =
+    crisisKind === 'collapse'
+      ? wipedAll
+        ? `💥 銀行倒閉危機防護失敗！失去全部存款 🪙 ${actualLost} → 結餘 0`
+        : `💥 銀行倒閉危機防護失敗！損失 🪙 ${actualLost} → 結餘 ${remaining}`
+      : `💻 駭客網絡攻擊防護失敗！損失 🪙 ${actualLost} → 結餘 ${remaining}`;
+  return {
+    ...prevState,
+    bankBalance: remaining,
+    bankInterestFrac: wipedAll ? 0 : prevState.bankInterestFrac ?? 0,
+    bankLog: [logMsg, ...prevState.bankLog].slice(0, 15),
   };
 }
 
