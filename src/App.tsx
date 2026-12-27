@@ -42,6 +42,7 @@ import {
 } from './engine/multiplayerEngine';
 import {
   buildRoadRoute,
+  collidesWithWorldObstacle,
   createInspector,
   createRobbers,
   findOwnedHouseParkingAt,
@@ -150,7 +151,7 @@ function buildInitialVehiclesWithHouseSaves(saved: SavedHouseVehicle[]): WorldVe
       category: 'land',
       x: slot.x,
       y: slot.y,
-      angle: 0,
+      angle: -Math.PI / 2,
       speed: 0,
       fuel: 100,
       hp: 100,
@@ -2208,7 +2209,7 @@ export default function App() {
         category: 'land',
         x: slot.x,
         y: slot.y,
-        angle: 0,
+        angle: -Math.PI / 2,
         speed: 0,
         fuel: 100,
         hp: 100,
@@ -2580,6 +2581,18 @@ export default function App() {
 
     if (prompt.kind === 'exit_car') {
       const veh = vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid);
+      if (veh && veh.typeId === 'prop_plane') {
+        const hasPed = stateRef.current.civicProjects.includes('civic_ped_bridge');
+        const hasMacau = stateRef.current.civicProjects.includes('civic_macau_shortcut');
+        const blocked = collidesWithWorldObstacle(veh.x, veh.y, 18, true, true, hasPed, hasMacau);
+        if (blocked) {
+          playSFX('bonk', stateRef.current.soundOn);
+          showToast('✈️ 飛機仍在海面或建築物上空！請飛至陸地空曠處再按空白鍵降落！');
+          return;
+        }
+        veh.jumpZ = 0;
+        veh.jumpVelZ = 0;
+      }
       playerRef.current.drivingVehicleUid = null;
       setDrivingLabel(null);
       setDrivingCategory(null);
@@ -2596,7 +2609,7 @@ export default function App() {
           const slot = parkingMatch.house.parkingZone!.slots[parkingMatch.slotIndex];
           veh.x = slot.x;
           veh.y = slot.y;
-          veh.angle = 0;
+          veh.angle = -Math.PI / 2;
           veh.savedHouseId = parkingMatch.house.id;
           const custom = veh.custom ?? stateRef.current.vehicleCustoms[veh.typeId];
           saveVehicleToHouse(parkingMatch.house.id, parkingMatch.slotIndex, veh.typeId, custom);
@@ -2609,7 +2622,7 @@ export default function App() {
               uid: veh.uid,
               x: veh.x,
               y: veh.y,
-              angle: 0,
+              angle: -Math.PI / 2,
             });
           }
           playSFX('win', stateRef.current.soundOn);

@@ -1,9 +1,10 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
-import { getDistrictAt, HZMB_TOLL_ZONE } from '../data/cityMap';
+import { getDistrictAt, HZMB_TOLL_ZONE, WORLD_H, WORLD_W } from '../data/cityMap';
 import { GOLDEN_RADICALS } from '../data/sandboxData';
 import { getVehicleSpec } from '../data/vehicles';
 import { playSFX, unlockAudioForMobile } from '../engine/audioEngine';
 import {
+  collidesWithWorldObstacle,
   createAmbientTraffic,
   createPedestrians,
   detectNearbyPrompt,
@@ -610,6 +611,100 @@ export function GameCanvas({
             player.x = activeVeh.x;
             player.y = activeVeh.y;
             player.angle = activeVeh.angle;
+          } else if (activeVeh && activeVeh.typeId === 'prop_plane') {
+            // ===== TRUE AIRBORNE FLIGHT MODE (flies high in the sky over buildings, bridges & ocean!) =====
+            const spec = getVehicleSpec(activeVeh.typeId);
+            const custom = activeVeh.custom ?? st.vehicleCustoms[activeVeh.typeId];
+            const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
+            const hasMacauShortcut = Boolean(st.civicProjects?.includes('civic_macau_shortcut'));
+            const turboMult = custom && custom.speedLevel >= 1 ? 1.16 : 1;
+            const pilotBoost = st.career === 'pilot' ? 1.18 : 1;
+            const sprintMult = (stageBRefs.current.sprintBoostRef?.current ?? 0) > 0 ? 1.2 : 1;
+            const maxAirSpd = spec.maxSpeed * turboMult * pilotBoost * sprintMult;
+
+            let moveX = ix;
+            let moveY = iy;
+            if (moveX === 0 && moveY === 0 && player.targetX !== null && player.targetY !== null) {
+              const dx = player.targetX - activeVeh.x;
+              const dy = player.targetY - activeVeh.y;
+              if (Math.hypot(dx, dy) < 28) {
+                player.targetX = null;
+                player.targetY = null;
+              } else {
+                moveX = dx;
+                moveY = dy;
+              }
+            } else if (moveX !== 0 || moveY !== 0) {
+              player.targetX = null;
+              player.targetY = null;
+            }
+
+            if (moveX !== 0 || moveY !== 0) {
+              const targetAngle = Math.atan2(moveY, moveX);
+              activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
+              activeVeh.speed = Math.min(maxAirSpd, activeVeh.speed + 440 * dt);
+              activeVeh.fuel = Math.max(0, activeVeh.fuel - 0.55 * dt);
+            } else {
+              activeVeh.speed = Math.max(0, activeVeh.speed - 210 * dt);
+            }
+
+            // Smooth climb into sky when accelerating; smooth descent only over clear open land!
+            const canLandHere = !collidesWithWorldObstacle(
+              activeVeh.x,
+              activeVeh.y,
+              18,
+              true,
+              true,
+              hasCivicPed,
+              hasMacauShortcut
+            );
+            const targetAlt =
+              activeVeh.speed > 45
+                ? 108
+                : canLandHere
+                  ? 0
+                  : Math.max(52, activeVeh.jumpZ);
+            if (activeVeh.jumpZ < targetAlt) {
+              activeVeh.jumpZ = Math.min(targetAlt, activeVeh.jumpZ + 78 * dt);
+            } else if (activeVeh.jumpZ > targetAlt) {
+              activeVeh.jumpZ = Math.max(targetAlt, activeVeh.jumpZ - 64 * dt);
+            }
+
+            if (activeVeh.speed > 5) {
+              const vx = Math.cos(activeVeh.angle) * activeVeh.speed * dt;
+              const vy = Math.sin(activeVeh.angle) * activeVeh.speed * dt;
+              if (activeVeh.jumpZ > 12) {
+                // Airborne: soar freely over ALL buildings, hills, bridges, and ocean!
+                activeVeh.x = Math.max(90, Math.min(WORLD_W - 90, activeVeh.x + vx));
+                activeVeh.y = Math.max(90, Math.min(WORLD_H - 90, activeVeh.y + vy));
+              } else {
+                // Short takeoff roll on runway before liftoff
+                const res = moveWithWallSlide(
+                  activeVeh.x,
+                  activeVeh.y,
+                  vx,
+                  vy,
+                  16,
+                  true,
+                  true,
+                  hasCivicPed,
+                  hasMacauShortcut
+                );
+                activeVeh.x = res.x;
+                activeVeh.y = res.y;
+              }
+              activeVeh.dirtyUntil = nowMs + 600;
+            }
+
+            vehStatAccumRef.current += dt;
+            if (vehStatAccumRef.current >= 0.5) {
+              vehStatAccumRef.current = 0;
+              cbRef.current.onVehicleStatsChange(activeVeh.fuel, activeVeh.hp);
+            }
+
+            player.x = activeVeh.x;
+            player.y = activeVeh.y;
+            player.angle = activeVeh.angle;
           } else if (activeVeh) {
             // ===== LAND DRIVING MODE (with Solid Vehicle-vs-Vehicle & Traffic Collisions!) =====
             const spec = getVehicleSpec(activeVeh.typeId);
@@ -916,13 +1011,20 @@ export function GameCanvas({
             if (mpMode === 'host' && remote.connected) {
               resolveGlobalVehiclePairs(vehicles, nowMs);
             }
+            const localAirborne = Boolean(curVeh && curVeh.typeId === 'prop_plane' && curVeh.jumpZ > 15);
+            const remoteVeh = remote.drivingVehicleUid
+              ? vehicles.find((v) => v.uid === remote.drivingVehicleUid) ?? null
+              : null;
+            const remoteAirborne = Boolean(
+              remoteVeh && remoteVeh.typeId === 'prop_plane' && remoteVeh.jumpZ > 15
+            );
             const actors: RobberTargetActor[] = [
               {
                 actorId: 'local',
                 x: player.x,
                 y: player.y,
                 isPolice: st.career === 'police',
-                shieldActive: player.shieldActive,
+                shieldActive: player.shieldActive || localAirborne,
                 isDriving: Boolean(player.drivingVehicleUid || player.passengerVehicleUid),
                 robberImmunitySec: player.robberImmunitySec,
                 isFastPostman: st.career === 'postman',
@@ -934,7 +1036,7 @@ export function GameCanvas({
                 x: remote.x,
                 y: remote.y,
                 isPolice: remote.career === 'police',
-                shieldActive: remote.shieldActive,
+                shieldActive: remote.shieldActive || remoteAirborne,
                 isDriving: Boolean(remote.drivingVehicleUid || remote.passengerVehicleUid),
                 robberImmunitySec: remoteRobberImmunityRef.current,
                 isFastPostman: remote.career === 'postman',

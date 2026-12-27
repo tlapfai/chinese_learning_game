@@ -238,7 +238,7 @@ export const PASSPORT_STAMPS: PassportStampDef[] = [
   { id: 'campus_school', buildingId: 'school', name: '油蔴地天主教小學', icon: '🏫', districtLabel: '校園住宅區' },
   { id: 'campus_park', buildingId: 'community_park', name: '櫻桃街公園', icon: '🌳', districtLabel: '校園住宅區' },
   { id: 'market_bakery', buildingId: 'bakery', name: '聖安娜餅屋', icon: '🥐', districtLabel: '熱鬧商店街' },
-  { id: 'market_cafe', buildingId: 'tea_cafe', name: '茶餐廳老店', icon: '🧋', districtLabel: '熱鬧商店街' },
+  { id: 'market_cafe', buildingId: 'tea_cafe', name: '翠華茶餐廳', icon: '🧋', districtLabel: '熱鬧商店街' },
   { id: 'civic_bank', buildingId: 'bank_hq', name: '香港銀行總行', icon: '🏦', districtLabel: '市政廣場' },
   { id: 'civic_kaitak', buildingId: 'airport_main', name: '啟德機場', icon: '🛫', districtLabel: '啟德濱海' },
   { id: 'tsingyi_mall', buildingId: 'tsingyi_mall', name: '青衣城商場', icon: '🛍️', districtLabel: '青衣島' },

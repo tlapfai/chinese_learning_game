@@ -115,8 +115,8 @@ export function processDawnBankEvents(
   const r = riskRoll ?? Math.random();
   const sev = severityRoll ?? Math.random();
 
-  // 3% chance of sudden bank collapse (risk losing 75% - 100% unless player passes Chinese rescue quiz!)
-  if (r < 0.03) {
+  // 0.5% chance of sudden bank collapse (risk losing 75% - 100% unless player passes Chinese rescue quiz!)
+  if (r < 0.005) {
     const lossRatio = sev < 0.5 ? 1.0 : 0.75 + sev * 0.25;
     const pendingLost = Math.min(
       prevState.bankBalance,
@@ -136,8 +136,8 @@ export function processDawnBankEvents(
     };
   }
 
-  // 9% chance of Cyber Attack (risk losing 20% - 45% unless player passes Chinese rescue quiz!)
-  if (r < 0.12) {
+  // 1.5% chance of Cyber Attack (risk losing 20% - 45% unless player passes Chinese rescue quiz!)
+  if (r < 0.02) {
     const lossRatio = 0.2 + sev * 0.25;
     const pendingLost = Math.min(
       prevState.bankBalance,

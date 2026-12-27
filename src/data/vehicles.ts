@@ -315,7 +315,7 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_market_van', 'delivery_van', 2010, 910, Math.PI, 'market'],
     ['v_market_icecream', 'ice_cream', 1615, 910, Math.PI, 'market'],
     ['v_market_bike', 'bike', 1525, 498, 0, 'market'],
-    ['v_park_bike', 'bike', 1215, 1785, Math.PI, 'park'],
+    ['v_park_bike', 'bike', 1219, 1776, -Math.PI / 2, 'park'],
     ['v_park_taxi', 'taxi_cab', 860, 1405, 0, 'park'],
     ['v_civic_patrol', 'patrol_car', 1530, 1365, 0, 'civic'],
     ['v_civic_ambulance', 'ambulance', 1860, 1795, 0, 'civic'],
@@ -324,7 +324,7 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     // Enlarged 青衣島 (Bridge approach, 青怡花園, 青衣城, 東岸)
     ['v_tsingyi_bike', 'bike', 3970, 610, 0, 'ocean'],
     ['v_tsingyi_moto', 'motorcycle', 4180, 915, 0, 'ocean'],
-    ['v_tsingyi_sedan', 'sedan', 4680, 1555, Math.PI, 'ocean'],
+    ['v_tsingyi_sedan', 'sedan', 4604, 1480, -Math.PI / 2, 'ocean'],
     ['v_tsingyi_van', 'delivery_van', 4940, 1380, Math.PI / 2, 'ocean'],
     // 港島摩天區 & 郊野公園
     ['v_hk_taxi', 'taxi_cab', 1820, 2410, 0, 'hk_island'],
@@ -338,11 +338,11 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     // 澳門半島與路氹城
     ['v_macau_bike', 'bike', 9960, 1540, 0, 'macau'],
     ['v_macau_taxi', 'taxi_cab', 10540, 1560, 0, 'macau'],
-    ['v_cotai_sport', 'ev_sport', 10320, 3680, 0, 'macau'],
+    ['v_cotai_sport', 'ev_sport', 11414, 3356, -Math.PI / 2, 'macau'],
     ['v_cotai_van', 'delivery_van', 11060, 3680, Math.PI, 'macau'],
     // Collector HK vehicles stationed at iconic landmarks!
     ['v_collector_tram', 'hk_tram', 2160, 2465, 0, 'hk_island'],
-    ['v_collector_plane_kt', 'prop_plane', 2740, 1765, 0, 'civic'],
+    ['v_collector_plane_kt', 'prop_plane', 2840, 1765, 0, 'civic'],
     ['v_collector_plane_clk', 'prop_plane', 4520, 2600, 0, 'ocean'],
     // Moored boats at well-spaced piers (HK, 青衣, 大澳, 西貢 & 澳門外港／氹仔!)
     ['v_pier_north_boat', 'speedboat', 3168, 508, 0, 'ocean'],

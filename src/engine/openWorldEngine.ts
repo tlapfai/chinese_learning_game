@@ -1925,6 +1925,17 @@ export function detectNearbyPrompt(
     }
 
     const spec = veh ? getVehicleSpec(veh.typeId) : null;
+    if (veh && veh.typeId === 'prop_plane') {
+      return {
+        kind: 'exit_car',
+        targetId: player.drivingVehicleUid,
+        label:
+          veh.jumpZ > 12
+            ? `✈️ 飛行中（高度 ${Math.round(veh.jumpZ)}m）· 飛回陸地空曠處降落`
+            : `✈️ 降落並下機（${spec?.name ?? '螺旋槳飛機'}）`,
+        sublabel: veh.jumpZ > 12 ? '方向鍵空中自由翱翔，飛越建築與大海！' : '按空白鍵下機步行',
+      };
+    }
     const parkingMatch = veh ? findOwnedHouseParkingAt(veh.x, veh.y, ownedHouses) : null;
     return {
       kind: 'exit_car',

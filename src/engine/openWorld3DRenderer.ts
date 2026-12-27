@@ -648,14 +648,63 @@ export class OpenWorld3DRenderer {
       this.scene.add(dLabel);
     }
 
-    // Breakwater deck & lookout on Kai Tak peninsula!
-    const kaiTakTip = new THREE.Mesh(
-      new THREE.BoxGeometry(460, 3.0, 260),
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 })
+    // Kai Tak Airport Runway 13/31 Peninsula (replaces plain grey slab with full runway markings & green infield!)
+    const kaiTakGrass = new THREE.Mesh(
+      new THREE.BoxGeometry(460, 2.8, 260),
+      new THREE.MeshStandardMaterial({ color: '#86efac', roughness: 0.9 })
     );
-    kaiTakTip.position.set(2980, 0.5, 1775);
-    kaiTakTip.receiveShadow = true;
-    this.scene.add(kaiTakTip);
+    kaiTakGrass.position.set(2980, 0.5, 1775);
+    kaiTakGrass.receiveShadow = true;
+    this.scene.add(kaiTakGrass);
+
+    const kaiTakRunway = new THREE.Mesh(
+      new THREE.BoxGeometry(424, 1.2, 92),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.85 })
+    );
+    kaiTakRunway.position.set(2974, 2.2, 1765);
+    kaiTakRunway.receiveShadow = true;
+    this.scene.add(kaiTakRunway);
+
+    const rwyWhiteMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const rwyYellowMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
+    // Edge lines along runway north & south borders
+    for (const dz of [-41, 41]) {
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(412, 0.3, 2.2), rwyYellowMat);
+      edge.position.set(2974, 2.95, 1765 + dz);
+      this.scene.add(edge);
+    }
+    // Piano-key threshold bars on both ends
+    for (const rx of [2778, 3170]) {
+      for (const dz of [-28, -14, 0, 14, 28]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 6), rwyWhiteMat);
+        bar.position.set(rx, 2.95, 1765 + dz);
+        this.scene.add(bar);
+      }
+    }
+    // Dashed runway centerline
+    for (let cx = 2824; cx <= 3124; cx += 42) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 3.2), rwyWhiteMat);
+      dash.position.set(cx, 2.95, 1765);
+      this.scene.add(dash);
+    }
+    // Painted runway label so its purpose is unmistakable from above!
+    const kaiTakRwyLabel = createSignPlane(
+      'kaitak_runway_label',
+      {
+        text: '✈️ 啟德機場跑道 13/31',
+        textColor: '#fef08a',
+        transparentBg: true,
+        width: 448,
+        height: 80,
+        fontSize: 38,
+      },
+      196,
+      36,
+      false
+    );
+    kaiTakRwyLabel.rotation.x = -Math.PI / 2;
+    kaiTakRwyLabel.position.set(2974, 3.1, 1848);
+    this.scene.add(kaiTakRwyLabel);
 
     // Greater Bay Area Landmasses: 青衣島, 新界, 大嶼山, 大澳, 港珠澳雙人工島, 澳門半島 & 路氹城!
     const islandSubtitles: Record<string, string> = {
@@ -1348,14 +1397,14 @@ export class OpenWorld3DRenderer {
 
       const borderMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
       pz.slots.forEach((s) => {
-        const b1 = new THREE.Mesh(new THREE.BoxGeometry(64, 0.3, 2), borderMat);
-        b1.position.set(s.x, 3.55, s.y - 22);
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(46, 0.3, 2), borderMat);
+        b1.position.set(s.x, 3.55, s.y - 31);
         const b2 = b1.clone();
-        b2.position.z = s.y + 22;
-        const b3 = new THREE.Mesh(new THREE.BoxGeometry(2, 0.3, 44), borderMat);
-        b3.position.set(s.x - 32, 3.55, s.y);
+        b2.position.z = s.y + 31;
+        const b3 = new THREE.Mesh(new THREE.BoxGeometry(2, 0.3, 62), borderMat);
+        b3.position.set(s.x - 23, 3.55, s.y);
         const b4 = b3.clone();
-        b4.position.x = s.x + 32;
+        b4.position.x = s.x + 23;
         this.scene.add(b1, b2, b3, b4);
       });
 
@@ -2607,10 +2656,22 @@ export class OpenWorld3DRenderer {
       else vh.setBodyColor(spec.bodyColor);
 
       const elev = v.category === 'boat' ? 0 : elevAt(v.x, v.y);
+      const isPlane = v.typeId === 'prop_plane';
       const baseY =
-        v.category === 'boat' ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1 : 0.8 + elev + v.jumpZ * 0.9;
+        v.category === 'boat'
+          ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1
+          : isPlane && v.jumpZ > 4
+            ? 0.8 + v.jumpZ * 0.95 + Math.sin(t * 3.2) * 1.8
+            : 0.8 + elev + v.jumpZ * 0.9;
       vh.group.position.set(v.x, baseY, v.y);
       vh.group.rotation.y = -v.angle;
+      if (isPlane) {
+        const climbPitch = v.jumpZ > 6 && v.jumpZ < 98 && v.speed > 45 ? 0.16 : 0;
+        vh.group.rotation.z = climbPitch;
+        vh.setFlightState?.(baseY, v.speed, nowMs);
+      } else {
+        vh.group.rotation.z = 0;
+      }
       vh.setSiren(nowMs);
       vh.setWake(v.speed, nowMs);
 
@@ -2834,9 +2895,9 @@ export class OpenWorld3DRenderer {
       const p = fl.progress;
       const px = fl.startX + (fl.endX - fl.startX) * p;
       const pz = fl.startY + (fl.endY - fl.startY) * p;
-      const alt = 16 + Math.sin(p * Math.PI) * 145;
+      const alt = 24 + Math.pow(Math.max(0, Math.sin(p * Math.PI)), 0.65) * 165;
       const ang = Math.atan2(fl.endY - fl.startY, fl.endX - fl.startX);
-      const pitch = Math.cos(p * Math.PI) * 0.22;
+      const pitch = Math.cos(p * Math.PI) * 0.25;
 
       this.airplaneHandle.group.visible = true;
       this.airplaneHandle.planeMesh.position.set(px, alt, pz);

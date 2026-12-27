@@ -444,8 +444,8 @@ export const SHOP_RENOVATION_QUIZZES: Record<string, QuizQuestion[]> = {
   ],
   tea_cafe: [
     {
-      prompt: '港式茶餐廳升級題：「港式奶茶」最適合用哪個量詞？',
-      speak: '港式茶餐廳升級題：港式奶茶最適合用邊個量詞？',
+      prompt: '翠華茶餐廳升級題：「港式奶茶」最適合用哪個量詞？',
+      speak: '翠華茶餐廳升級題：港式奶茶最適合用邊個量詞？',
       answerSpeak: '一杯港式奶茶。',
       options: [
         { label: '一「杯」奶茶', correct: true },

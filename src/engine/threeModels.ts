@@ -27,6 +27,7 @@ export interface Vehicle3DHandle {
   setBodyColor: (hex: string) => void;
   setSiren: (nowMs: number) => void;
   setWake: (speed: number, nowMs: number) => void;
+  setFlightState?: (altitudeY: number, speed: number, nowMs: number) => void;
   dispose: () => void;
 }
 
@@ -62,6 +63,8 @@ export function createVehicle3D(
   let sirenLeftMat: THREE.MeshBasicMaterial | null = null;
   let sirenRightMat: THREE.MeshBasicMaterial | null = null;
   let wakeGroup: THREE.Group | null = null;
+  let spinnerProp: THREE.Mesh | null = null;
+  let planeShadow: THREE.Mesh | null = null;
 
   const isBoat = kind === 'speedboat' || kind === 'fishing_boat' || kind === 'tour_boat';
 
@@ -286,13 +289,25 @@ export function createVehicle3D(
     const prop = makeShadowMesh(new THREE.BoxGeometry(2, 20, 3.2), darkMat, false, false);
     prop.position.set(w * 0.45, 14, 0);
     prop.name = 'spinner_prop';
+    spinnerProp = prop;
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: '#0f172a',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(24, 18), shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(0, 1.5, 0);
+    shadow.visible = false;
+    planeShadow = shadow;
     const wGeo = new THREE.CylinderGeometry(4, 4, 3, 10);
     wGeo.rotateX(Math.PI / 2);
     const lw = makeShadowMesh(wGeo, tireMat);
     lw.position.set(6, 4.5, 11);
     const rw = lw.clone();
     rw.position.z = -11;
-    group.add(fuselage, wings, tail, tailWing, canopy, prop, lw, rw);
+    group.add(fuselage, wings, tail, tailWing, canopy, prop, lw, rw, shadow);
   } else if (kind === 'luxury_yacht') {
     // ===== LUXURY VICTORIA HARBOUR YACHT =====
     const hull = makeShadowMesh(new THREE.BoxGeometry(w * 0.92, 9, h - 2), bodyMat);
@@ -566,6 +581,24 @@ export function createVehicle3D(
       if (show) {
         const s = 0.85 + Math.sin(nowMs / 100) * 0.2;
         wakeGroup.scale.set(s, 1, 0.9 + Math.cos(nowMs / 110) * 0.12);
+      }
+    },
+    setFlightState(altitudeY: number, speed: number, nowMs: number) {
+      if (spinnerProp) {
+        const airborne = altitudeY > 8;
+        if (airborne || speed > 5) {
+          spinnerProp.rotation.x = (nowMs * 0.032) % (Math.PI * 2);
+        }
+      }
+      if (planeShadow) {
+        const airborne = altitudeY > 8;
+        planeShadow.visible = airborne;
+        if (airborne) {
+          // Keep dark shadow pinned on the ground while aircraft flies high above!
+          planeShadow.position.y = Math.min(0, -altitudeY + 2.4);
+          const sc = Math.max(0.55, 1.08 - altitudeY * 0.003);
+          planeShadow.scale.set(sc * 1.15, sc, 1);
+        }
       }
     },
     dispose() {
