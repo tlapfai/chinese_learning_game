@@ -258,8 +258,10 @@ export class OpenWorld3DRenderer {
   private readonly robberHandles = new Map<string, Robber3DHandle>();
   private readonly partHandles = new Map<string, THREE.Group>();
 
-  private inspectorHandle: Vehicle3DHandle;
-  private inspectorBadge: DynamicLabelSprite;
+  private readonly inspectorUnits = new Map<
+    string,
+    { kind: 'car' | 'heli'; handle: Vehicle3DHandle; badge: DynamicLabelSprite }
+  >();
   private autoRideBus: Vehicle3DHandle;
   private autoRideTaxi: Vehicle3DHandle;
   private autoRideBadge: DynamicLabelSprite;
@@ -356,14 +358,7 @@ export class OpenWorld3DRenderer {
     this.buildNpcs();
     this.buildStageBProps();
 
-    // Dynamic singletons
-    this.inspectorHandle = createVehicle3D('patrol_car', 46, 24, '#1e3a8a', '#fde047', '#facc15');
-    this.inspectorBadge = new DynamicLabelSprite(320, 64, false);
-    this.inspectorBadge.update('🔔 禮貌督察車', '#0f172a', '#facc15', '#fde047', 66, 15);
-    this.inspectorBadge.sprite.position.set(0, 44, 0);
-    this.inspectorHandle.group.add(this.inspectorBadge.sprite);
-    this.inspectorHandle.group.visible = false;
-    this.scene.add(this.inspectorHandle.group);
+    // Dynamic singletons (Polite Inspector pursuit squad spawns dynamically in inspectorUnits!)
 
     this.autoRideBus = createVehicle3D('bus', 58, 26, '#f59e0b', '#fef3c7', '#ffffff');
     this.autoRideTaxi = createVehicle3D('taxi', 44, 23, '#ef4444', '#fef3c7', '#facc15');
@@ -2616,18 +2611,63 @@ export class OpenWorld3DRenderer {
       }
     }
 
-    // 13. Polite Traffic Inspector Car
-    if (extras.inspector.active) {
-      const ins = extras.inspector;
-      this.inspectorHandle.group.visible = true;
-      this.inspectorHandle.group.position.set(ins.x, 0.8 + elevAt(ins.x, ins.y), ins.y);
-      this.inspectorHandle.group.rotation.y = -ins.angle;
-      this.inspectorHandle.setSiren(nowMs);
-    } else {
-      this.inspectorHandle.group.visible = false;
+    // 13. GTA-Style Multi-Unit Polite Inspector Pursuit Squad (Police Cars + Police Helicopters!)
+    const liveInspectorIds = new Set<string>();
+    if (extras.inspector.active && extras.inspector.units && extras.inspector.units.length > 0) {
+      for (const u of extras.inspector.units) {
+        liveInspectorIds.add(u.id);
+        let entry = this.inspectorUnits.get(u.id);
+        if (!entry || entry.kind !== u.kind) {
+          if (entry) {
+            this.scene.remove(entry.handle.group);
+            entry.handle.dispose();
+            entry.badge.dispose();
+          }
+          const isHeli = u.kind === 'heli';
+          const handle = isHeli
+            ? createVehicle3D('inspector_heli', 58, 30, '#1e3a8a', '#f8fafc', '#facc15')
+            : createVehicle3D('patrol_car', 46, 24, '#1e3a8a', '#fde047', '#facc15');
+          const badge = new DynamicLabelSprite(340, 64, false);
+          badge.update(
+            isHeli ? `🚁 督察直升機` : `🔔 禮貌督察車`,
+            '#0f172a',
+            isHeli ? '#38bdf8' : '#facc15',
+            isHeli ? '#e0f2fe' : '#fde047',
+            70,
+            15
+          );
+          badge.sprite.position.set(0, isHeli ? 42 : 44, 0);
+          handle.group.add(badge.sprite);
+          this.scene.add(handle.group);
+          entry = { kind: u.kind, handle, badge };
+          this.inspectorUnits.set(u.id, entry);
+        }
+        entry.handle.group.visible = true;
+        if (u.kind === 'heli') {
+          const altY = u.z + Math.sin(t * 3.8 + u.x * 0.01) * 2.4;
+          entry.handle.group.position.set(u.x, altY, u.y);
+          entry.handle.group.rotation.y = -u.angle;
+          entry.handle.group.rotation.z = -0.14;
+          entry.handle.setFlightState?.(altY, u.speed, nowMs);
+          entry.handle.setSiren(nowMs);
+        } else {
+          entry.handle.group.position.set(u.x, 0.8 + elevAt(u.x, u.y), u.y);
+          entry.handle.group.rotation.y = -u.angle;
+          entry.handle.group.rotation.z = 0;
+          entry.handle.setSiren(nowMs);
+        }
+      }
+    }
+    for (const [id, entry] of this.inspectorUnits) {
+      if (!liveInspectorIds.has(id)) {
+        this.scene.remove(entry.handle.group);
+        entry.handle.dispose();
+        entry.badge.dispose();
+        this.inspectorUnits.delete(id);
+      }
     }
 
-    // 14. Parked & Player/Partner Vehicles + Ocean Boats (with viewport culling & bridge elevation!)
+    // 14. Parked & Player/Partner Vehicles + Ocean Boats + Aircraft (with viewport culling & bridge elevation!)
     const liveVehIds = new Set<string>();
     for (const v of vehicles) {
       liveVehIds.add(v.uid);
@@ -2657,15 +2697,21 @@ export class OpenWorld3DRenderer {
 
       const elev = v.category === 'boat' ? 0 : elevAt(v.x, v.y);
       const isPlane = v.typeId === 'prop_plane';
+      const isHeli = v.typeId === 'helicopter';
+      const isAircraft = isPlane || isHeli;
       const baseY =
         v.category === 'boat'
           ? Math.sin(t * 2.8 + v.x * 0.02) * 1.1
-          : isPlane && v.jumpZ > 4
-            ? 0.8 + v.jumpZ * 0.95 + Math.sin(t * 3.2) * 1.8
+          : isAircraft && v.jumpZ > 4
+            ? 0.8 + v.jumpZ * 0.95 + Math.sin(t * (isHeli ? 3.8 : 3.2)) * 2.0
             : 0.8 + elev + v.jumpZ * 0.9;
       vh.group.position.set(v.x, baseY, v.y);
       vh.group.rotation.y = -v.angle;
-      if (isPlane) {
+      if (isHeli) {
+        const tilt = v.jumpZ > 6 && v.speed > 25 ? -0.14 : 0;
+        vh.group.rotation.z = tilt;
+        vh.setFlightState?.(baseY, v.speed, nowMs);
+      } else if (isPlane) {
         const climbPitch = v.jumpZ > 6 && v.jumpZ < 98 && v.speed > 45 ? 0.16 : 0;
         vh.group.rotation.z = climbPitch;
         vh.setFlightState?.(baseY, v.speed, nowMs);
@@ -3531,8 +3577,11 @@ export class OpenWorld3DRenderer {
     this.phoneBooths.forEach((p) => p.badge.dispose());
     this.garageSigns.forEach((g) => g.label.dispose());
     this.prisonSign.dispose();
-    this.inspectorHandle.dispose();
-    this.inspectorBadge.dispose();
+    this.inspectorUnits.forEach((u) => {
+      u.handle.dispose();
+      u.badge.dispose();
+    });
+    this.inspectorUnits.clear();
     this.autoRideBus.dispose();
     this.autoRideTaxi.dispose();
     this.autoRideBadge.dispose();

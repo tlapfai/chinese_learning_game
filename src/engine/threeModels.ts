@@ -64,7 +64,10 @@ export function createVehicle3D(
   let sirenRightMat: THREE.MeshBasicMaterial | null = null;
   let wakeGroup: THREE.Group | null = null;
   let spinnerProp: THREE.Mesh | null = null;
+  let mainRotor: THREE.Group | null = null;
+  let tailRotor: THREE.Mesh | null = null;
   let planeShadow: THREE.Mesh | null = null;
+  let heliSearchlight: THREE.Group | null = null;
 
   const isBoat = kind === 'speedboat' || kind === 'fishing_boat' || kind === 'tour_boat';
 
@@ -308,6 +311,100 @@ export function createVehicle3D(
     const rw = lw.clone();
     rw.position.z = -11;
     group.add(fuselage, wings, tail, tailWing, canopy, prop, lw, rw, shadow);
+  } else if (kind === 'helicopter' || kind === 'inspector_heli') {
+    // ===== FLYABLE 3D HELICOPTER & POLITE INSPECTOR POLICE HELICOPTER =====
+    const isPoliceHeli = kind === 'inspector_heli';
+    const cabin = makeShadowMesh(new THREE.BoxGeometry(30, 14, 17), bodyMat);
+    cabin.position.set(5, 13, 0);
+    const nose = makeShadowMesh(new THREE.BoxGeometry(10, 11, 15), glassMat, false, false);
+    nose.position.set(22, 12.5, 0);
+    const sideGlass = makeShadowMesh(new THREE.BoxGeometry(16, 6.5, 17.6), glassMat, false, false);
+    sideGlass.position.set(11, 14.5, 0);
+    const stripe = makeShadowMesh(new THREE.BoxGeometry(30.5, 2.6, 17.4), accentMat, false, false);
+    stripe.position.set(5, 10, 0);
+    const tailBoom = makeShadowMesh(new THREE.BoxGeometry(28, 4.5, 4.2), bodyMat);
+    tailBoom.position.set(-22, 15, 0);
+    const tailFin = makeShadowMesh(new THREE.BoxGeometry(7, 13, 2.2), accentMat);
+    tailFin.position.set(-34, 18.5, 0);
+    const tRotor = makeShadowMesh(new THREE.BoxGeometry(2.2, 11, 1.4), darkMat, false, false);
+    tRotor.position.set(-35, 19, 2.4);
+    tailRotor = tRotor;
+
+    // Twin landing skids
+    const skidL = makeShadowMesh(new THREE.BoxGeometry(32, 2, 2.2), darkMat);
+    skidL.position.set(5, 2.2, 10.5);
+    const skidR = skidL.clone();
+    skidR.position.z = -10.5;
+    for (const sx of [-4, 13]) {
+      for (const sz of [-10.5, 10.5]) {
+        const strut = makeShadowMesh(new THREE.CylinderGeometry(0.9, 0.9, 6, 6), darkMat);
+        strut.position.set(sx, 5, sz * 0.88);
+        group.add(strut);
+      }
+    }
+
+    // Mast & 4-blade spinning main rotor
+    const mast = makeShadowMesh(new THREE.CylinderGeometry(1.8, 2.2, 7, 8), darkMat);
+    mast.position.set(5, 23, 0);
+    const rotorGrp = new THREE.Group();
+    rotorGrp.position.set(5, 26.8, 0);
+    const bladeA = new THREE.Mesh(new THREE.BoxGeometry(62, 1.0, 3.6), darkMat);
+    const bladeB = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.0, 62), darkMat);
+    const tipMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 2.2, 10), tipMat);
+    rotorGrp.add(bladeA, bladeB, hub);
+    mainRotor = rotorGrp;
+
+    // Ground shadow disc
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: '#0f172a',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(24, 18), shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.set(0, 1.5, 0);
+    shadow.visible = false;
+    planeShadow = shadow;
+
+    group.add(cabin, nose, sideGlass, stripe, tailBoom, tailFin, tRotor, skidL, skidR, mast, rotorGrp, shadow);
+
+    if (isPoliceHeli) {
+      sirenLeftMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+      sirenRightMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+      const bL = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 4.5), sirenLeftMat);
+      bL.position.set(16, 6.2, -5.5);
+      const bR = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 4.5), sirenRightMat);
+      bR.position.set(16, 6.2, 5.5);
+      group.add(bL, bR);
+
+      // Police spotlight beam projecting down onto the ground!
+      const slGrp = new THREE.Group();
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#fef08a',
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      });
+      const beam = new THREE.Mesh(new THREE.ConeGeometry(34, 92, 16, 1, true), beamMat);
+      beam.position.set(14, -44, 0);
+      const spotRing = new THREE.Mesh(
+        new THREE.RingGeometry(24, 34, 24),
+        new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.52,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      spotRing.rotation.x = -Math.PI / 2;
+      spotRing.position.set(14, -90, 0);
+      slGrp.add(beam, spotRing);
+      heliSearchlight = slGrp;
+      group.add(slGrp);
+    }
   } else if (kind === 'luxury_yacht') {
     // ===== LUXURY VICTORIA HARBOUR YACHT =====
     const hull = makeShadowMesh(new THREE.BoxGeometry(w * 0.92, 9, h - 2), bodyMat);
@@ -563,7 +660,7 @@ export function createVehicle3D(
     setSiren(nowMs: number) {
       if (!sirenLeftMat || !sirenRightMat) return;
       const flash = Math.floor(nowMs / 200) % 2 === 0;
-      if (kind === 'patrol_car') {
+      if (kind === 'patrol_car' || kind === 'inspector_heli') {
         sirenLeftMat.color.set(flash ? '#ef4444' : '#2563eb');
         sirenRightMat.color.set(flash ? '#2563eb' : '#ef4444');
       } else if (kind === 'ambulance') {
@@ -584,20 +681,29 @@ export function createVehicle3D(
       }
     },
     setFlightState(altitudeY: number, speed: number, nowMs: number) {
-      if (spinnerProp) {
-        const airborne = altitudeY > 8;
-        if (airborne || speed > 5) {
-          spinnerProp.rotation.x = (nowMs * 0.032) % (Math.PI * 2);
-        }
+      const airborne = altitudeY > 8;
+      if (spinnerProp && (airborne || speed > 5)) {
+        spinnerProp.rotation.x = (nowMs * 0.032) % (Math.PI * 2);
+      }
+      if (mainRotor) {
+        const spinRate = airborne || speed > 4 ? 0.026 : 0.0025;
+        mainRotor.rotation.y = (nowMs * spinRate) % (Math.PI * 2);
+      }
+      if (tailRotor && (airborne || speed > 4)) {
+        tailRotor.rotation.z = (nowMs * 0.04) % (Math.PI * 2);
       }
       if (planeShadow) {
-        const airborne = altitudeY > 8;
         planeShadow.visible = airborne;
         if (airborne) {
-          // Keep dark shadow pinned on the ground while aircraft flies high above!
           planeShadow.position.y = Math.min(0, -altitudeY + 2.4);
           const sc = Math.max(0.55, 1.08 - altitudeY * 0.003);
           planeShadow.scale.set(sc * 1.15, sc, 1);
+        }
+      }
+      if (heliSearchlight) {
+        heliSearchlight.visible = airborne;
+        if (airborne) {
+          heliSearchlight.rotation.y = Math.sin(nowMs * 0.0025) * 0.28;
         }
       }
     },

@@ -9,6 +9,7 @@ interface ParentSettingsModalProps {
   onSetVoiceLang: (lang: VoiceLang) => void;
   onSetFestival?: (mode: FestivalMode) => void;
   onSetEnvPreview?: (dayTime: number, weather: WeatherKind) => void;
+  onSetWhistleStars?: (stars: number) => void;
   onToggleArrow: () => void;
   onToggleUnlockAllCareers: () => void;
   onToggleDpad: () => void;
@@ -24,6 +25,7 @@ export function ParentSettingsModal({
   onSetVoiceLang,
   onSetFestival,
   onSetEnvPreview,
+  onSetWhistleStars,
   onToggleArrow,
   onToggleUnlockAllCareers,
   onToggleDpad,
@@ -210,6 +212,43 @@ export function ParentSettingsModal({
               >
                 🌧️ 風球
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* GTA Multi-Star Polite Inspector Squad Preview */}
+        {onSetWhistleStars && (
+          <div className="bg-white border-2 border-rose-200 rounded-2xl p-3.5">
+            <div className="font-black text-sm text-slate-800 mb-1">
+              🚨 體驗禮貌督察海陸空追捕星級（GTA 多警車＋直升機）
+            </div>
+            <div className="text-[11px] font-bold text-slate-500 mb-2">
+              1★ 1 警車 · 2★ 2 警車 · 3★ 2 警車+1 🚁 · 4★ 3 警車+1 🚁 · 5★ 4 警車+2 🚁
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+              {[0, 1, 2, 3, 4, 5].map((lvl) => (
+                <button
+                  key={lvl}
+                  id={`parent-whistle-${lvl}`}
+                  type="button"
+                  onClick={() => {
+                    onSetWhistleStars(lvl);
+                    playSFX(lvl > 0 ? 'alarm' : 'coin', state.soundOn);
+                    onToast(
+                      lvl === 0
+                        ? '✅ 已清除禮貌督察追捕星級！'
+                        : `🚨 已啟動 ${lvl}★ 禮貌督察大追捕！${lvl >= 3 ? '（空中警用直升機出動 🚁！）' : ''}`
+                    );
+                  }}
+                  className={`btn-3d py-1.5 rounded-xl font-black text-[11px] cursor-pointer ${
+                    state.whistleStars === lvl
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-rose-50 hover:bg-rose-100 text-rose-900'
+                  }`}
+                >
+                  {lvl === 0 ? '0★ 清除' : `${lvl}★${lvl >= 3 ? '🚁' : '🚔'}`}
+                </button>
+              ))}
             </div>
           </div>
         )}

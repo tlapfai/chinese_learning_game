@@ -388,20 +388,28 @@ export function HUD({
             </button>
           )}
 
-          {state.whistleStars > 0 && (
-            <button
-              id="hud-whistle-stars"
-              type="button"
-              onClick={onOpenInspectorQuiz}
-              className="btn-3d bg-rose-600 hover:bg-rose-500 text-white font-black rounded-2xl px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-2 border-yellow-300 animate-pulse cursor-pointer"
-              title="點擊主動停車接受禮貌督察 3 題小測驗，免罰單消星！"
-            >
-              <span>{'🔔'.repeat(state.whistleStars)}</span>
-              <span className="bg-yellow-300 text-rose-950 px-1.5 py-0.5 rounded-lg text-[10px]">
-                停車測驗消星
-              </span>
-            </button>
-          )}
+          {state.whistleStars > 0 && (() => {
+            const s = state.whistleStars;
+            const cars = s === 1 ? 1 : s <= 3 ? 2 : s === 4 ? 3 : 4;
+            const helis = s <= 2 ? 0 : s <= 4 ? 1 : 2;
+            return (
+              <button
+                id="hud-whistle-stars"
+                type="button"
+                onClick={onOpenInspectorQuiz}
+                className="btn-3d bg-rose-600 hover:bg-rose-500 text-white font-black rounded-2xl px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-2 border-yellow-300 animate-pulse cursor-pointer"
+                title="點擊主動停車接受禮貌督察 3 題小測驗，免罰單消星！"
+              >
+                <span>{'🔔'.repeat(s)}</span>
+                <span className="bg-slate-900/80 text-yellow-200 px-1.5 py-0.5 rounded-lg text-[10px]">
+                  🚔×{cars}{helis > 0 ? ` 🚁×${helis}` : ''}
+                </span>
+                <span className="bg-yellow-300 text-rose-950 px-1.5 py-0.5 rounded-lg text-[10px]">
+                  測驗消星
+                </span>
+              </button>
+            );
+          })()}
 
           <button
             id="hud-arrow-toggle"

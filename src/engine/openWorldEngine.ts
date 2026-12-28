@@ -18,7 +18,6 @@ import {
   PRISON_CELL,
   RESERVOIR_LAKE,
   ROUNDABOUT,
-  SEA_START_X,
   SUB_ROAD_W,
   TRANSIT_STOPS,
   V_ROADS,
@@ -1559,16 +1558,71 @@ export function updateRobbers(
   }
 }
 
-// ===== POLITE INSPECTOR PURSUIT AI =====
+// ===== GTA-STYLE ESCALATING POLITE INSPECTOR PURSUIT SQUAD (1★..5★: CARS + POLICE HELICOPTERS!) =====
+export interface InspectorSquadPlan {
+  cars: number;
+  helis: number;
+  evadeSec: number;
+  carSpeed: number;
+  heliSpeed: number;
+}
+
+export function getInspectorSquadPlan(whistleStars: number): InspectorSquadPlan {
+  const s = Math.max(0, Math.min(5, Math.floor(whistleStars)));
+  if (s === 0) return { cars: 0, helis: 0, evadeSec: 10, carSpeed: 0, heliSpeed: 0 };
+  if (s === 1) return { cars: 1, helis: 0, evadeSec: 10, carSpeed: 185, heliSpeed: 0 };
+  if (s === 2) return { cars: 2, helis: 0, evadeSec: 14, carSpeed: 210, heliSpeed: 0 };
+  if (s === 3) return { cars: 2, helis: 1, evadeSec: 18, carSpeed: 230, heliSpeed: 250 };
+  if (s === 4) return { cars: 3, helis: 1, evadeSec: 22, carSpeed: 250, heliSpeed: 275 };
+  return { cars: 4, helis: 2, evadeSec: 26, carSpeed: 275, heliSpeed: 305 };
+}
+
 export function createInspector(): InspectorEntity {
   return {
     active: false,
     x: 1400,
     y: 1000,
     angle: 0,
-    speed: 165,
+    speed: 185,
     evadeTimerSec: 0,
+    units: [],
   };
+}
+
+function findSpawnPointNearPlayer(
+  px: number,
+  py: number,
+  angleSeed: number,
+  isHeli: boolean
+): { x: number; y: number } {
+  const dist = isHeli ? 520 : 450;
+  if (isHeli) {
+    return {
+      x: clamp(px + Math.cos(angleSeed) * dist, 120, WORLD_W - 120),
+      y: clamp(py + Math.sin(angleSeed) * dist, 120, WORLD_H - 120),
+    };
+  }
+  // Search concentric ring of angles for a valid open land spot near the player
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const ang = angleSeed + (attempt * Math.PI) / 8;
+    const r = dist - (attempt % 3) * 55;
+    const cx = clamp(px + Math.cos(ang) * r, 100, WORLD_W - 100);
+    const cy = clamp(py + Math.sin(ang) * r, 100, WORLD_H - 100);
+    if (!collidesWithWorldObstacle(cx, cy, 16, true, false, false, false)) {
+      return { x: cx, y: cy };
+    }
+  }
+  const fallback = [
+    { x: 1400, y: 550 },
+    { x: 1400, y: 1450 },
+    { x: 750, y: 1000 },
+    { x: 2050, y: 550 },
+    { x: 4520, y: 960 },
+    { x: 10680, y: 1520 },
+    { x: 10680, y: 3600 },
+  ];
+  fallback.sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py));
+  return fallback[0];
 }
 
 export function updateInspector(
@@ -1577,67 +1631,213 @@ export function updateInspector(
   whistleStars: number,
   player: PlayerState,
   onCaught: () => void,
-  onEvaded: () => void
+  onEvaded: () => void,
+  playerAirborne = false
 ): void {
   if (whistleStars <= 0 || player.shieldActive) {
     if (whistleStars <= 0) {
       inspector.active = false;
       inspector.evadeTimerSec = 0;
+      inspector.units = [];
     }
     return;
   }
 
-  if (!inspector.active) {
-    const spawnCandidates = [
-      { x: 1400, y: 550 },
-      { x: 1400, y: 1450 },
-      { x: 750, y: 1000 },
-      { x: 2050, y: 550 },
-    ];
-    spawnCandidates.sort(
-      (a, b) =>
-        Math.abs(Math.hypot(a.x - player.x, a.y - player.y) - 420) -
-        Math.abs(Math.hypot(b.x - player.x, b.y - player.y) - 420)
-    );
-    inspector.x = spawnCandidates[0].x;
-    inspector.y = spawnCandidates[0].y;
-    inspector.active = true;
-    inspector.evadeTimerSec = 0;
+  const plan = getInspectorSquadPlan(whistleStars);
+  if (!inspector.units) inspector.units = [];
+
+  // Reconcile police car count to match star level (1..4 cars)
+  const carFlanks = [0, 0.55, -0.55, Math.PI * 0.72];
+  let cars = inspector.units.filter((u) => u.kind === 'car');
+  while (cars.length < plan.cars) {
+    const idx = cars.length;
+    const seed = player.angle + carFlanks[idx % carFlanks.length] + idx * 1.4;
+    const pt = findSpawnPointNearPlayer(player.x, player.y, seed, false);
+    const u = {
+      id: `ins_car_${idx + 1}`,
+      kind: 'car' as const,
+      x: pt.x,
+      y: pt.y,
+      z: 0,
+      angle: Math.atan2(player.y - pt.y, player.x - pt.x),
+      speed: plan.carSpeed,
+      flankOffsetAngle: carFlanks[idx % carFlanks.length],
+    };
+    inspector.units.push(u);
+    cars.push(u);
+  }
+  if (cars.length > plan.cars) {
+    const keepIds = new Set(cars.slice(0, plan.cars).map((c) => c.id));
+    inspector.units = inspector.units.filter((u) => u.kind !== 'car' || keepIds.has(u.id));
+    cars = inspector.units.filter((u) => u.kind === 'car');
   }
 
-  const dist = Math.hypot(player.x - inspector.x, player.y - inspector.y);
-  const playerAtSea = player.x > SEA_START_X - 10;
+  // Reconcile police helicopter count to match star level (0..2 helicopters, starts at 3★!)
+  const heliFlanks = [0.42, -0.42];
+  let helis = inspector.units.filter((u) => u.kind === 'heli');
+  while (helis.length < plan.helis) {
+    const idx = helis.length;
+    const seed = player.angle + Math.PI + (idx === 0 ? 0.5 : -0.5);
+    const pt = findSpawnPointNearPlayer(player.x, player.y, seed, true);
+    const u = {
+      id: `ins_heli_${idx + 1}`,
+      kind: 'heli' as const,
+      x: pt.x,
+      y: pt.y,
+      z: 96,
+      angle: Math.atan2(player.y - pt.y, player.x - pt.x),
+      speed: plan.heliSpeed,
+      flankOffsetAngle: heliFlanks[idx % heliFlanks.length],
+      lockTimerSec: 0,
+    };
+    inspector.units.push(u);
+    helis.push(u);
+  }
+  if (helis.length > plan.helis) {
+    const keepIds = new Set(helis.slice(0, plan.helis).map((h) => h.id));
+    inspector.units = inspector.units.filter((u) => u.kind !== 'heli' || keepIds.has(u.id));
+    helis = inspector.units.filter((u) => u.kind === 'heli');
+  }
 
-  if (dist > 560 || playerAtSea) {
+  inspector.active = inspector.units.length > 0;
+  if (!inspector.active) return;
+
+  const playerOnLand = isWalkableTerrain(player.x, player.y, true, false, false);
+  let minThreatDist = Infinity;
+  let caughtNow = false;
+
+  // 1. Update Police Cars (flanking pincer pursuit + inter-car separation + cross-island reposition)
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    const dist = Math.hypot(player.x - c.x, player.y - c.y);
+
+    // If car is stuck far away (e.g. player flew/drove to another island), redeploy ahead on player's landmass!
+    if (dist > 1050 && playerOnLand && !playerAirborne) {
+      const pt = findSpawnPointNearPlayer(player.x, player.y, player.angle + c.flankOffsetAngle, false);
+      c.x = pt.x;
+      c.y = pt.y;
+    }
+
+    if (playerOnLand) {
+      const toPlayerAng = Math.atan2(player.y - c.y, player.x - c.x);
+      // Wide flank when far, converge tightly when close (< 170px)
+      const flankWeight = dist > 170 ? 1 : Math.max(0, (dist - 70) / 100);
+      let desiredAng = toPlayerAng + c.flankOffsetAngle * flankWeight;
+
+      // Keep police cars separated so 4 cars look like a true GTA pursuit convoy
+      let repX = 0;
+      let repY = 0;
+      for (let j = 0; j < cars.length; j++) {
+        if (i === j) continue;
+        const dx = c.x - cars[j].x;
+        const dy = c.y - cars[j].y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.1 && d < 54) {
+          repX += (dx / d) * (54 - d) * 2.2;
+          repY += (dy / d) * (54 - d) * 2.2;
+        }
+      }
+      const spd = plan.carSpeed + (i % 2 === 0 ? 8 : -4);
+      c.speed = spd;
+      const vx = (Math.cos(desiredAng) * spd + repX) * dt;
+      const vy = (Math.sin(desiredAng) * spd + repY) * dt;
+      c.angle = Math.atan2(vy, vx);
+      const moved = moveWithWallSlide(c.x, c.y, vx, vy, 14, true, false, false, false);
+      c.x = moved.x;
+      c.y = moved.y;
+    }
+
+    const postDist = Math.hypot(player.x - c.x, player.y - c.y);
+    if (!playerAirborne) {
+      minThreatDist = Math.min(minThreatDist, postDist);
+      if (postDist < 42 && playerOnLand) {
+        caughtNow = true;
+      }
+    }
+  }
+
+  // 2. Update Police Helicopters (true aerial chase over buildings, bridges & ocean!)
+  for (let i = 0; i < helis.length; i++) {
+    const h = helis[i];
+    const dist = Math.hypot(player.x - h.x, player.y - h.y);
+    if (dist > 1400) {
+      const pt = findSpawnPointNearPlayer(player.x, player.y, player.angle + Math.PI + h.flankOffsetAngle, true);
+      h.x = pt.x;
+      h.y = pt.y;
+    }
+
+    const toPlayerAng = Math.atan2(player.y - h.y, player.x - h.x);
+    const flankWeight = dist > 150 ? 1 : Math.max(0, (dist - 55) / 95);
+    const desiredAng = toPlayerAng + h.flankOffsetAngle * flankWeight;
+
+    let repX = 0;
+    let repY = 0;
+    for (let j = 0; j < helis.length; j++) {
+      if (i === j) continue;
+      const dx = h.x - helis[j].x;
+      const dy = h.y - helis[j].y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.1 && d < 82) {
+        repX += (dx / d) * (82 - d) * 2.5;
+        repY += (dy / d) * (82 - d) * 2.5;
+      }
+    }
+
+    const spd = plan.heliSpeed + (playerAirborne ? 35 : 0);
+    h.speed = spd;
+    const vx = (Math.cos(desiredAng) * spd + repX) * dt;
+    const vy = (Math.sin(desiredAng) * spd + repY) * dt;
+    h.angle = Math.atan2(vy, vx);
+    h.x = clamp(h.x + vx, 90, WORLD_W - 90);
+    h.y = clamp(h.y + vy, 90, WORLD_H - 90);
+    h.z = 96;
+
+    const postDist = Math.hypot(player.x - h.x, player.y - h.y);
+    minThreatDist = Math.min(minThreatDist, postDist);
+
+    if (playerAirborne) {
+      // Mid-air helicopter intercept!
+      if (postDist < 54) caughtNow = true;
+    } else if (postDist < 52) {
+      // Spotlight lock-on from overhead police helicopter!
+      h.lockTimerSec = (h.lockTimerSec ?? 0) + dt;
+      if (h.lockTimerSec >= 1.8) {
+        h.lockTimerSec = 0;
+        caughtNow = true;
+      }
+    } else {
+      h.lockTimerSec = Math.max(0, (h.lockTimerSec ?? 0) - dt * 1.4);
+    }
+  }
+
+  // Keep legacy primary fields synced to first unit for compatibility
+  const lead = inspector.units[0];
+  if (lead) {
+    inspector.x = lead.x;
+    inspector.y = lead.y;
+    inspector.angle = lead.angle;
+    inspector.speed = lead.speed;
+  }
+
+  if (caughtNow) {
+    onCaught();
+    return;
+  }
+
+  // Evade timer: only counts up when player escapes ALL cars AND helicopters!
+  const escapedNow =
+    minThreatDist > 580 || (plan.helis === 0 && !playerOnLand);
+  if (escapedNow) {
     inspector.evadeTimerSec += dt;
-    if (inspector.evadeTimerSec >= 12) {
+    if (inspector.evadeTimerSec >= plan.evadeSec) {
       inspector.active = false;
       inspector.evadeTimerSec = 0;
+      inspector.units = [];
       onEvaded();
       return;
     }
   } else {
     inspector.evadeTimerSec = Math.max(0, inspector.evadeTimerSec - dt * 1.5);
-  }
-
-  if (!playerAtSea) {
-    const chaseSpd = 140 + whistleStars * 16;
-    const ang = Math.atan2(player.y - inspector.y, player.x - inspector.x);
-    inspector.angle = ang;
-    const moved = moveWithWallSlide(
-      inspector.x,
-      inspector.y,
-      Math.cos(ang) * chaseSpd * dt,
-      Math.sin(ang) * chaseSpd * dt,
-      14,
-      true
-    );
-    inspector.x = moved.x;
-    inspector.y = moved.y;
-
-    if (Math.hypot(player.x - inspector.x, player.y - inspector.y) < 42) {
-      onCaught();
-    }
   }
 }
 
@@ -1925,15 +2125,22 @@ export function detectNearbyPrompt(
     }
 
     const spec = veh ? getVehicleSpec(veh.typeId) : null;
-    if (veh && veh.typeId === 'prop_plane') {
+    if (veh && (veh.typeId === 'prop_plane' || veh.typeId === 'helicopter')) {
+      const icon = veh.typeId === 'helicopter' ? '🚁' : '✈️';
+      const labelName = veh.typeId === 'helicopter' ? '觀光直升機' : '螺旋槳飛機';
       return {
         kind: 'exit_car',
         targetId: player.drivingVehicleUid,
         label:
           veh.jumpZ > 12
-            ? `✈️ 飛行中（高度 ${Math.round(veh.jumpZ)}m）· 飛回陸地空曠處降落`
-            : `✈️ 降落並下機（${spec?.name ?? '螺旋槳飛機'}）`,
-        sublabel: veh.jumpZ > 12 ? '方向鍵空中自由翱翔，飛越建築與大海！' : '按空白鍵下機步行',
+            ? `${icon} 飛行中（高度 ${Math.round(veh.jumpZ)}m）· 飛回陸地空曠處按空白鍵降落`
+            : `${icon} 降落並下機（${spec?.name ?? labelName}）`,
+        sublabel:
+          veh.typeId === 'helicopter'
+            ? '方向鍵空中自由飛行與懸停，飛越建築、維港與澳門！'
+            : veh.jumpZ > 12
+              ? '方向鍵空中自由翱翔，飛越建築與大海！'
+              : '按空白鍵下機步行',
       };
     }
     const parkingMatch = veh ? findOwnedHouseParkingAt(veh.x, veh.y, ownedHouses) : null;

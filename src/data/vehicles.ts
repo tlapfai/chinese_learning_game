@@ -298,7 +298,27 @@ export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
     isCollector: true,
     isAircraft: true,
   },
+  {
+    id: 'helicopter',
+    category: 'land',
+    name: '觀光直升機',
+    icon: '🚁',
+    price: 0,
+    maxSpeed: 440,
+    turnRate: 9.2,
+    width: 56,
+    height: 30,
+    bodyColor: '#0284c7',
+    roofColor: '#f8fafc',
+    accentColor: '#facc15',
+    desc: '可垂直起降並在空中自由懸停的 3D 直升機！自由飛越維港、青衣島、大嶼山與澳門！',
+    isAircraft: true,
+  },
 ];
+
+export function isAircraftType(typeId: VehicleTypeId): boolean {
+  return typeId === 'prop_plane' || typeId === 'helicopter';
+}
 
 export function getVehicleSpec(typeId: VehicleTypeId): VehicleCatalogItem {
   return VEHICLE_CATALOG.find((v) => v.id === typeId) ?? VEHICLE_CATALOG[0];
@@ -340,10 +360,14 @@ export function createInitialParkedVehicles(): WorldVehicle[] {
     ['v_macau_taxi', 'taxi_cab', 10540, 1560, 0, 'macau'],
     ['v_cotai_sport', 'ev_sport', 11414, 3356, -Math.PI / 2, 'macau'],
     ['v_cotai_van', 'delivery_van', 11060, 3680, Math.PI, 'macau'],
-    // Collector HK vehicles stationed at iconic landmarks!
+    // Collector HK vehicles & Flyable Helicopters stationed at iconic landmarks!
     ['v_collector_tram', 'hk_tram', 2160, 2465, 0, 'hk_island'],
     ['v_collector_plane_kt', 'prop_plane', 2840, 1765, 0, 'civic'],
     ['v_collector_plane_clk', 'prop_plane', 4520, 2600, 0, 'ocean'],
+    ['v_heli_campus', 'helicopter', 566, 395, 0, 'campus'],
+    ['v_heli_kaitak', 'helicopter', 2980, 1695, 0, 'civic'],
+    ['v_heli_peak', 'helicopter', 2439, 3405, 0, 'hk_island'],
+    ['v_heli_macau', 'helicopter', 11420, 1814, Math.PI, 'macau'],
     // Moored boats at well-spaced piers (HK, 青衣, 大澳, 西貢 & 澳門外港／氹仔!)
     ['v_pier_north_boat', 'speedboat', 3168, 508, 0, 'ocean'],
     ['v_pier_south_boat', 'tour_boat', 3005, 1438, 0, 'ocean'],

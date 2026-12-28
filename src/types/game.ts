@@ -172,7 +172,8 @@ export type VehicleTypeId =
   | 'vintage_bus'
   | 'red_minibus'
   | 'luxury_yacht'
-  | 'prop_plane';
+  | 'prop_plane'
+  | 'helicopter';
 
 export interface VehicleCatalogItem {
   id: VehicleTypeId;
@@ -512,6 +513,18 @@ export interface RobberEntity {
   netTargetY?: number;
 }
 
+export interface InspectorUnit {
+  id: string;
+  kind: 'car' | 'heli';
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  speed: number;
+  flankOffsetAngle: number;
+  lockTimerSec?: number;
+}
+
 export interface InspectorEntity {
   active: boolean;
   x: number;
@@ -519,6 +532,7 @@ export interface InspectorEntity {
   angle: number;
   speed: number;
   evadeTimerSec: number;
+  units: InspectorUnit[];
 }
 
 export interface JailedRobberStatus {

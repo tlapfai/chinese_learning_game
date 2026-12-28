@@ -198,6 +198,7 @@ export default function App() {
     collectGoldenRadical,
     addWhistleStar,
     clearWhistleStars,
+    setWhistleStars,
     setRadioChannel,
     cycleRadioChannel,
     rotateFlashSale,
@@ -2581,13 +2582,17 @@ export default function App() {
 
     if (prompt.kind === 'exit_car') {
       const veh = vehiclesRef.current.find((v) => v.uid === playerRef.current.drivingVehicleUid);
-      if (veh && veh.typeId === 'prop_plane') {
+      if (veh && (veh.typeId === 'prop_plane' || veh.typeId === 'helicopter')) {
         const hasPed = stateRef.current.civicProjects.includes('civic_ped_bridge');
         const hasMacau = stateRef.current.civicProjects.includes('civic_macau_shortcut');
         const blocked = collidesWithWorldObstacle(veh.x, veh.y, 18, true, true, hasPed, hasMacau);
         if (blocked) {
           playSFX('bonk', stateRef.current.soundOn);
-          showToast('✈️ 飛機仍在海面或建築物上空！請飛至陸地空曠處再按空白鍵降落！');
+          showToast(
+            veh.typeId === 'helicopter'
+              ? '🚁 直升機仍在海面或建築物上空！請飛至陸地空曠處再按空白鍵降落！'
+              : '✈️ 飛機仍在海面或建築物上空！請飛至陸地空曠處再按空白鍵降落！'
+          );
           return;
         }
         veh.jumpZ = 0;
@@ -3283,6 +3288,7 @@ export default function App() {
             if (stateRef.current.whistleStars > 0) {
               clearWhistleStars();
               inspectorRef.current.active = false;
+              inspectorRef.current.units = [];
             }
             playSFX('magic', state.soundOn);
           }}
@@ -3363,12 +3369,14 @@ export default function App() {
           onPass={() => {
             clearWhistleStars();
             inspectorRef.current.active = false;
+            inspectorRef.current.units = [];
             closeModal();
             showToast('🎉 禮貌督察 3 題全對！免罰單直接消除全部哨子星放行！');
           }}
           onFail={() => {
             clearWhistleStars();
             inspectorRef.current.active = false;
+            inspectorRef.current.units = [];
             const isPolice = stateRef.current.career === 'police';
             const fine = Math.min(stateRef.current.coins, isPolice ? 40 : 20);
             if (fine > 0) spendCoins(fine);
@@ -3900,6 +3908,13 @@ export default function App() {
               worldEnvRef.current.rainCards = [];
             }
           }}
+          onSetWhistleStars={(lvl) => {
+            setWhistleStars(lvl);
+            if (lvl <= 0) {
+              inspectorRef.current.active = false;
+              inspectorRef.current.units = [];
+            }
+          }}
           onToggleArrow={handleToggleArrow}
           onToggleUnlockAllCareers={toggleUnlockAllCareers}
           onToggleDpad={toggleDpad}
@@ -3913,6 +3928,7 @@ export default function App() {
             setActiveMission(null);
             setActiveSideJob(null);
             inspectorRef.current.active = false;
+            inspectorRef.current.units = [];
             playerRef.current.x = 420;
             playerRef.current.y = 440;
             playerRef.current.drivingVehicleUid = null;

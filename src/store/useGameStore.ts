@@ -70,6 +70,7 @@ const DEFAULT_VEHICLES: VehicleTypeId[] = [
   'speedboat',
   'fishing_boat',
   'tour_boat',
+  'helicopter',
 ];
 
 export function createDefaultState(): GameState {
@@ -694,6 +695,15 @@ export function useGameStore() {
     commit({ ...cur, whistleStars: 0 });
   }, [commit]);
 
+  const setWhistleStars = useCallback(
+    (stars: number) => {
+      const cur = stateRef.current;
+      const next = Math.max(0, Math.min(5, Math.floor(stars)));
+      commit({ ...cur, whistleStars: next });
+    },
+    [commit]
+  );
+
   // ===== STAGE 2: CITY RADIO & FLASH SALE =====
   const setRadioChannel = useCallback(
     (ch: RadioChannelId) => {
@@ -1198,6 +1208,7 @@ export function useGameStore() {
     collectGoldenRadical,
     addWhistleStar,
     clearWhistleStars,
+    setWhistleStars,
     setRadioChannel,
     cycleRadioChannel,
     rotateFlashSale,

@@ -611,8 +611,9 @@ export function GameCanvas({
             player.x = activeVeh.x;
             player.y = activeVeh.y;
             player.angle = activeVeh.angle;
-          } else if (activeVeh && activeVeh.typeId === 'prop_plane') {
-            // ===== TRUE AIRBORNE FLIGHT MODE (flies high in the sky over buildings, bridges & ocean!) =====
+          } else if (activeVeh && (activeVeh.typeId === 'prop_plane' || activeVeh.typeId === 'helicopter')) {
+            // ===== TRUE AIRBORNE FLIGHT MODE (Prop Plane + VTOL Hover Helicopter!) =====
+            const isHeli = activeVeh.typeId === 'helicopter';
             const spec = getVehicleSpec(activeVeh.typeId);
             const custom = activeVeh.custom ?? st.vehicleCustoms[activeVeh.typeId];
             const hasCivicPed = Boolean(st.civicProjects?.includes('civic_ped_bridge'));
@@ -642,13 +643,14 @@ export function GameCanvas({
             if (moveX !== 0 || moveY !== 0) {
               const targetAngle = Math.atan2(moveY, moveX);
               activeVeh.angle = lerpAngle(activeVeh.angle, targetAngle, spec.turnRate * dt);
-              activeVeh.speed = Math.min(maxAirSpd, activeVeh.speed + 440 * dt);
+              activeVeh.speed = Math.min(maxAirSpd, activeVeh.speed + (isHeli ? 520 : 440) * dt);
               activeVeh.fuel = Math.max(0, activeVeh.fuel - 0.55 * dt);
             } else {
-              activeVeh.speed = Math.max(0, activeVeh.speed - 210 * dt);
+              activeVeh.speed = Math.max(0, activeVeh.speed - (isHeli ? 320 : 210) * dt);
             }
 
-            // Smooth climb into sky when accelerating; smooth descent only over clear open land!
+            // Helicopter: VTOL vertical lift-off immediately and steady hover in mid-air!
+            // Prop Plane: climbs when accelerating and lands gently on clear open land when slowed.
             const canLandHere = !collidesWithWorldObstacle(
               activeVeh.x,
               activeVeh.y,
@@ -658,14 +660,15 @@ export function GameCanvas({
               hasCivicPed,
               hasMacauShortcut
             );
-            const targetAlt =
-              activeVeh.speed > 45
+            const targetAlt = isHeli
+              ? 104
+              : activeVeh.speed > 45
                 ? 108
                 : canLandHere
                   ? 0
                   : Math.max(52, activeVeh.jumpZ);
             if (activeVeh.jumpZ < targetAlt) {
-              activeVeh.jumpZ = Math.min(targetAlt, activeVeh.jumpZ + 78 * dt);
+              activeVeh.jumpZ = Math.min(targetAlt, activeVeh.jumpZ + (isHeli ? 92 : 78) * dt);
             } else if (activeVeh.jumpZ > targetAlt) {
               activeVeh.jumpZ = Math.max(targetAlt, activeVeh.jumpZ - 64 * dt);
             }
@@ -693,6 +696,8 @@ export function GameCanvas({
                 activeVeh.x = res.x;
                 activeVeh.y = res.y;
               }
+              activeVeh.dirtyUntil = nowMs + 600;
+            } else if (isHeli && activeVeh.jumpZ > 12) {
               activeVeh.dirtyUntil = nowMs + 600;
             }
 
@@ -1007,16 +1012,22 @@ export function GameCanvas({
 
           // Host-Authoritative Global Vehicle Separation & Robber Simulation!
           // (Guest receives exact robber & prison countdown snapshots from Host!)
+          const localAirborne = Boolean(
+            curVeh &&
+              (curVeh.typeId === 'prop_plane' || curVeh.typeId === 'helicopter') &&
+              curVeh.jumpZ > 15
+          );
           if (mpMode !== 'guest') {
             if (mpMode === 'host' && remote.connected) {
               resolveGlobalVehiclePairs(vehicles, nowMs);
             }
-            const localAirborne = Boolean(curVeh && curVeh.typeId === 'prop_plane' && curVeh.jumpZ > 15);
             const remoteVeh = remote.drivingVehicleUid
               ? vehicles.find((v) => v.uid === remote.drivingVehicleUid) ?? null
               : null;
             const remoteAirborne = Boolean(
-              remoteVeh && remoteVeh.typeId === 'prop_plane' && remoteVeh.jumpZ > 15
+              remoteVeh &&
+                (remoteVeh.typeId === 'prop_plane' || remoteVeh.typeId === 'helicopter') &&
+                remoteVeh.jumpZ > 15
             );
             const actors: RobberTargetActor[] = [
               {
@@ -1070,7 +1081,8 @@ export function GameCanvas({
             st.whistleStars,
             player,
             cbRef.current.onInspectorCatch,
-            cbRef.current.onInspectorEvaded
+            cbRef.current.onInspectorEvaded,
+            localAirborne
           );
 
           if (race.active) {
@@ -1292,7 +1304,8 @@ export function GameCanvas({
           ringingPhoneRef.current,
           sideJob,
           remote,
-          nowMs
+          nowMs,
+          inspector
         );
       }
 

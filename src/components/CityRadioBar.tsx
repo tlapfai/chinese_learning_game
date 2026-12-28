@@ -65,7 +65,7 @@ export const CityRadioBar: React.FC<CityRadioBarProps> = ({
   }
 
   return (
-    <div className="pointer-events-auto fixed left-1/2 top-16 z-30 flex w-[92vw] max-w-2xl -translate-x-1/2 items-center gap-2 rounded-2xl border-2 border-amber-400/90 bg-slate-900/92 px-3 py-1.5 text-white shadow-xl backdrop-blur">
+    <div className="pointer-events-auto fixed left-1/2 top-[114px] z-20 flex w-[92vw] max-w-2xl -translate-x-1/2 items-center gap-2 rounded-2xl border-2 border-amber-400/90 bg-slate-900/92 px-3 py-1.5 text-white shadow-xl backdrop-blur">
       <div className="flex shrink-0 items-center gap-1">
         <span className="text-sm">📻</span>
         {CHANNELS.map((ch) => (

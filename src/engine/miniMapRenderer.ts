@@ -24,6 +24,7 @@ import type {
   ActiveMission,
   ActiveSideJob,
   GameState,
+  InspectorEntity,
   PlayerState,
   RemotePlayerState,
 } from '../types/game';
@@ -56,7 +57,7 @@ export function formatCountdown(sec: number): string {
 /**
  * Real-time Expanded Hong Kong, New Territories, Lantau & Macau Greater Bay Area Mini-Map.
  * STRICT RULE: NEVER receives or renders robbers (ZERO robber dots, icons, or hints!).
- * Shows Co-op Partner dot when connected in 2P mode!
+ * Shows Co-op Partner dot when connected in 2P mode and pursuing Polite Inspector cars/helicopters!
  */
 export function drawOpenWorldMiniMap(
   canvas: HTMLCanvasElement,
@@ -66,7 +67,8 @@ export function drawOpenWorldMiniMap(
   ringingPhoneId: string | null,
   activeSideJob: ActiveSideJob | null,
   remotePlayer: RemotePlayerState | null,
-  nowMs: number
+  nowMs: number,
+  inspector?: InspectorEntity | null
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -343,6 +345,33 @@ export function drawOpenWorldMiniMap(
         ctx.font = '900 7px "Noto Sans TC", sans-serif';
         ctx.fillText('☁️ 未探索', (z.bounds.x + z.bounds.w / 2) * sx, (z.bounds.y + z.bounds.h / 2) * sy);
         ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+      }
+    }
+  }
+
+  // Pursuing Polite Inspector Squad (Police Cars + Helicopters; robbers remain STRICTLY hidden!)
+  if (inspector && inspector.active && inspector.units && inspector.units.length > 0) {
+    const sirenRed = Math.floor(nowMs / 180) % 2 === 0;
+    for (const u of inspector.units) {
+      const ux = u.x * sx;
+      const uy = u.y * sy;
+      if (u.kind === 'heli') {
+        ctx.fillStyle = sirenRed ? 'rgba(239,68,68,0.85)' : 'rgba(56,189,248,0.85)';
+        ctx.beginPath();
+        ctx.arc(ux, uy, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = 'bold 8px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🚁', ux, uy);
+      } else {
+        ctx.fillStyle = sirenRed ? '#ef4444' : '#3b82f6';
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(ux, uy, 3.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
   }
