@@ -14,6 +14,7 @@ interface WelcomeModalProps {
   onJoinRoom: (code: string, preferRelay?: boolean) => void;
   onSetVoiceLang: (lang: VoiceLang) => void;
   onStart: (grade: GradeLevel) => void;
+  onEnterEuropeMode?: () => void;
 }
 
 export function WelcomeModal({
@@ -28,6 +29,7 @@ export function WelcomeModal({
   onJoinRoom,
   onSetVoiceLang,
   onStart,
+  onEnterEuropeMode,
 }: WelcomeModalProps) {
   const normalizedInvite = normalizeRoomCode(initialInviteCode);
   const [selectedTab, setSelectedTab] = useState<MultiplayerMode>(
@@ -109,6 +111,35 @@ export function WelcomeModal({
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto nice-scroll space-y-4">
+          {onEnterEuropeMode && (
+            <button
+              id="btn-enter-europe-rtk11"
+              type="button"
+              onClick={onEnterEuropeMode}
+              className="w-full btn-3d bg-gradient-to-r from-indigo-600 via-sky-600 to-emerald-500 hover:from-indigo-500 hover:to-emerald-400 text-white rounded-2xl border-2 border-amber-300 p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer shadow-lg"
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-3xl sm:text-4xl">🏰</span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm sm:text-base font-black">
+                      新模式：歐洲中文三國志（多人回合制）
+                    </span>
+                    <span className="rounded-lg bg-amber-300 text-slate-950 px-1.5 py-0.5 text-[10px] font-black">
+                      NEW
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-bold text-sky-100 mt-0.5">
+                    20個真實歐洲國家 × 單車兵／跑車兵／消防車隊 × 小王／小雲官員 × 支援 PeerJS 2～4人連線！
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-xl bg-white/20 px-3 py-1.5 text-xs font-black">
+                進入 →
+              </span>
+            </button>
+          )}
+
           {/* 3-Mode Multiplayer Selector */}
           <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-3.5 space-y-3">
             <div className="text-xs sm:text-sm font-black text-sky-950">

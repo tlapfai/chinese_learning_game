@@ -218,6 +218,112 @@ export function FlagSvg({ code, className = 'w-44 h-28 sm:w-52 sm:h-34' }: FlagS
             <path d="M44,37 Q60,32 76,43" stroke="#ffffff" strokeWidth="3.5" fill="none" />
           </>
         );
+      case 'IE':
+        return (
+          <>
+            <rect x="0" width="40.4" height="80" fill="#169b62" />
+            <rect x="40" width="40.4" height="80" fill="#ffffff" />
+            <rect x="80" width="40" height="80" fill="#ff883e" />
+          </>
+        );
+      case 'BE':
+        return (
+          <>
+            <rect x="0" width="40.4" height="80" fill="#0f172a" />
+            <rect x="40" width="40.4" height="80" fill="#fae042" />
+            <rect x="80" width="40" height="80" fill="#ed2939" />
+          </>
+        );
+      case 'PT':
+        return (
+          <>
+            <rect x="0" width="48" height="80" fill="#006600" />
+            <rect x="48" width="72" height="80" fill="#ff0000" />
+            <circle cx="48" cy="40" r="14" fill="#ffde00" stroke="#92400e" strokeWidth="2" />
+            <rect x="42" y="34" width="12" height="12" rx="2" fill="#dc2626" />
+          </>
+        );
+      case 'GR':
+        return (
+          <>
+            {Array.from({ length: 9 }, (_, i) => (
+              <rect
+                key={i}
+                y={Number(((i * 80) / 9).toFixed(1))}
+                width="120"
+                height={Number((80 / 9 + 0.4).toFixed(1))}
+                fill={i % 2 === 0 ? '#0d5eaf' : '#ffffff'}
+              />
+            ))}
+            <rect width="44" height="44.4" fill="#0d5eaf" />
+            <rect x="17.5" width="9" height="44.4" fill="#ffffff" />
+            <rect y="17.5" width="44" height="9" fill="#ffffff" />
+          </>
+        );
+      case 'AT':
+        return (
+          <>
+            <rect y="0" width="120" height="27" fill="#ed2939" />
+            <rect y="26.7" width="120" height="27" fill="#ffffff" />
+            <rect y="53.3" width="120" height="27" fill="#ed2939" />
+          </>
+        );
+      case 'CZ':
+        return (
+          <>
+            <rect y="0" width="120" height="40.4" fill="#ffffff" />
+            <rect y="40" width="120" height="40" fill="#d7141a" />
+            <polygon points="0,0 58,40 0,80" fill="#11457e" />
+          </>
+        );
+      case 'PL':
+        return (
+          <>
+            <rect y="0" width="120" height="40.4" fill="#ffffff" />
+            <rect y="40" width="120" height="40" fill="#dc143c" />
+          </>
+        );
+      case 'DK':
+        return (
+          <>
+            <rect width="120" height="80" fill="#c60c30" />
+            <rect x="34" width="12" height="80" fill="#ffffff" />
+            <rect y="34" width="120" height="12" fill="#ffffff" />
+          </>
+        );
+      case 'NO':
+        return (
+          <>
+            <rect width="120" height="80" fill="#ba0c2f" />
+            <rect x="31" width="18" height="80" fill="#ffffff" />
+            <rect y="31" width="120" height="18" fill="#ffffff" />
+            <rect x="35" width="10" height="80" fill="#00205b" />
+            <rect y="35" width="120" height="10" fill="#00205b" />
+          </>
+        );
+      case 'FI':
+        return (
+          <>
+            <rect width="120" height="80" fill="#ffffff" />
+            <rect x="33" width="16" height="80" fill="#003580" />
+            <rect y="32" width="120" height="16" fill="#003580" />
+          </>
+        );
+      case 'UA':
+        return (
+          <>
+            <rect y="0" width="120" height="40.4" fill="#005bbb" />
+            <rect y="40" width="120" height="40" fill="#ffd500" />
+          </>
+        );
+      case 'RO':
+        return (
+          <>
+            <rect x="0" width="40.4" height="80" fill="#002b7f" />
+            <rect x="40" width="40.4" height="80" fill="#fcd116" />
+            <rect x="80" width="40" height="80" fill="#ce1126" />
+          </>
+        );
       default:
         return <rect width="120" height="80" fill="#e2e8f0" />;
     }

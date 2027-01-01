@@ -135,6 +135,7 @@ import { VehicleShopModal } from './components/VehicleShopModal';
 import { VenetianPrimeModal } from './components/VenetianPrimeModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { WelcomeModal } from './components/WelcomeModal';
+import { EuropeStrategyGame } from './europe/EuropeStrategyGame';
 import { isAnyWrongAnswerLockActive } from './hooks/useWrongAnswerLock';
 
 const MISSION_TYPES: MissionType[] = ['delivery', 'radical_hunt', 'taxi_clue', 'typo_patrol'];
@@ -261,6 +262,15 @@ export default function App() {
       return '';
     }
   }, []);
+  const initialEuropeInviteCode = useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('eu_room') || '';
+    } catch {
+      return '';
+    }
+  }, []);
+  const [europeModeActive, setEuropeModeActive] = useState<boolean>(() => Boolean(initialEuropeInviteCode));
   const [mpMode, setMpMode] = useState<MultiplayerMode>('solo');
   const [peerStatus, setPeerStatus] = useState<PeerConnStatus>('idle');
   const [peerDetail, setPeerDetail] = useState<string>('');
@@ -3062,6 +3072,16 @@ export default function App() {
   const activeHouseDef =
     modal.type === 'house' ? CITY_HOUSES.find((h) => h.id === modal.houseId) ?? null : null;
 
+  if (europeModeActive) {
+    return (
+      <EuropeStrategyGame
+        initialVoiceLang={state.voiceLang}
+        initialInviteCode={initialEuropeInviteCode}
+        onExitToMain={() => setEuropeModeActive(false)}
+      />
+    );
+  }
+
   return (
     <main className="relative w-full h-full overflow-hidden">
       <GameCanvas
@@ -3233,6 +3253,7 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           onSetVoiceLang={handleSetVoiceLang}
           onStart={handleStartGame}
+          onEnterEuropeMode={() => setEuropeModeActive(true)}
         />
       )}
 
